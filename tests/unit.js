@@ -1,0 +1,146 @@
+'use strict';
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+
+const L = require('../logika');
+const LAP = require('../laporan');
+const { plainLan, isPrivateAddr, isLoopbackAddr } = require('../server');
+
+describe('logika.js — penomoran dokumen', () => {
+  it('cekPola menerima pola valid dan menolak pola tidak valid', () => {
+    assert.equal(L.cekPola('PR-{YYYY}/{MM}/{####}'), 'PR-{YYYY}/{MM}/{####}');
+    assert.equal(L.cekPola(''), '');
+    assert.throws(() => L.cekPola('PR-{YY}'), /harus memuat nomor urut/);
+    assert.throws(() => L.cekPola('PR-{##}-{##}'), /hanya boleh punya satu/);
+    assert.throws(() => L.cekPola('PR-{####}$bad'), /hanya boleh huruf/);
+  });
+
+  it('isiPola mengganti token tanggal dan padding urutan', () => {
+    assert.equal(L.isiPola('PR/{YYYY}/{MM}/{####}', '2026-12-08', 7), 'PR/2026/12/0007');
+    assert.equal(L.isiPola('PO-{YY}{DD}-{###}', '2026-03-05', 12), 'PO-2605-012');
+    assert.equal(L.isiPola('PR-{####}', '2026-12-08'), 'PR-{####}');
+  });
+});
+
+describe('logika.js — metrik, budget & costing', () => {
+  it('itemsPR, nilaiBaris, dan totalPR menghitung diskon dan format lama dengan benar', () => {
+    assert.equal(L.nilaiBaris({ requestQty: 10, unitPrice: 10000, discount: 10 }), 90000);
+    assert.equal(L.nilaiBaris({ requestQty: 2, unitPrice: 5000, discount: 150 }), 0);
+    assert.equal(L.totalPR({ material: 'Semen', requestQty: 5, unitPrice: 60000 }), 300000);
+  });
+
+  it('metrik dan ringkasBudget menghitung sisa qty dan komitmen PR/PO', () => {
+    const rab = [
+      { id: '1', projectCode: 'P1', rabDoc: 'RAB-1', type: 'Barang', material: 'Semen', budgetQty: 100, unitPrice: 50000, actualQty: 10, committedQty: 20, reservedQty: 5 },
+    ];
+    const prs = [
+      { id: '10', projectCode: 'P1', rabDoc: 'RAB-1', status: 'Approved', items: [{ type: 'Barang', material: 'Semen', requestQty: 15, unitPrice: 50000, discount: 0 }] },
+      { id: '11', projectCode: 'P1', rabDoc: 'RAB-1', status: 'PO Issued', items: [{ type: 'Barang', material: 'Semen', requestQty: 20, unitPrice: 55000, discount: 0 }] },
+      { id: '12', projectCode: 'P1', rabDoc: 'RAB-1', status: 'Ditolak', items: [{ type: 'Barang', material: 'Semen', requestQty: 99, unitPrice: 50000, discount: 0 }] },
+    ];
+    const m = L.metrik(rab[0], prs);
+    assert.equal(m.requested, 15);
+    assert.equal(m.available, 50);
+    assert.equal(m.utilized, 50);
+
+    const ringkas = L.ringkasBudget({ project: [{ projectCode: 'P1', projectName: 'Proyek 1', budget: 10000000, contractValue: 15000000 }], rab, procurement: prs }, 'P1');
+    assert.equal(ringkas.rab, 5000000);
+    assert.equal(ringkas.pr, 750000);
+    assert.equal(ringkas.po, 1100000);
+    assert.equal(ringkas.komitmen, 1850000);
+  });
+
+  it('naikSaja hanya mempertahankan pelanggaran pada item/total yang naik', () => {
+    const over = [
+      { jenis: 'qty', material: 'Semen', teks: 'lebih qty', lebih: 100000 },
+      { jenis: 'nilai', material: 'Besi', teks: 'lebih harga', lebih: 50000 },
+      { jenis: 'proyek', teks: 'lebih proyek', lebih: 150000 },
+    ];
+    const lama = [
+      { type: 'Barang', material: 'Semen', requestQty: 10, unitPrice: 50000, discount: 0 },
+      { type: 'Barang', material: 'Besi', requestQty: 5, unitPrice: 20000, discount: 0 },
+    ];
+    const baruTurunSemen = [
+      { type: 'Barang', material: 'Semen', requestQty: 8, unitPrice: 50000, discount: 0 },
+      { type: 'Barang', material: 'Besi', requestQty: 5, unitPrice: 25000, discount: 0 },
+    ];
+    const filtered = L.naikSaja(over, baruTurunSemen, lama);
+    assert.deepEqual(filtered.map(x => x.jenis), ['nilai']);
+  });
+
+  it('hitungCosting mencegah double-counting GL Zahir vs Faktur PI dan menghitung committed terbuka', () => {
+    const all = {
+      project: [{ projectCode: 'P1', projectName: 'Gedung A', customer: 'PT X', budget: 10000000, contractValue: 15000000, status: 'In Progress' }],
+      rab: [
+        { id: 'r1', projectCode: 'P1', rabDoc: 'RAB-1', line: 1, type: 'Barang', material: 'Semen', itemCode: 'SMN', unit: 'Zak', budgetQty: 100, unitPrice: 50000 },
+        { id: 'r2', projectCode: 'P1', rabDoc: 'RAB-1', line: 2, type: 'Jasa', material: 'Upah', accountCode: '611000', unit: 'Pcs', budgetQty: 1, unitPrice: 3000000 },
+      ],
+      procurement: [
+        { id: 'p1', kode: 'PR-1', projectCode: 'P1', rabDoc: 'RAB-1', status: 'PO Issued', poNumber: 'PO-1', poDate: '2026-11-01', vendor: 'Toko A', items: [{ type: 'Barang', material: 'Semen', requestQty: 60, unit: 'Zak', unitPrice: 50000, discount: 0 }] },
+      ],
+      cost: [
+        { kode: 'C1', projectCode: 'P1', costCode: 'PI', description: 'Faktur pembelian PI-1', costType: 'Actual', amount: 2000000, date: '2026-11-05', status: 'Posted', source: 'Faktur Zahir' },
+        { kode: 'C2', projectCode: 'P1', costCode: '611000', accountCode: '611000', description: 'JU-1 Upah', costType: 'Actual', amount: 1500000, date: '2026-11-10', status: 'Posted', source: 'GL Zahir', rabLine: 'r2' },
+        { kode: 'C3', projectCode: 'P1', costCode: 'MAT', description: 'Pemakaian Semen', costType: 'Actual', amount: 1000000, date: '2026-11-12', status: 'Posted', source: 'CMS', rabLine: 'r1' },
+        { kode: 'C4', projectCode: 'P1', costCode: '612000', accountCode: '612000', description: 'Sewa alat', costType: 'Actual', amount: 500000, date: '2026-11-15', status: 'Posted', source: 'GL Zahir' },
+      ],
+      progress: [{ projectCode: 'P1', actualPct: 40 }],
+    };
+    const c = L.hitungCosting(all, 'P1', { warningAt: 80, criticalAt: 90 });
+    assert.equal(c.ringkas.committed, 2000000); // PO Semen 3jt - Actual Semen 1jt
+    assert.equal(c.ringkas.actual, 3000000);    // 1.5jt upah + 1jt semen + 0.5jt lain (PI diabaikan karena ada GL Zahir)
+    assert.equal(c.ringkas.lain, 500000);
+    assert.equal(c.ringkas.progres, 40);
+    assert.equal(c.bulan.length, 1);
+    assert.equal(c.bulan[0].bulan, '2026-11');
+  });
+});
+
+describe('laporan.js — normalizer laporan Zahir', () => {
+  it('angka mengurai format Indonesia, Rp, dan angka biasa', () => {
+    assert.equal(LAP.angka('Rp 1.250.000,50'), 1250000.5);
+    assert.equal(LAP.angka('65.000'), 65000);
+    assert.equal(LAP.angka('-12,25'), -12.25);
+    assert.equal(LAP.angka(420), 420);
+  });
+
+  it('pecah dan seragam meratakan nested invoice dan menjaga nilai baris', () => {
+    const raw = [{
+      number: 'PI-001',
+      date: '2026-11-05',
+      supplier: { name: 'CV Bahan' },
+      project: { id: 'zp1', code: 'PRJ-01', name: 'Gedung' },
+      amount: 9999999,
+      line_items: [
+        { product: { code: 'SMN', name: 'Semen' }, quantity: 10, unit_price: 65000, amount: 650000 },
+      ],
+    }];
+    const peta = {};
+    const rows = LAP.seragam(raw.flatMap(r => LAP.pecah(r)), peta);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].nomor, 'PI-001');
+    assert.equal(rows[0].kode_area, 'PRJ-01');
+    assert.equal(rows[0].nama_pemasok, 'CV Bahan');
+    assert.equal(rows[0].qty, 10);
+    assert.equal(rows[0].nilai, 650000);
+  });
+
+  it('listOf mengekstrak array dari berbagai bentuk payload Zahir', () => {
+    assert.deepEqual(LAP.listOf({ results: [{ id: 1 }] }), [{ id: 1 }]);
+    assert.deepEqual(LAP.listOf({ data: { rows: [{ id: 2 }] } }), [{ id: 2 }]);
+  });
+});
+
+describe('server.js — helper jaringan', () => {
+  it('isPrivateAddr, isLoopbackAddr, dan plainLan mendeteksi alamat jaringan dengan benar', () => {
+    assert.equal(isLoopbackAddr('127.0.0.1'), true);
+    assert.equal(isLoopbackAddr('::1'), true);
+    assert.equal(isPrivateAddr('192.168.1.25'), true);
+    assert.equal(isPrivateAddr('10.0.0.5'), true);
+    assert.equal(isPrivateAddr('172.16.0.1'), true);
+    assert.equal(isPrivateAddr('8.8.8.8'), false);
+    assert.equal(plainLan({ host: '0.0.0.0', tls: false, trust: false }), true);
+    assert.equal(plainLan({ host: '127.0.0.1', tls: false, trust: false }), false);
+    assert.equal(plainLan({ host: '0.0.0.0', tls: true, trust: false }), false);
+  });
+});

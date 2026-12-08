@@ -6,6 +6,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const N = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const angka = v => N(v).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 const rp = v => 'Rp ' + (Math.round(N(v) * 100) / 100).toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const debounce = (fn, ms = 150) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 /* ---------- isian angka dengan pemisah ribuan & desimal format Indonesia (1.250.000,50) ----------
    Semua <input type="number"> otomatis diubah menjadi isian teks berformat. Properti .value tetap mengembalikan angka
@@ -315,7 +316,8 @@ function gambarNav() {
 $('#btnSide').addEventListener('click', () => { $('#app').classList.toggle('mini'); keep.set('mini', $('#app').classList.contains('mini')); });
 if (keep.get('mini')) $('#app').classList.add('mini');
 $('#btnLogout').addEventListener('click', keluar);
-$('#cari').addEventListener('input', e => { S.q = e.target.value.trim().toLowerCase(); const t = $('#page [data-tabel]'); if (t) gambarTabel(); });
+const cariTabel = debounce(() => { if ($('#page [data-tabel]')) { TAB.hal = 1; gambarTabel(); } }, 150);
+$('#cari').addEventListener('input', e => { S.q = e.target.value.trim().toLowerCase(); const fq = $('#fq'); if (fq) fq.value = e.target.value; cariTabel(); });
 window.addEventListener('hashchange', rute);
 
 let HAL = 'dashboard';
@@ -408,11 +410,12 @@ async function pgDasbor() {
       <div class="alerts">${d.alerts.length ? d.alerts.map(a => `<div class="alert ${a.level}"><span class="ai">${a.level === 'bad' ? '⛔' : a.level === 'warn' ? '⚠️' : 'ℹ️'}</span><div><b>${esc(a.title)}</b><p>${esc(a.text)}</p></div><a class="btn small" href="#/${a.route}">Buka</a></div>`).join('') : '<div class="empty">Tidak ada notifikasi aktif.</div>'}</div></div>
   </div>
   <div class="grid2 even">
-    <div class="panel"><div class="panel-h"><h3>Proyek</h3><a href="#/project">Lihat semua</a></div><div class="plist">${d.proyek.length ? d.proyek.slice(0, 6).map(p => `<div class="pi"><div class="t"><b>${esc(p.projectName)}</b>${pill(p.status)}</div><small>${esc(p.projectCode)} · ${esc(p.customer)} · biaya ${rpPendek(p.actualCost)} dari budget ${rpPendek(p.budget)}</small><div class="bar sm"><i class="${p.progress >= 100 ? 'g' : ''}" style="width:${Math.min(100, p.progress)}%"></i></div></div>`).join('') : '<div class="empty">Belum ada proyek. <a href="#/project">Tambah proyek</a> atau ambil dari Zahir.</div>'}</div></div>
+    <div class="panel"><div class="panel-h"><h3>Proyek</h3><a href="#/project">Lihat semua</a></div><div class="plist">${d.proyek.length ? d.proyek.slice(0, 6).map(p => `<div class="pi"><div class="t"><a class="pi-link" href="#/cost" data-dash-proj="${esc(p.projectCode)}"><b>${esc(p.projectName)}</b></a>${pill(p.status)}</div><small>${esc(p.projectCode)} · ${esc(p.customer)} · biaya ${rpPendek(p.actualCost)} dari budget ${rpPendek(p.budget)}</small><div class="bar sm"><i class="${p.progress >= 100 ? 'g' : ''}" style="width:${Math.min(100, p.progress)}%"></i></div></div>`).join('') : '<div class="empty">Belum ada proyek. <a href="#/project">Tambah proyek</a> atau ambil dari Zahir.</div>'}</div></div>
     <div class="panel"><div class="panel-h"><h3>Material budget per item</h3><a href="#/rab">Kelola material</a></div>${d.material.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Material</th><th class="num">Budget</th><th class="num">Terpakai</th><th class="num">Sisa</th><th>Status</th></tr></thead><tbody>${d.material.map(r => `<tr><td>${esc(r.material)}<span class="sub">${esc(r.projectCode)}</span></td><td class="num">${angka(r.budgetQty)} ${esc(r.unit)}</td><td class="num">${Math.round(r.utilized)}%</td><td class="num${r.availableQty < 0 ? ' neg' : ''}">${angka(r.availableQty)}</td><td>${pill(r.status)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada budget material.</div>'}</div>
   </div>`;
   if (bud) gambarBudget($('#dBud'), bud, 'dasbor', 0);
   $('#dP').onchange = e => { TAB.filterP = e.target.value; pgDasbor(); };
+  $('#page').onclick = e => { const a = e.target.closest('[data-dash-proj]'); if (a) TAB = { ...TAB, m: 'cost', filterP: a.dataset.dashProj }; };
 }
 
 /* ---------- halaman modul ---------- */
@@ -436,9 +439,9 @@ const TOMBOL_EKSTRA = {
   inventory: `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button><button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>`,
   cost: `<a class="btn" href="#/cost">${ik('cost')}Ringkasan biaya</a><button class="btn" type="button" data-aksi="tarikBiaya">${ik('zahir')}Tarik biaya dari Zahir</button>`,
 };
-let TAB = { m: '', filterP: '', filterS: '', tab: 'data' };
+let TAB = { m: '', filterP: '', filterS: '', filterG: '', tab: 'data', sort: null, dir: 1, hal: 1, per: 50, semua: false };
 async function pgModul(m) {
-  const def = MODUL[m]; if (TAB.m !== m) TAB = { m, filterP: '', filterS: '', tab: 'data' };
+  const def = MODUL[m]; if (TAB.m !== m) TAB = { m, filterP: '', filterS: '', filterG: '', tab: 'data', sort: null, dir: 1, hal: 1, per: 50, semua: false };
   const pakaiProyek = def.fields.some(f => f[0] === 'projectCode');
   const [rows] = await Promise.all([muat(m, true), m !== 'project' ? muat('project') : null, m === 'inventory' ? master('gudang') : null]);
   const statusOpt = [...new Set(rows.map(r => r.status || r.stockStatus).filter(Boolean))];
@@ -452,8 +455,9 @@ async function pgModul(m) {
         ${m === 'inventory' && TAB.tab !== 'gerak' ? `<select id="fg" aria-label="Filter gudang"><option value="">All warehouse</option>${[...new Set(invZahir(S.rows.inventory || []).map(r => r.warehouse).filter(Boolean))].sort().map(g => `<option${TAB.filterG === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
         ${pakaiProyek ? `<select id="fp"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${TAB.filterP === p.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>` : ''}
         ${statusOpt.length ? `<select id="fs"><option value="">Semua status</option>${statusOpt.map(s => `<option${TAB.filterS === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
+        <button class="btn small ghost hide" type="button" id="tReset" data-aksi="resetFilter">Reset filter</button>
         <span class="sp"></span><button class="btn small" type="button" data-aksi="csv">${ik('unduh')}CSV</button><button class="btn small" type="button" data-aksi="cetak">${ik('cetak')}Cetak</button></div>
-      <div class="tbl-wrap" data-tabel></div><p class="muted small" id="tInfo"></p>
+      <div class="tbl-wrap" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div>
     </div>`;
   if (m === 'inventory' && TAB.tab === 'gerak') S.rows.movement = await api('/api/m/movement');
   if (m === 'rab' && TAB.tab === 'data') S.rows.rabdoc = await api('/api/rabdoc');
@@ -504,16 +508,36 @@ function aksiBaris(m, r) {
 const def0 = m => MODUL[m]?.kode || '';
 // hak approval pengguna yang sedang masuk (diatur pemilik data di menu Pengguna); '' = boleh
 function tanpaHak(r) { const h = S.boot?.pengguna?.hak; if (!h || h.semua) return ''; if (!(h.jenis || []).includes(r.docType)) return `tidak punya hak ${r.docType}`; if (N(h.batas) > 0 && N(r.amount) > N(h.batas)) return `di atas batas ${rp(h.batas)}`; return ''; }
+function urutBaris(rows, k, dir) {
+  if (!k) return rows;
+  const num = numKol(k);
+  return [...rows].sort((a, b) => {
+    const va = a[k], vb = b[k];
+    if (num) return (N(va) - N(vb)) * dir;
+    return String(va ?? '').localeCompare(String(vb ?? ''), 'id', { numeric: true, sensitivity: 'base' }) * dir;
+  });
+}
 function gambarTabel() {
   const wrap = $('#page [data-tabel]'); if (!wrap) return; const m = HAL; const gerak = m === 'inventory' && TAB.tab === 'gerak';
-  const kol = kolomAktif(), rows = barisTersaring(); const uang = kol.filter(([k]) => UANG.has(k) && !['unitPrice'].includes(k));
-  wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => `<th class="${numKol(k) ? 'num' : ''}">${esc(l)}</th>`).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
+  const kol = kolomAktif(), tersaring = urutBaris(barisTersaring(), TAB.sort, TAB.dir); const uang = kol.filter(([k]) => UANG.has(k) && !['unitPrice'].includes(k));
+  const per = TAB.per || 50, totalH = Math.max(1, Math.ceil(tersaring.length / per));
+  if (TAB.hal > totalH) TAB.hal = totalH;
+  const tampilSemua = TAB.semua || tersaring.length <= per;
+  const start = tampilSemua ? 0 : (TAB.hal - 1) * per;
+  const rows = tampilSemua ? tersaring : tersaring.slice(start, start + per);
+  const thSort = (k, l) => `<th class="${numKol(k) ? 'num ' : ''}sort"${TAB.sort === k ? ` aria-sort="${TAB.dir > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-msort="${esc(k)}">${esc(l)}<i>${TAB.sort === k ? (TAB.dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
+  wrap.innerHTML = tersaring.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
     <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(m, r)}</td>`}</tr>`).join('')}</tbody>
-    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) ? rp(rows.reduce((s, r) => s + N(r[k]), 0)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
+    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) ? rp(tersaring.reduce((s, r) => s + N(r[k]), 0)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
     : `<div class="empty">${(S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`}</div>`;
-  $('#tInfo').textContent = rows.length ? `${rows.length} baris` : '';
+  const adaFilter = !!(S.q || TAB.filterP || TAB.filterS || TAB.filterG);
+  $('#tReset')?.classList.toggle('hide', !adaFilter);
+  $('#tInfo').textContent = tersaring.length ? (tampilSemua ? `${tersaring.length} baris` : `Menampilkan ${start + 1}–${start + rows.length} dari ${tersaring.length} baris`) : '';
+  const pg = $('#tPg');
+  if (pg) pg.innerHTML = tersaring.length > per ? (TAB.semua ? `<button class="btn small ghost" type="button" data-mhal="paged">Per ${per} baris</button>`
+    : `<button class="btn small" type="button" data-mhal="prev"${TAB.hal <= 1 ? ' disabled' : ''}>‹</button><span>Hal ${TAB.hal} / ${totalH}</span><button class="btn small" type="button" data-mhal="next"${TAB.hal >= totalH ? ' disabled' : ''}>›</button><button class="btn small ghost" type="button" data-mhal="all">Semua</button>`) : '';
 }
-$('#page').addEventListener('input', e => { if (e.target.id === 'fq') { S.q = e.target.value.trim().toLowerCase(); $('#cari').value = e.target.value; gambarTabel(); } });
+$('#page').addEventListener('input', e => { if (e.target.id === 'fq') { S.q = e.target.value.trim().toLowerCase(); $('#cari').value = e.target.value; cariTabel(); } });
 // status tender langsung dari daftar: klik label status → menu pilihan status
 function tutupMenuStatus() { document.querySelector('.st-menu')?.remove(); document.removeEventListener('pointerdown', luarMenuStatus, true); }
 function luarMenuStatus(e) { if (!e.target.closest('.st-menu') && !e.target.closest('[data-stbtn]')) tutupMenuStatus(); }
@@ -531,12 +555,15 @@ function bukaMenuStatus(btn) {
 $('#page').addEventListener('click', e => { const b = e.target.closest('[data-stbtn]'); if (b) bukaMenuStatus(b); });
 window.addEventListener('hashchange', tutupMenuStatus); window.addEventListener('scroll', tutupMenuStatus, true);
 $('#page').addEventListener('change', async e => {
-  if (e.target.id === 'fp') { TAB.filterP = e.target.value; gambarTabel(); } if (e.target.id === 'fs') { TAB.filterS = e.target.value; gambarTabel(); } if (e.target.id === 'fg') { TAB.filterG = e.target.value; gambarTabel(); } });
+  if (e.target.id === 'fp') { TAB.filterP = e.target.value; TAB.hal = 1; gambarTabel(); } if (e.target.id === 'fs') { TAB.filterS = e.target.value; TAB.hal = 1; gambarTabel(); } if (e.target.id === 'fg') { TAB.filterG = e.target.value; TAB.hal = 1; gambarTabel(); } });
 $('#page').addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
   try {
-    if (t.dataset.tab) { TAB.tab = t.dataset.tab; await pgModul(HAL); return; }
+    if (t.dataset.msort) { const k = t.dataset.msort; TAB.dir = TAB.sort === k ? -TAB.dir : 1; TAB.sort = k; TAB.hal = 1; gambarTabel(); return; }
+    if (t.dataset.mhal) { const v = t.dataset.mhal; if (v === 'all') TAB.semua = true; else if (v === 'paged') { TAB.semua = false; TAB.hal = 1; } else if (v === 'prev') TAB.hal = Math.max(1, TAB.hal - 1); else if (v === 'next') TAB.hal++; gambarTabel(); return; }
+    if (t.dataset.tab) { TAB.tab = t.dataset.tab; TAB.sort = null; TAB.hal = 1; await pgModul(HAL); return; }
     const a = t.dataset.aksi, r = t.dataset.r;
+    if (a === 'resetFilter') { S.q = ''; TAB.filterP = ''; TAB.filterS = ''; TAB.filterG = ''; TAB.hal = 1; $('#cari').value = ''; if ($('#fq')) $('#fq').value = ''; if ($('#fp')) $('#fp').value = ''; if ($('#fs')) $('#fs').value = ''; if ($('#fg')) $('#fg').value = ''; gambarTabel(); return; }
     if (a === 'tambah') { if (['procurement', 'po', 'project', 'rab', 'tender'].includes(HAL)) { location.hash = `#/${HAL}/baru`; return; } return formModul(HAL); }
     if (a === 'csv') { const rows = barisTersaring(), kol = kolomAktif(); return unduhCSV(`${HAL}-${hariIni()}`, kol, rows.map(x => ({ ...x, projectCode: x.projectCode ? `${x.projectCode}${namaProyek(x.projectCode) ? ' — ' + namaProyek(x.projectCode) : ''}` : x.projectCode }))); }
     if (a === 'cetak') { const kol = kolomAktif(), rows = barisTersaring(); return cetak(MODUL[HAL].title, `<table><thead><tr>${kol.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'n' : ''}">${UANG.has(k) ? rp(x[k]) : QTY.has(k) ? angka(x[k]) : TGL.has(k) ? tgl(x[k]) : esc(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`); }
@@ -696,10 +723,14 @@ async function pgCosting() {
   const fp = proyek.some(p => p.projectCode === TAB.filterP) ? TAB.filterP : proyek[0]?.projectCode || ''; TAB.filterP = fp;
   $('#page').innerHTML = `<div class="phead"><div><h2>Project Costing</h2><p>Budget, komitmen PO, dan biaya actual per pos anggaran (RAB). Actual diambil dari buku besar Zahir per proyek dan pemakaian material.</p></div>
     <div class="row"><select id="cP" class="dsb-f" aria-label="Pilih proyek">${proyek.map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === fp ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>
-    <button class="btn" type="button" id="cTarik"${fp ? '' : ' disabled'}>${ik('zahir')}Tarik dari Zahir</button><a class="btn ghost" href="#/cost/daftar">Daftar biaya & penyesuaian</a></div></div>
+    <button class="btn" type="button" id="cTarik"${fp ? '' : ' disabled'}>${ik('zahir')}Tarik dari Zahir</button><button class="btn small" type="button" id="cCsv"${fp ? '' : ' disabled'}>${ik('unduh')}CSV</button><button class="btn small" type="button" id="cCetak"${fp ? '' : ' disabled'}>${ik('cetak')}Cetak</button><a class="btn ghost" href="#/cost/daftar">Daftar biaya & penyesuaian</a></div></div>
     <div id="cIsi">${fp ? '<div class="lap-load"><span class="spin"></span>Menghitung biaya proyek…</div>' : '<div class="empty">Belum ada proyek. Buat proyek di Project Management.</div>'}</div>`;
   $('#cP').onchange = e => { TAB.filterP = e.target.value; pgCosting(); };
   $('#cTarik').onclick = () => tarikGL(fp, true);
+  $('#cCsv').onclick = () => { const d = CST.data; if (!d) return; const kol = [['rabDoc', 'No. RAB'], ['kode', 'Kode'], ['material', 'Pos anggaran'], ['type', 'Jenis'], ['wbs', 'WBS'], ['budget', 'Budget'], ['committed', 'Committed'], ['actual', 'Actual'], ['sisa', 'Sisa'], ['pakai', 'Terpakai %'], ['status', 'Status']];
+    const rows = [...d.pos.map(x => ({ ...x, pakai: Math.round(x.pakai * 10) / 10 })), ...(d.lain.length ? [{ rabDoc: '', kode: '', material: 'Biaya tanpa pos RAB', type: '', wbs: '', budget: 0, committed: 0, actual: d.ringkas.lain, sisa: 0, pakai: 0, status: 'Perlu dipetakan' }] : [])];
+    unduhCSV(`costing-${fp}-${hariIni()}`, kol, rows); };
+  $('#cCetak').onclick = () => { const d = CST.data, t = $('#cIsi .cs-t'); if (!d || !t) return; cetak(`Project Costing — ${d.proyek.kode} ${d.proyek.nama}`, t.outerHTML); };
   if (!fp) return;
   await gambarCosting(fp);
   // tarik otomatis bila sudah masuk Zahir dan terakhir ditarik > 15 menit lalu
@@ -738,9 +769,22 @@ async function gambarCosting(fp) {
         <tfoot><tr><td>Total</td><td></td><td class="num">${rp(r.rab)}</td><td class="num">${rp(r.committed)}</td><td class="num">${rp(r.actual)}</td><td class="num${r.rab - r.committed - r.actual < 0 ? ' neg' : ''}">${rp(r.rab - r.committed - r.actual)}</td><td></td><td></td></tr></tfoot></table></div>
         <div class="cs-leg"><span><i class="a"></i>Actual</span><span><i class="c"></i>Committed</span></div>` : '<div class="empty">Proyek ini belum punya RAB. Buat RAB di menu RAB & Budget.</div>'}
     </div>`;
-  const t = $('#cIsi .cs-t'); if (t) { const tog = tr => { const k = tr.dataset.pos; CST.buka.has(k) ? CST.buka.delete(k) : CST.buka.add(k); gambarCostingUlang(); }; t.onclick = e => { const tr = e.target.closest('.cs-row'); if (tr) tog(tr); }; t.onkeydown = e => { const tr = e.target.closest('.cs-row'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tog(tr); } }; }
+  const t = $('#cIsi .cs-t'); if (t) { t.onclick = e => { const tr = e.target.closest('.cs-row'); if (tr) toggleCostingRow(tr); }; t.onkeydown = e => { const tr = e.target.closest('.cs-row'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleCostingRow(tr); } }; }
 }
-function gambarCostingUlang() { const y = scrollY; gambarCosting(TAB.filterP).then(() => scrollTo(0, y)); }
+function toggleCostingRow(tr) {
+  const k = tr.dataset.pos, d = CST.data; if (!k || !d) return;
+  const buka = !CST.buka.has(k);
+  if (buka) CST.buka.add(k); else CST.buka.delete(k);
+  tr.classList.toggle('open', buka); tr.setAttribute('aria-expanded', String(buka));
+  const next = tr.nextElementSibling;
+  if (next && next.classList.contains('cs-det')) next.remove();
+  if (buka) {
+    const src = k === '__lain' ? d.lain : (d.pos.find(x => String(x.id) === k)?.sumber || []);
+    const det = document.createElement('tr'); det.className = 'cs-det';
+    det.innerHTML = `<td colspan="8">${sumberTabel(src)}</td>`;
+    tr.after(det);
+  }
+}
 function sumberTabel(src) {
   if (!src.length) return '<div class="muted small" style="padding:6px 0">Belum ada PO atau biaya untuk pos ini.</div>';
   const w = { 'PO': 'info', 'Buku besar Zahir': 'ok', 'Faktur Zahir': 'ok', 'Pemakaian material': 'abu', 'Accrual': 'warn', 'Manual': '' };

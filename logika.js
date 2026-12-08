@@ -94,16 +94,24 @@ function ringkasBudget(all, projectCode, { kecualiPR = '', kecualiRab = '' } = {
   return { projectCode, projectName: p.projectName || '', budget: N(p.budget), pendapatan: N(p.contractValue), rab, komitmen: prs.reduce((s, x) => s + totalPR(x), 0),
     pr: prs.filter(x => x.status !== 'PO Issued').reduce((s, x) => s + totalPR(x), 0), po: prs.filter(x => x.status === 'PO Issued').reduce((s, x) => s + totalPR(x), 0) };
 }
-async function infoBudget(projectCode, opsi) { const c = await db.connect(); try { return ringkasBudget(await semua(c), projectCode, opsi); } finally { c.release(); } }
+async function infoBudget(projectCode, opsi) {
+  const c = await db.connect();
+  try { return ringkasBudget(await ambilModul(c, ['project', 'rab', 'procurement'], projectCode), projectCode, opsi); } finally { c.release(); }
+}
 // cek PR / PO: kembalikan daftar pelanggaran { jenis: qty | nilai | proyek, teks, lebih }
 async function cekBudget(c, { projectCode, rabDoc, items, kecuali, sudahCommitted = false }) {
-  const all = await semua(c); const prs = all.procurement.filter(p => p.id !== String(kecuali || ''));
+  const all = await ambilModul(c, ['project', 'rab', 'procurement'], projectCode);
+  const prs = all.procurement.filter(p => p.id !== String(kecuali || ''));
+  const rabUrut = [...all.rab].sort((a, b) => Number(a.id) - Number(b.id));
   const out = []; const dipakai = {};
   for (const it of items) {
-    const rab = await rabUntuk(c, projectCode, it, rabDoc, false); if (!rab) continue;
-    const sisa = metrik(rab.data, prs).available + (sudahCommitted ? N(it.requestQty) : 0) - (dipakai[rab.id] || 0);   // PO terbit: qty-nya sendiri sudah masuk committed dipakai[rab.id] = (dipakai[rab.id] || 0) + N(it.requestQty);
-    const harga = N(rab.data.unitPrice), nv = nilaiBaris(it), sn = Math.max(0, sisa) * harga;
-    if (N(it.requestQty) > sisa + 1e-9) out.push({ jenis: 'qty', material: it.material, teks: `${it.material}: kuantitas ${N(it.requestQty).toLocaleString('id-ID')} melebihi sisa budget ${Math.max(0, sisa).toLocaleString('id-ID')} ${rab.data.unit || ''}`.trim(), lebih: Math.max(0, nv - sn) });
+    const jenis = it.type === 'Jasa' ? 'Jasa' : 'Barang';
+    const rab = rabUrut.find(r => r.material === it.material && (r.type === 'Jasa' ? 'Jasa' : 'Barang') === jenis && (!rabDoc || r.rabDoc === rabDoc));
+    if (!rab) continue;
+    const sisa = metrik(rab, prs).available + (sudahCommitted ? N(it.requestQty) : 0) - (dipakai[rab.id] || 0);   // PO terbit: qty-nya sendiri sudah masuk committed
+    dipakai[rab.id] = (dipakai[rab.id] || 0) + N(it.requestQty);
+    const harga = N(rab.unitPrice), nv = nilaiBaris(it), sn = Math.max(0, sisa) * harga;
+    if (N(it.requestQty) > sisa + 1e-9) out.push({ jenis: 'qty', material: it.material, teks: `${it.material}: kuantitas ${N(it.requestQty).toLocaleString('id-ID')} melebihi sisa budget ${Math.max(0, sisa).toLocaleString('id-ID')} ${rab.unit || ''}`.trim(), lebih: Math.max(0, nv - sn) });
     else if (nv > sn + 0.5) out.push({ jenis: 'nilai', material: it.material, teks: `${it.material}: nilai ${rpS(nv)} melebihi sisa nilai budget ${rpS(sn)} (harga di atas harga RAB ${rpS(harga)})`, lebih: nv - sn });
   }
   const r = ringkasBudget({ ...all, procurement: prs }, projectCode); const total = items.reduce((s, i) => s + nilaiBaris(i), 0);
@@ -129,15 +137,32 @@ function hitung(modul, rows, all, set) {
   if (modul === 'project') return rows.map(r => ({ ...r, zahir: r.zahirId ? 'Terkirim' : r.zahirError ? 'Gagal' : 'Belum', progress: all.progress.filter(x => x.projectCode === r.projectCode).reduce((s, x) => Math.max(s, N(x.actualPct)), 0) }));
   return rows;
 }
-async function semua(c) {
-  const out = {}; for (const m of ['rabdoc', 'project', 'rab', 'procurement', 'progress', 'approval', 'inventory', 'cost', 'tender', 'site']) out[m] = [];
-  for (const r of (await c.query(`SELECT * FROM catatan ORDER BY dibuat DESC, id DESC`)).rows) (out[r.modul] = out[r.modul] || []).push(baris(r));
+async function ambilModul(c, moduls, projectCode = '') {
+  const list = [...new Set(moduls)];
+  const out = {}; for (const m of list) out[m] = [];
+  if (!list.length) return out;
+  const params = [list];
+  let sql = `SELECT * FROM catatan WHERE modul = ANY($1)`;
+  if (projectCode) {
+    params.push(projectCode);
+    sql += ` AND (data->>'projectCode' = $2 OR modul = 'tender' OR (modul = 'project' AND kode = $2))`;
+  }
+  sql += ` ORDER BY dibuat DESC, id DESC`;
+  for (const r of (await c.query(sql, params)).rows) (out[r.modul] = out[r.modul] || []).push(baris(r));
   return out;
 }
+async function semua(c) {
+  return ambilModul(c, ['rabdoc', 'project', 'rab', 'procurement', 'progress', 'approval', 'inventory', 'cost', 'tender', 'site']);
+}
+const DEPS_DAFTAR = { rab: ['rab', 'procurement'], project: ['project', 'progress'] };
 async function daftar(modul) {
   if (!MODUL[modul] && modul !== 'movement') throw bad('Modul tidak dikenal.', 404);
   const c = await db.connect();
-  try { const all = await semua(c), set = await pengaturan(c); return hitung(modul, all[modul] || [], all, set); } finally { c.release(); }
+  try {
+    const all = await ambilModul(c, DEPS_DAFTAR[modul] || [modul]);
+    const set = await pengaturan(c);
+    return hitung(modul, all[modul] || [], all, set);
+  } finally { c.release(); }
 }
 
 // ---- validasi isian menurut definisi modul ----
@@ -428,7 +453,8 @@ async function gerakStok(b, user) {
 async function dasbor(filterProyek = '') {
   const c = await db.connect();
   try {
-    const all = await semua(c), set = await pengaturan(c);
+    const mods = ['project', 'rab', 'procurement', 'progress', 'approval', 'inventory', 'cost', 'tender'];
+    const all = await ambilModul(c, mods, filterProyek), set = await pengaturan(c);
     if (filterProyek) for (const m of Object.keys(all)) if (m !== 'tender' && m !== 'rabdoc') all[m] = all[m].filter(x => x.projectCode === filterProyek);
     const rab = hitung('rab', all.rab, all, set);
     const budget = rab.reduce((s, r) => s + r.budgetAmount, 0);
@@ -495,12 +521,27 @@ function hitungCosting(all, projectCode, set) {
 }
 async function costing(projectCode) {
   const c = await db.connect();
-  try { const all = await semua(c), set = await pengaturan(c); all.pengaturanZ = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {}; return hitungCosting(all, projectCode, set); } finally { c.release(); }
+  try {
+    const all = await ambilModul(c, ['project', 'rab', 'procurement', 'cost', 'progress'], projectCode), set = await pengaturan(c);
+    all.pengaturanZ = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {};
+    return hitungCosting(all, projectCode, set);
+  } finally { c.release(); }
 }
+const DEPS_LAPORAN = {
+  budget: ['project', 'rab', 'procurement'],
+  cost: ['project', 'cost'],
+  profit: ['project', 'cost'],
+  procurement: ['project', 'procurement'],
+  tender: ['tender'],
+  rab: ['project', 'rab', 'procurement'],
+};
 async function laporan(jenis) {
   const c = await db.connect();
   try {
-    const all = await semua(c), set = await pengaturan(c);
+    const def = MODUL[jenis];
+    if (!DEPS_LAPORAN[jenis] && !def) throw bad('Laporan tidak dikenal.', 404);
+    const mods = DEPS_LAPORAN[jenis] || ['project', jenis, ...(jenis === 'project' ? ['progress'] : [])];
+    const all = await ambilModul(c, mods), set = await pengaturan(c);
     const nama = kode => (all.project.find(p => p.projectCode === kode) || {}).projectName || '';
     if (jenis === 'budget') return hitung('rab', all.rab, all, set).map(r => { const m = metrik(r, all.procurement); return { Proyek: `${r.projectCode}${nama(r.projectCode) ? ' — ' + nama(r.projectCode) : ''}`, Material: r.material, Satuan: r.unit, 'Budget qty': r.budgetQty, Actual: m.actual, Committed: m.committed, Reserved: m.reserved, 'PR tertahan': m.requested, Sisa: m.available, 'Terpakai %': Math.round(m.utilized * 10) / 10, 'Nilai budget': m.budgetAmount, Status: r.status }; });
     if (jenis === 'cost') return all.project.map(p => { const b = all.cost.filter(x => x.projectCode === p.projectCode && x.status !== 'Cancelled'); const s = t => b.filter(x => x.costType === t).reduce((a, x) => a + N(x.amount), 0); return { Proyek: `${p.projectCode} — ${p.projectName}`, Budget: N(p.budget), Actual: s('Actual'), Commitment: s('Commitment'), Accrual: s('Accrual'), Total: s('Actual') + s('Commitment') + s('Accrual'), 'Sisa budget': N(p.budget) - s('Actual') - s('Commitment') - s('Accrual') }; });
@@ -508,7 +549,6 @@ async function laporan(jenis) {
     const label = kode => kode ? `${kode}${nama(kode) ? ' — ' + nama(kode) : ''}` : '';
     if (jenis === 'procurement') return hitung('procurement', all.procurement, all, set).map(r => ({ Tanggal: r.requestDate || '', 'No. PR': r.kode, RAB: r.rabDoc || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '', Barang: r.material || '', Baris: r.itemCount, Total: Math.round(totalPR(r) * 100) / 100, 'No. PO': r.poNumber || '', 'Tanggal PO': r.poDate || '', 'PO di Zahir': r.zahirPoNumber ? 'Ya' : r.poNumber ? 'Tidak' : '', Status: r.status || '' }));
     if (jenis === 'tender') return all.tender.map(r => ({ 'No. tender': r.kode, 'Nama proyek': r.projectName || '', Pelanggan: r.customer || '', Jenis: r.projectType || '', 'Anggaran pendapatan': N(r.estimatedValue), 'Estimasi biaya': N(r.estimatedCost), 'Estimasi margin': N(r.estimatedValue) - N(r.estimatedCost), Deadline: r.deadline || '', Status: r.status || '', Proyek: r.projectCode || '' }));
-    const def = MODUL[jenis]; if (!def) throw bad('Laporan tidak dikenal.', 404);
     return hitung(jenis, all[jenis] || [], all, set).map(r => { const o = {}; for (const k of def.columns) o[def.labels[k] || k] = k === 'projectCode' && r[k] ? `${r[k]}${nama(r[k]) ? ' — ' + nama(r[k]) : ''}` : r[k] ?? ''; return o; });
   } finally { c.release(); }
 }
@@ -534,7 +574,7 @@ function bersihkanBarisRab(raw, set) {
 async function rabDocs() {
   const c = await db.connect();
   try {
-    const all = await semua(c), set = await pengaturan(c); const lines = hitung('rab', all.rab, all, set);
+    const all = await ambilModul(c, ['rabdoc', 'rab', 'procurement']), set = await pengaturan(c); const lines = hitung('rab', all.rab, all, set);
     return (all.rabdoc || []).map(d => { const l = lines.filter(x => x.rabDoc === d.kode); const st = ['Exceeded', 'Critical', 'Warning'].find(s => l.some(x => x.status === s)) || 'Aman';
       return { ...d, rabNo: d.kode, itemCount: l.length, barang: l.filter(x => x.type !== 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), jasa: l.filter(x => x.type === 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), total: l.reduce((s, x) => s + x.budgetAmount, 0), status: st }; });
   } finally { c.release(); }
@@ -542,8 +582,12 @@ async function rabDocs() {
 async function rabDoc(kode) {
   const c = await db.connect();
   try {
-    const all = await semua(c), set = await pengaturan(c); const d = (all.rabdoc || []).find(x => x.kode === kode); if (!d) throw bad('Dokumen RAB tidak ditemukan.', 404);
-    const prs = all.procurement; const items = hitung('rab', all.rab.filter(x => x.rabDoc === kode), all, set).sort((a, b) => N(a.line) - N(b.line)).map(x => ({ ...x, used: pakai(x, prs) }));
+    const set = await pengaturan(c);
+    const dRow = await cariKode(c, 'rabdoc', kode); if (!dRow) throw bad('Dokumen RAB tidak ditemukan.', 404);
+    const d = baris(dRow);
+    const rabRows = (await c.query(`SELECT * FROM catatan WHERE modul = 'rab' AND data->>'rabDoc' = $1 ORDER BY id`, [kode])).rows.map(baris);
+    const prs = (await c.query(`SELECT * FROM catatan WHERE modul = 'procurement' AND data->>'projectCode' = $1 AND data->>'status' = ANY($2)`, [d.projectCode, PR_TERTAHAN])).rows.map(baris);
+    const items = hitung('rab', rabRows, { procurement: prs }, set).sort((a, b) => N(a.line) - N(b.line)).map(x => ({ ...x, used: pakai(x, prs) }));
     return { ...d, rabNo: d.kode, items };
   } finally { c.release(); }
 }
@@ -558,14 +602,15 @@ async function simpanRabDoc(body, user, kode) {
     if (doc && doc.data.projectCode !== projectCode) throw bad('Proyek dokumen RAB tidak bisa diganti. Buat dokumen RAB baru untuk proyek lain.');
     const head = { projectCode, date, description: String(body.description || '').slice(0, 2000) };
     if (doc) await ubahData(c, doc.id, { ...doc.data, ...head }); else doc = { kode: (await tambah(c, 'rabdoc', head, user.nama, body.rabNo)).kode };
-    const prs = await ambil(c, 'procurement');
-    const lama = (await c.query(`SELECT * FROM catatan WHERE modul = 'rab' AND data->>'rabDoc' = $1 FOR UPDATE`, [doc.kode])).rows;
+    const prs = (await c.query(`SELECT * FROM catatan WHERE modul = 'procurement' AND data->>'projectCode' = $1 AND data->>'status' = ANY($2)`, [projectCode, PR_TERTAHAN])).rows.map(baris);
+    const semuaRabProyek = (await c.query(`SELECT * FROM catatan WHERE modul = 'rab' AND data->>'projectCode' = $1 FOR UPDATE`, [projectCode])).rows;
+    const lama = semuaRabProyek.filter(r => r.data.rabDoc === doc.kode);
     // baris yang dihapus: hanya bila belum terpakai
     for (const r of lama) if (!items.some(i => i.id === String(r.id))) { if (pakai(r.data, prs) > 0) throw bad(`"${r.data.material}" sudah terpakai/dipesan, tidak bisa dihapus dari RAB.`); await c.query(`DELETE FROM catatan WHERE id = $1`, [r.id]); }
     let no = lama.reduce((m, r) => Math.max(m, N(r.data.line)), 0);
     for (const it of items) {
-      const dobel = (await c.query(`SELECT data->>'rabDoc' AS d FROM catatan WHERE modul = 'rab' AND data->>'projectCode' = $1 AND lower(data->>'material') = lower($2) AND coalesce(data->>'type', 'Barang') = $3 AND id <> $4`, [projectCode, it.material, it.type, Number(it.id) || 0])).rows[0];
-      if (dobel) throw bad(`"${it.material}" sudah ada di RAB ${dobel.d || 'lain'} untuk proyek ini. Ubah baris di dokumen itu.`);
+      const dobel = semuaRabProyek.find(r => String(r.id) !== String(it.id || '') && String(r.data.material || '').toLowerCase() === it.material.toLowerCase() && (r.data.type || 'Barang') === it.type);
+      if (dobel) throw bad(`"${it.material}" sudah ada di RAB ${dobel.data.rabDoc || 'lain'} untuk proyek ini. Ubah baris di dokumen itu.`);
       const { id, ...data } = it; const r = lama.find(x => String(x.id) === id);
       if (r) {
         const used = N(r.data.actualQty) + N(r.data.committedQty) + N(r.data.reservedQty);
@@ -575,7 +620,7 @@ async function simpanRabDoc(body, user, kode) {
       } else { no++; await tambah(c, 'rab', { ...data, projectCode, rabDoc: doc.kode, line: no, actualQty: 0, committedQty: 0, reservedQty: 0 }, user.nama, `${doc.kode}/${no}`); }
     }
     // kunci nilai: total semua RAB proyek tidak boleh melebihi estimasi biaya proyek
-    { const all = await semua(c); const r = ringkasBudget(all, projectCode); if (r.budget > 0 && r.rab > r.budget + 0.5) throw bad(`Total RAB proyek ${projectCode} menjadi ${rpS(r.rab)}, melebihi estimasi biaya proyek ${rpS(r.budget)} (lebih ${rpS(r.rab - r.budget)}). Kurangi RAB atau naikkan estimasi biaya di data proyek.`); }
+    { const all = await ambilModul(c, ['project', 'rab', 'procurement'], projectCode); const r = ringkasBudget(all, projectCode); if (r.budget > 0 && r.rab > r.budget + 0.5) throw bad(`Total RAB proyek ${projectCode} menjadi ${rpS(r.rab)}, melebihi estimasi biaya proyek ${rpS(r.budget)} (lebih ${rpS(r.rab - r.budget)}). Kurangi RAB atau naikkan estimasi biaya di data proyek.`); }
     await catat(c, user.nama, kode ? 'ubah RAB' : 'buat RAB', 'rab', doc.kode, `${items.length} baris`);
     await c.query('COMMIT'); return { kode: doc.kode, pesan: kode ? 'RAB diperbarui.' : `RAB ${doc.kode} disimpan.` };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
@@ -591,4 +636,4 @@ async function hapusRabDoc(kode, user) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-module.exports = { costing, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, metrik, hariIni, N, bad };
+module.exports = { costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };

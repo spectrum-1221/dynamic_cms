@@ -540,3 +540,12 @@ input.in-angka{text-align:right;font-variant-numeric:tabular-nums}
 .trx-grid .tbl td input.lebih,.trx-grid .tbl td input.lebih:disabled{color:#c62828;font-weight:700;background:#fde3e3;border-color:#ef9a9a}
 .trx-grid .tbl td.jml.lebih{color:#c62828}
 .bstat .bl.lb,.bstat.bad .bl.lb b{color:#c62828}.bstat .bl.lb{font-weight:600}
+/* ---- sorting tabel modul, paginasi & tautan dashboard ---- */
+.tbl th.sort button{all:unset;cursor:pointer;display:inline-flex;gap:5px;align-items:center}
+.tbl th.sort button i{font-style:normal;font-size:10px;color:var(--muted)}
+.tbl th.sort[aria-sort="ascending"] button i,.tbl th.sort[aria-sort="descending"] button i{color:var(--blue)}
+.tbl th.sort button:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
+.tbl-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px}
+.tbl-foot #tInfo,.tbl-foot .lap-pg{margin:0}
+.plist .pi .pi-link{color:var(--ink);text-decoration:none}
+.plist .pi .pi-link:hover b{color:var(--blue);text-decoration:underline}

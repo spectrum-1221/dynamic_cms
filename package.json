@@ -4,6 +4,7 @@
   "description": "Dynamic CMS (Contractor Management System) — proyek, RAB, procurement, stok, progress & approval di PostgreSQL sendiri; master & biaya dibaca dari Zahir, PO dikirim ke Zahir.",
   "scripts": {
     "start": "node mulai.js",
+    "test": "node --test tests/unit.js",
     "test:e2e": "node tests/e2e.js",
     "desktop": "electron .",
     "fetch:pg": "node scripts/fetch-postgres.js",

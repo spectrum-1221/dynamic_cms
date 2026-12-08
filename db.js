@@ -17,8 +17,26 @@ const EXPLICIT = !!BASE.database, CONTROL_DB = BASE.database || 'postgres', CONT
 const mkPool = (database, extra = {}) => { const p = new Pool({ ...BASE, database, max: 8, ssl: BASE.ssl || undefined, ...extra }); p.on('error', e => console.error('[pg]', e.message)); return p; };
 const pool = mkPool(CONTROL_DB, CONTROL_SCHEMA === 'public' ? {} : { options: `-c search_path=${CONTROL_SCHEMA},public` });   // tabel global (pengguna, ruang, sesi); search_path tidak pernah diubah
 const legacyPool = mkPool(CONTROL_DB, { max: 4 });   // data CMS lama (schema r_N di database kontrol); search_path diatur per koneksi
-const pools = new Map();           // satu pool per database data CMS
-const poolFor = name => { if (!name) return legacyPool; let p = pools.get(name); if (!p) { p = mkPool(name); pools.set(name, p); } return p; };
+const POOL_MAX_CACHED = 16, POOL_IDLE_MS = 15 * 60e3;
+const pools = new Map();           // satu pool per database data CMS: nama → { pool, at }
+function closePool(name) { const e = pools.get(name); if (!e) return Promise.resolve(); pools.delete(name); return e.pool.end().catch(() => {}); }
+function evictPools() {
+  const now = Date.now();
+  for (const [k, e] of pools) if (now - e.at > POOL_IDLE_MS) closePool(k);
+  while (pools.size > POOL_MAX_CACHED) {
+    let oldest = null;
+    for (const [k, e] of pools) if (!oldest || e.at < oldest[1]) oldest = [k, e.at];
+    if (!oldest) break;
+    closePool(oldest[0]);
+  }
+}
+const poolFor = name => {
+  if (!name) return legacyPool;
+  let e = pools.get(name);
+  if (!e) { e = { pool: mkPool(name), at: Date.now() }; pools.set(name, e); evictPools(); }
+  else e.at = Date.now();
+  return e.pool;
+};
 const ident = s => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error('Nama schema/database tidak valid'); return '"' + s + '"'; };
 const tgt = () => als.getStore() || {};
 async function connect() {
@@ -48,7 +66,7 @@ async function dbExists(name, fresh = false) {
 async function pruneRuang() {
   const rs = (await pool.query(`SELECT id, db_name FROM ruang WHERE db_name IS NOT NULL`)).rows; const gone = [];
   for (const r of rs) if (!(await dbExists(r.db_name, true))) gone.push(r);
-  for (const r of gone) { const p = pools.get(r.db_name); if (p) { pools.delete(r.db_name); p.end().catch(() => {}); } await pool.query(`UPDATE sesi SET ruang_id = NULL WHERE ruang_id = $1`, [r.id]); await pool.query(`DELETE FROM ruang WHERE id = $1`, [r.id]); }
+  for (const r of gone) { await closePool(r.db_name); await pool.query(`UPDATE sesi SET ruang_id = NULL WHERE ruang_id = $1`, [r.id]); await pool.query(`DELETE FROM ruang WHERE id = $1`, [r.id]); }
   return gone.length;
 }
 async function createDatabase(name) {
@@ -58,7 +76,7 @@ async function createDatabase(name) {
 }
 async function dropDatabase(name) {
   if (!dbNameOk(name)) throw new Error('Nama database tidak valid');
-  const p = pools.get(name); if (p) { pools.delete(name); await p.end().catch(() => {}); }
+  await closePool(name);
   await pool.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [name]);
   await pool.query(`DROP DATABASE IF EXISTS ${ident(name)}`);
 }
@@ -85,6 +103,12 @@ const DATA = [
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '', UNIQUE (modul, kode))`,
   `CREATE INDEX IF NOT EXISTS catatan_modul ON catatan (modul, dibuat DESC)`,
   `CREATE INDEX IF NOT EXISTS catatan_proyek ON catatan ((data->>'projectCode'))`,
+  `CREATE INDEX IF NOT EXISTS catatan_modul_proyek ON catatan (modul, (data->>'projectCode'))`,
+  `CREATE INDEX IF NOT EXISTS catatan_modul_rabdoc ON catatan (modul, (data->>'rabDoc'))`,
+  `CREATE INDEX IF NOT EXISTS catatan_modul_status ON catatan (modul, (data->>'status'))`,
+  `CREATE INDEX IF NOT EXISTS catatan_modul_ref ON catatan (modul, (data->>'referenceId'))`,
+  `CREATE INDEX IF NOT EXISTS catatan_po_number ON catatan ((data->>'poNumber')) WHERE data->>'poNumber' IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS catatan_zahir_po_number ON catatan ((data->>'zahirPoNumber')) WHERE data->>'zahirPoNumber' IS NOT NULL`,
   // salinan data master Zahir (proyek, barang, gudang, kontak) — hanya dibaca dari Zahir, untuk pilihan di formulir
   `CREATE TABLE IF NOT EXISTS zmaster (
      jenis text NOT NULL, zid text NOT NULL, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '', data jsonb NOT NULL DEFAULT '{}',
