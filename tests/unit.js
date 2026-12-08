@@ -200,4 +200,9 @@ describe('repo.js — skema tabel master & modul terpisah', () => {
     assert.equal(proj.endDate, '');
     assert.equal(proj.zahirError, undefined);
   });
+
+  it('masterCounts mendukung object client dengan query() tanpa error', async () => {
+    const fakeClient = { query: async () => ({ rows: [{ j: 'barang', n: 3 }, { j: 'gudang', n: 0 }] }) };
+    assert.deepEqual(await repo.masterCounts(fakeClient), { barang: 3 });
+  });
 });

@@ -1,6 +1,7 @@
 // Lapisan akses data relasional untuk Dynamic CMS: memetakan tabel PostgreSQL per modul/master ke objek dokumen CMS.
 'use strict';
 const db = require('./db');
+const cx = c => (c && typeof c.query === 'function') ? c : { query: (t, p) => db.q(t, p) };
 
 const N = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const S = v => String(v ?? '');
@@ -51,11 +52,12 @@ function mapMasterRow(jenis, r) {
 }
 
 async function listMaster(c, jenis) {
-  const tbl = MASTER_TBL[jenis]; if (!tbl) throw new Error('Jenis master tidak dikenal: ' + jenis);
+  c = cx(c); const tbl = MASTER_TBL[jenis]; if (!tbl) throw new Error('Jenis master tidak dikenal: ' + jenis);
   return (await c.query(`SELECT * FROM ${tbl} ORDER BY nama`)).rows.map(r => mapMasterRow(jenis, r));
 }
 
 async function masterCounts(c) {
+  c = cx(c);
   const sql = Object.entries(MASTER_TBL).map(([j, tbl]) => `SELECT '${j}' AS j, count(*)::int AS n FROM ${tbl}`).join(' UNION ALL ');
   const out = {};
   for (const r of (await c.query(sql)).rows) if (r.n > 0) out[r.j] = r.n;
@@ -63,11 +65,12 @@ async function masterCounts(c) {
 }
 
 async function clearAllMasters(c) {
+  c = cx(c);
   for (const tbl of Object.values(MASTER_TBL)) await c.query(`DELETE FROM ${tbl}`);
 }
 
 async function replaceMaster(c, jenis, rows, mapFn) {
-  const tbl = MASTER_TBL[jenis]; if (!tbl) throw new Error('Jenis master tidak dikenal: ' + jenis);
+  c = cx(c); const tbl = MASTER_TBL[jenis]; if (!tbl) throw new Error('Jenis master tidak dikenal: ' + jenis);
   await c.query(`DELETE FROM ${tbl}`);
   let n = 0;
   for (const x of rows) {
@@ -96,7 +99,7 @@ async function replaceMaster(c, jenis, rows, mapFn) {
 }
 
 async function cocokMaster(c, jenis, cands) {
-  const tbl = MASTER_TBL[jenis]; if (!tbl) return null;
+  c = cx(c); const tbl = MASTER_TBL[jenis]; if (!tbl) return null;
   for (const v of cands.filter(x => x != null && String(x).trim())) {
     const r = (await c.query(`SELECT * FROM ${tbl} WHERE zid = $1 OR lower(kode) = lower($1) OR lower(nama) = lower($1) ORDER BY (zid = $1) DESC, (lower(kode) = lower($1)) DESC LIMIT 1`, [String(v).trim()])).rows[0];
     if (r) return mapMasterRow(jenis, r);
@@ -136,7 +139,7 @@ function rowToDoc(modul, r) {
 }
 
 async function attachProcurement(c, prs) {
-  if (!prs.length) return [];
+  c = cx(c); if (!prs.length) return [];
   const ids = prs.map(r => r.id);
   const prItemsRes = await c.query(`SELECT * FROM purchase_request_items WHERE pr_id = ANY($1) ORDER BY pr_id, line_no, id`, [ids]);
   const posRes = await c.query(`SELECT * FROM purchase_orders WHERE pr_id = ANY($1)`, [ids]);
@@ -180,7 +183,7 @@ async function attachProcurement(c, prs) {
 }
 
 async function fetchModul(c, modul, { projectCode = '', rabDoc = '', status = '', orderBy = 'dibuat DESC, id DESC' } = {}) {
-  const tbl = MODUL_TBL[modul]; if (!tbl) throw new Error('Modul tidak dikenal: ' + modul);
+  c = cx(c); const tbl = MODUL_TBL[modul]; if (!tbl) throw new Error('Modul tidak dikenal: ' + modul);
   const conds = [], params = [];
   const add = (col, val) => { params.push(val); conds.push(`${col} = $${params.length}`); };
   if (projectCode) add(modul === 'project' ? 'kode' : 'project_code', projectCode);
@@ -197,7 +200,7 @@ function toLegacyRow(modul, doc) {
 }
 
 async function findById(c, modul, id, lock = false) {
-  const tbl = MODUL_TBL[modul]; if (!tbl) return null;
+  c = cx(c); const tbl = MODUL_TBL[modul]; if (!tbl) return null;
   const r = (await c.query(`SELECT * FROM ${tbl} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [Number(id) || 0])).rows[0];
   if (!r) return null;
   const doc = modul === 'procurement' ? (await attachProcurement(c, [r]))[0] : rowToDoc(modul, r);
@@ -205,7 +208,7 @@ async function findById(c, modul, id, lock = false) {
 }
 
 async function findByKode(c, modul, kode, lock = false) {
-  const tbl = MODUL_TBL[modul]; if (!tbl) return null;
+  c = cx(c); const tbl = MODUL_TBL[modul]; if (!tbl) return null;
   const r = (await c.query(`SELECT * FROM ${tbl} WHERE kode = $1${lock ? ' FOR UPDATE' : ''}`, [kode])).rows[0];
   if (!r) return null;
   const doc = modul === 'procurement' ? (await attachProcurement(c, [r]))[0] : rowToDoc(modul, r);
@@ -240,7 +243,7 @@ function valsFor(modul, d) {
 }
 
 async function insertModul(c, modul, kode, data, oleh) {
-  const tbl = MODUL_TBL[modul];
+  c = cx(c); const tbl = MODUL_TBL[modul];
   const [, ...pairs] = valsFor(modul, data);
   const cols = ['kode', 'oleh', ...pairs.map(p => p[0])];
   const vals = [kode, oleh || '', ...pairs.map(p => p[1])];
@@ -254,7 +257,7 @@ async function insertModul(c, modul, kode, data, oleh) {
 }
 
 async function updateModul(c, modul, id, data) {
-  const tbl = MODUL_TBL[modul];
+  c = cx(c); const tbl = MODUL_TBL[modul];
   const [, ...pairs] = valsFor(modul, data);
   const sets = pairs.map(([col], i) => `${col} = $${i + 2}`).join(', ');
   const vals = [Number(id), ...pairs.map(p => p[1])];
@@ -270,11 +273,12 @@ async function updateModul(c, modul, id, data) {
 }
 
 async function deleteModul(c, modul, id) {
-  const tbl = MODUL_TBL[modul];
+  c = cx(c); const tbl = MODUL_TBL[modul];
   await c.query(`DELETE FROM ${tbl} WHERE id = $1`, [Number(id)]);
 }
 
 async function upsertPO(c, prId, d, items, isNew) {
+  c = cx(c);
   const vals = [
     Number(prId), S(d.poNumber), D(d.poDate), S(d.projectCode), S(d.rabDoc),
     S(d.vendor), S(d.warehouse), S(d.requester), S(d.poNotes), S(d.poBy), S(d.poCostKode),
@@ -293,6 +297,7 @@ async function upsertPO(c, prId, d, items, isNew) {
 }
 
 async function removePO(c, prId) {
+  c = cx(c);
   await c.query(`DELETE FROM purchase_orders WHERE pr_id = $1`, [Number(prId)]);
   await c.query(`UPDATE purchase_requests SET status = 'Approved', diubah = now() WHERE id = $1`, [Number(prId)]);
 }
