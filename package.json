@@ -38,6 +38,7 @@
       "desktop/**",
       "server.js",
       "db.js",
+      "repo.js",
       "logika.js",
       "laporan.js",
       "public/**",

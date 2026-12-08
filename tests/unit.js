@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 
 const L = require('../logika');
 const LAP = require('../laporan');
+const repo = require('../repo');
 const { plainLan, isPrivateAddr, isLoopbackAddr } = require('../server');
 
 describe('logika.js — penomoran dokumen', () => {
@@ -142,5 +143,61 @@ describe('server.js — helper jaringan', () => {
     assert.equal(plainLan({ host: '0.0.0.0', tls: false, trust: false }), true);
     assert.equal(plainLan({ host: '127.0.0.1', tls: false, trust: false }), false);
     assert.equal(plainLan({ host: '0.0.0.0', tls: true, trust: false }), false);
+  });
+});
+
+describe('repo.js — skema tabel master & modul terpisah', () => {
+  it('setiap master dan modul memiliki tabel PostgreSQL tersendiri', () => {
+    assert.deepEqual(Object.values(repo.MASTER_TBL), [
+      'master_project_statuses',
+      'master_accounts',
+      'master_warehouses',
+      'master_units',
+      'master_products',
+      'master_contacts',
+    ]);
+    assert.deepEqual(Object.values(repo.MODUL_TBL), [
+      'tenders',
+      'projects',
+      'rab_docs',
+      'rab_items',
+      'purchase_requests',
+      'inventory_items',
+      'stock_movements',
+      'site_reports',
+      'project_costs',
+      'progress_reports',
+      'approvals',
+    ]);
+  });
+
+  it('mapMasterRow dan rowToDoc memetakan tipe kolom relasional dengan benar', () => {
+    const prod = repo.mapMasterRow('barang', {
+      zid: 'zb1', kode: 'SMN-50', nama: 'Semen 50kg', unit: 'Zak', unit_id: 'u1',
+      harga: '65000.00', stok: '420.0000', kategori: 'Material', min_stok: '100.0000',
+      persediaan: true, aktif: true,
+    });
+    assert.equal(prod.data.harga, 65000);
+    assert.equal(prod.data.stok, 420);
+    assert.equal(prod.data.minStok, 100);
+
+    const cont = repo.mapMasterRow('kontak', { zid: 'k1', kode: 'V-1', nama: 'CV A', is_vendor: true, is_customer: false, is_employee: null });
+    assert.deepEqual(cont.data, { vendor: true, pelanggan: false, karyawan: null });
+
+    const proj = repo.rowToDoc('project', {
+      id: 7, kode: 'PRJ-01', project_name: 'Gedung', customer: 'PT X', manager: 'Ari',
+      contact_person: '', project_type: 'MEP', location: 'Jakarta',
+      start_date: '2026-01-10', end_date: null, est_finish_date: null,
+      status: 'In Progress', job_order: true, order_number: 'SPK-1',
+      contract_value: '2500000000.00', budget: '1800000000.00', is_active: true,
+      tender_no: 'TND-0001', zahir_id: 'zp1', zahir_customer_id: 'k3',
+      zahir_manager_id: 'k5', zahir_status_id: 'st1', zahir_error: '',
+    });
+    assert.equal(proj.id, '7');
+    assert.equal(proj.projectCode, 'PRJ-01');
+    assert.equal(proj.contractValue, 2500000000);
+    assert.equal(proj.budget, 1800000000);
+    assert.equal(proj.endDate, '');
+    assert.equal(proj.zahirError, undefined);
   });
 });

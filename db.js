@@ -97,29 +97,306 @@ const GLOBAL = [
      dibuat timestamptz NOT NULL DEFAULT now(), terakhir timestamptz NOT NULL DEFAULT now(), kedaluwarsa timestamptz NOT NULL)`
 ];
 const DATA = [
-  // semua dokumen CMS (proyek, tender, RAB, PR/PO, stok, laporan harian, biaya, progress, approval, pergerakan stok) — isi per modul di kolom data (jsonb)
-  `CREATE TABLE IF NOT EXISTS catatan (
-     id bigserial PRIMARY KEY, modul text NOT NULL, kode text NOT NULL, data jsonb NOT NULL DEFAULT '{}',
-     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '', UNIQUE (modul, kode))`,
-  `CREATE INDEX IF NOT EXISTS catatan_modul ON catatan (modul, dibuat DESC)`,
-  `CREATE INDEX IF NOT EXISTS catatan_proyek ON catatan ((data->>'projectCode'))`,
-  `CREATE INDEX IF NOT EXISTS catatan_modul_proyek ON catatan (modul, (data->>'projectCode'))`,
-  `CREATE INDEX IF NOT EXISTS catatan_modul_rabdoc ON catatan (modul, (data->>'rabDoc'))`,
-  `CREATE INDEX IF NOT EXISTS catatan_modul_status ON catatan (modul, (data->>'status'))`,
-  `CREATE INDEX IF NOT EXISTS catatan_modul_ref ON catatan (modul, (data->>'referenceId'))`,
-  `CREATE INDEX IF NOT EXISTS catatan_po_number ON catatan ((data->>'poNumber')) WHERE data->>'poNumber' IS NOT NULL`,
-  `CREATE INDEX IF NOT EXISTS catatan_zahir_po_number ON catatan ((data->>'zahirPoNumber')) WHERE data->>'zahirPoNumber' IS NOT NULL`,
-  // salinan data master Zahir (proyek, barang, gudang, kontak) — hanya dibaca dari Zahir, untuk pilihan di formulir
-  `CREATE TABLE IF NOT EXISTS zmaster (
-     jenis text NOT NULL, zid text NOT NULL, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '', data jsonb NOT NULL DEFAULT '{}',
-     diambil timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (jenis, zid))`,
-  `CREATE INDEX IF NOT EXISTS zmaster_kode ON zmaster (jenis, kode)`,
+  // ---- data master Zahir (per entitas 1 tabel) ----
+  `CREATE TABLE IF NOT EXISTS master_project_statuses (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+     ket text NOT NULL DEFAULT '', aktif boolean NOT NULL DEFAULT true, diambil timestamptz NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS master_accounts (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+     tipe text NOT NULL DEFAULT '', induk boolean NOT NULL DEFAULT false, diambil timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS master_accounts_kode ON master_accounts (kode)`,
+  `CREATE TABLE IF NOT EXISTS master_warehouses (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+     diambil timestamptz NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS master_units (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+     diambil timestamptz NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS master_products (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+     unit text NOT NULL DEFAULT '', unit_id text, harga numeric(18,2), stok numeric(18,4),
+     kategori text NOT NULL DEFAULT '', min_stok numeric(18,4) NOT NULL DEFAULT 0,
+     persediaan boolean NOT NULL DEFAULT true, aktif boolean NOT NULL DEFAULT true, diambil timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS master_products_kode ON master_products (kode)`,
+  `CREATE TABLE IF NOT EXISTS master_contacts (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+     is_vendor boolean, is_customer boolean, is_employee boolean, diambil timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS master_contacts_kode ON master_contacts (kode)`,
+
+  // ---- modul operasional CMS (per modul 1 tabel relasional) ----
+  `CREATE TABLE IF NOT EXISTS tenders (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_name text NOT NULL DEFAULT '',
+     customer text NOT NULL DEFAULT '', manager text NOT NULL DEFAULT '', contact_person text NOT NULL DEFAULT '',
+     project_type text NOT NULL DEFAULT '', location text NOT NULL DEFAULT '',
+     estimated_value numeric(18,2) NOT NULL DEFAULT 0, estimated_cost numeric(18,2) NOT NULL DEFAULT 0,
+     deadline date, start_date date, end_date date, status text NOT NULL DEFAULT 'Draft',
+     notes text NOT NULL DEFAULT '', project_code text NOT NULL DEFAULT '',
+     zahir_customer_id text NOT NULL DEFAULT '', zahir_manager_id text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS tenders_status ON tenders (status)`,
+
+  `CREATE TABLE IF NOT EXISTS projects (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_name text NOT NULL DEFAULT '',
+     customer text NOT NULL DEFAULT '', manager text NOT NULL DEFAULT '', contact_person text NOT NULL DEFAULT '',
+     project_type text NOT NULL DEFAULT '', location text NOT NULL DEFAULT '',
+     start_date date, end_date date, est_finish_date date, status text NOT NULL DEFAULT 'Not Started',
+     job_order boolean NOT NULL DEFAULT false, order_number text NOT NULL DEFAULT '',
+     contract_value numeric(18,2) NOT NULL DEFAULT 0, budget numeric(18,2) NOT NULL DEFAULT 0,
+     is_active boolean NOT NULL DEFAULT true, tender_no text NOT NULL DEFAULT '',
+     zahir_id text NOT NULL DEFAULT '', zahir_customer_id text NOT NULL DEFAULT '',
+     zahir_manager_id text NOT NULL DEFAULT '', zahir_status_id text NOT NULL DEFAULT '',
+     zahir_error text NOT NULL DEFAULT '', zahir_tried timestamptz, zahir_sync timestamptz,
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+
+  `CREATE TABLE IF NOT EXISTS rab_docs (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, description text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS rab_docs_proyek ON rab_docs (project_code)`,
+
+  `CREATE TABLE IF NOT EXISTS rab_items (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     rab_doc text NOT NULL DEFAULT '', project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     line int NOT NULL DEFAULT 0, type text NOT NULL DEFAULT 'Barang',
+     item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '',
+     account_code text NOT NULL DEFAULT '', account_name text NOT NULL DEFAULT '', wbs text NOT NULL DEFAULT '',
+     budget_qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '', unit_price numeric(18,2) NOT NULL DEFAULT 0,
+     actual_qty numeric(18,4) NOT NULL DEFAULT 0, committed_qty numeric(18,4) NOT NULL DEFAULT 0, reserved_qty numeric(18,4) NOT NULL DEFAULT 0,
+     warning_at numeric(8,2) NOT NULL DEFAULT 80,
+     zahir_product_id text NOT NULL DEFAULT '', zahir_account_id text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS rab_items_proyek ON rab_items (project_code)`,
+  `CREATE INDEX IF NOT EXISTS rab_items_rabdoc ON rab_items (rab_doc)`,
+
+  `CREATE TABLE IF NOT EXISTS purchase_requests (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     rab_doc text NOT NULL DEFAULT '', vendor text NOT NULL DEFAULT '', warehouse text NOT NULL DEFAULT '',
+     request_date date, needed_date date, requester text NOT NULL DEFAULT '', requested_by text NOT NULL DEFAULT '',
+     notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval',
+     zahir_vendor_id text NOT NULL DEFAULT '', zahir_warehouse_id text NOT NULL DEFAULT '', zahir_requester_id text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS purchase_requests_proyek ON purchase_requests (project_code, status)`,
+
+  `CREATE TABLE IF NOT EXISTS purchase_request_items (
+     id bigserial PRIMARY KEY,
+     pr_id bigint NOT NULL REFERENCES purchase_requests(id) ON DELETE CASCADE,
+     line_no int NOT NULL DEFAULT 1, type text NOT NULL DEFAULT 'Barang',
+     item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '',
+     account_code text NOT NULL DEFAULT '', zahir_account_id text NOT NULL DEFAULT '', zahir_product_id text NOT NULL DEFAULT '',
+     request_qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '',
+     unit_price numeric(18,2) NOT NULL DEFAULT 0, discount numeric(8,2) NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS purchase_request_items_pr ON purchase_request_items (pr_id, line_no)`,
+
+  `CREATE TABLE IF NOT EXISTS purchase_orders (
+     id bigserial PRIMARY KEY,
+     pr_id bigint NOT NULL UNIQUE REFERENCES purchase_requests(id) ON DELETE CASCADE,
+     po_number text NOT NULL UNIQUE, po_date date,
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     rab_doc text NOT NULL DEFAULT '', vendor text NOT NULL DEFAULT '', warehouse text NOT NULL DEFAULT '',
+     requester text NOT NULL DEFAULT '', po_notes text NOT NULL DEFAULT '',
+     po_by text NOT NULL DEFAULT '', po_cost_kode text NOT NULL DEFAULT '',
+     zahir_vendor_id text NOT NULL DEFAULT '', zahir_warehouse_id text NOT NULL DEFAULT '', zahir_requester_id text NOT NULL DEFAULT '',
+     zahir_po_number text NOT NULL DEFAULT '', zahir_po_id text NOT NULL DEFAULT '', zahir_po_ep text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS purchase_orders_proyek ON purchase_orders (project_code)`,
+  `CREATE INDEX IF NOT EXISTS purchase_orders_zahir_no ON purchase_orders (zahir_po_number) WHERE zahir_po_number <> ''`,
+
+  `CREATE TABLE IF NOT EXISTS purchase_order_items (
+     id bigserial PRIMARY KEY,
+     po_id bigint NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+     line_no int NOT NULL DEFAULT 1, type text NOT NULL DEFAULT 'Barang',
+     item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '',
+     account_code text NOT NULL DEFAULT '', zahir_account_id text NOT NULL DEFAULT '', zahir_product_id text NOT NULL DEFAULT '',
+     request_qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '',
+     unit_price numeric(18,2) NOT NULL DEFAULT 0, discount numeric(8,2) NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS purchase_order_items_po ON purchase_order_items (po_id, line_no)`,
+
+  `CREATE TABLE IF NOT EXISTS inventory_items (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '', kategori text NOT NULL DEFAULT '',
+     warehouse text NOT NULL DEFAULT '', stock numeric(18,4) NOT NULL DEFAULT 0,
+     unit text NOT NULL DEFAULT '', min_stock numeric(18,4) NOT NULL DEFAULT 0,
+     zahir_product_id text NOT NULL DEFAULT '', zahir_code text NOT NULL DEFAULT '',
+     zahir_warehouse_id text NOT NULL DEFAULT '', zahir_nonaktif boolean NOT NULL DEFAULT false, stok_zahir timestamptz,
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS inventory_items_wh ON inventory_items (warehouse, material)`,
+
+  `CREATE TABLE IF NOT EXISTS stock_movements (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, type text NOT NULL DEFAULT 'Penerimaan',
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     material text NOT NULL DEFAULT '', warehouse text NOT NULL DEFAULT '',
+     qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '', date date,
+     reference text NOT NULL DEFAULT '', notes text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS stock_movements_proyek ON stock_movements (project_code, date DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS site_reports (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, author text NOT NULL DEFAULT '', activity text NOT NULL DEFAULT '',
+     worker_count numeric(12,2) NOT NULL DEFAULT 0, equipment text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Draft',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS site_reports_proyek ON site_reports (project_code, date DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS project_costs (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     cost_code text NOT NULL DEFAULT '', account_code text NOT NULL DEFAULT '',
+     description text NOT NULL DEFAULT '', cost_type text NOT NULL DEFAULT 'Actual',
+     amount numeric(18,2) NOT NULL DEFAULT 0, date date, status text NOT NULL DEFAULT 'Posted',
+     source text NOT NULL DEFAULT 'CMS', rab_line bigint,
+     zahir_ref text NOT NULL DEFAULT '', zahir_number text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS project_costs_proyek ON project_costs (project_code, date DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS progress_reports (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     work_package text NOT NULL DEFAULT '', plan_pct numeric(6,2) NOT NULL DEFAULT 0,
+     actual_pct numeric(6,2) NOT NULL DEFAULT 0, date date, notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Draft',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS progress_reports_proyek ON progress_reports (project_code, date DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS approvals (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     doc_type text NOT NULL DEFAULT '', reference_id text NOT NULL DEFAULT '',
+     project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     requester text NOT NULL DEFAULT '', amount numeric(18,2) NOT NULL DEFAULT 0, reason text NOT NULL DEFAULT '',
+     created_at date, status text NOT NULL DEFAULT 'Menunggu',
+     decided_at date, decided_by text NOT NULL DEFAULT '', decision_note text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS approvals_status_ref ON approvals (status, reference_id)`,
+  `CREATE INDEX IF NOT EXISTS approvals_proyek ON approvals (project_code)`,
+
   `CREATE TABLE IF NOT EXISTS pengaturan (k text PRIMARY KEY, v jsonb NOT NULL)`,
   // jejak aktivitas: siapa mengubah apa, sinkron & kiriman ke Zahir
   `CREATE TABLE IF NOT EXISTS jejak (
      id bigserial PRIMARY KEY, waktu timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '', aksi text NOT NULL, modul text, kode text, ket text, ok boolean NOT NULL DEFAULT true)`,
   `CREATE INDEX IF NOT EXISTS jejak_waktu ON jejak (waktu DESC)`
 ];
+
+const num0 = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const numOrNull = v => (v === '' || v == null || !Number.isFinite(Number(v))) ? null : Number(v);
+const dateOrNull = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '').slice(0, 10)) ? String(v).slice(0, 10) : null;
+const tsOrNull = v => { if (!v) return null; const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
+const boolOrNull = v => typeof v === 'boolean' ? v : null;
+const str = v => String(v ?? '');
+
+async function syncSeq(c, tbl) {
+  await c.query(`SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM ${ident(tbl)}), 1), EXISTS (SELECT 1 FROM ${ident(tbl)}))`, [tbl]);
+}
+
+// Migrasi otomatis satu kali dari skema lama (catatan + zmaster) ke tabel relasional terpisah.
+async function migrateLegacy(c) {
+  const chk = (await c.query(`SELECT to_regclass('catatan') IS NOT NULL AS has_cat, to_regclass('zmaster') IS NOT NULL AS has_zm`)).rows[0];
+  if (!chk.has_cat && !chk.has_zm) return;
+  await c.query('BEGIN');
+  try {
+    if (chk.has_zm) {
+      const zm = (await c.query(`SELECT * FROM zmaster`)).rows;
+      for (const r of zm) {
+        const d = r.data || {};
+        if (r.jenis === 'status') await c.query(`INSERT INTO master_project_statuses (zid,kode,nama,ket,aktif,diambil) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (zid) DO NOTHING`, [r.zid, r.kode, r.nama, str(d.ket), d.aktif !== false, r.diambil]);
+        else if (r.jenis === 'akun') await c.query(`INSERT INTO master_accounts (zid,kode,nama,tipe,induk,diambil) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (zid) DO NOTHING`, [r.zid, r.kode, r.nama, str(d.tipe), d.induk === true, r.diambil]);
+        else if (r.jenis === 'gudang') await c.query(`INSERT INTO master_warehouses (zid,kode,nama,diambil) VALUES ($1,$2,$3,$4) ON CONFLICT (zid) DO NOTHING`, [r.zid, r.kode, r.nama, r.diambil]);
+        else if (r.jenis === 'satuan') await c.query(`INSERT INTO master_units (zid,kode,nama,diambil) VALUES ($1,$2,$3,$4) ON CONFLICT (zid) DO NOTHING`, [r.zid, r.kode, r.nama, r.diambil]);
+        else if (r.jenis === 'barang') await c.query(`INSERT INTO master_products (zid,kode,nama,unit,unit_id,harga,stok,kategori,min_stok,persediaan,aktif,diambil) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (zid) DO NOTHING`, [r.zid, r.kode, r.nama, str(d.unit), d.unit_id ? str(d.unit_id) : null, numOrNull(d.harga), numOrNull(d.stok), str(d.kategori), num0(d.minStok), d.persediaan !== false, d.aktif !== false, r.diambil]);
+        else if (r.jenis === 'kontak') await c.query(`INSERT INTO master_contacts (zid,kode,nama,is_vendor,is_customer,is_employee,diambil) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (zid) DO NOTHING`, [r.zid, r.kode, r.nama, boolOrNull(d.vendor), boolOrNull(d.pelanggan), boolOrNull(d.karyawan), r.diambil]);
+      }
+      await c.query(`ALTER TABLE zmaster RENAME TO zmaster_legacy`);
+    }
+    if (chk.has_cat) {
+      const rows = (await c.query(`SELECT * FROM catatan ORDER BY id`)).rows;
+      const byMod = m => rows.filter(x => x.modul === m);
+      const ensureProj = async code => {
+        if (!code) return;
+        await c.query(`INSERT INTO projects (kode, project_name) VALUES ($1, $1) ON CONFLICT (kode) DO NOTHING`, [code]);
+      };
+      for (const r of byMod('tender')) {
+        const d = r.data || {};
+        await c.query(`INSERT INTO tenders (id,kode,project_name,customer,manager,contact_person,project_type,location,estimated_value,estimated_cost,deadline,start_date,end_date,status,notes,project_code,zahir_customer_id,zahir_manager_id,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.projectName), str(d.customer), str(d.manager), str(d.contactPerson), str(d.projectType), str(d.location), num0(d.estimatedValue), num0(d.estimatedCost), dateOrNull(d.deadline), dateOrNull(d.startDate), dateOrNull(d.endDate), str(d.status || 'Draft'), str(d.notes), str(d.projectCode), str(d.zahirCustomerId), str(d.zahirManagerId), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('project')) {
+        const d = r.data || {};
+        await c.query(`INSERT INTO projects (id,kode,project_name,customer,manager,contact_person,project_type,location,start_date,end_date,est_finish_date,status,job_order,order_number,contract_value,budget,is_active,tender_no,zahir_id,zahir_customer_id,zahir_manager_id,zahir_status_id,zahir_error,zahir_tried,zahir_sync,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.projectName), str(d.customer), str(d.manager), str(d.contactPerson), str(d.projectType), str(d.location), dateOrNull(d.startDate), dateOrNull(d.endDate), dateOrNull(d.estFinishDate), str(d.status || 'Not Started'), !!d.jobOrder, str(d.orderNumber), num0(d.contractValue), num0(d.budget), d.isActive !== false, str(d.tenderNo), str(d.zahirId), str(d.zahirCustomerId), str(d.zahirManagerId), str(d.zahirStatusId), str(d.zahirError), tsOrNull(d.zahirTried), tsOrNull(d.zahirSync), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('rabdoc')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO rab_docs (id,kode,project_code,date,description,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.projectCode), dateOrNull(d.date), str(d.description), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('rab')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO rab_items (id,kode,rab_doc,project_code,line,type,item_code,material,account_code,account_name,wbs,budget_qty,unit,unit_price,actual_qty,committed_qty,reserved_qty,warning_at,zahir_product_id,zahir_account_id,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.rabDoc), str(d.projectCode), Math.trunc(num0(d.line)), d.type === 'Jasa' ? 'Jasa' : 'Barang', str(d.itemCode), str(d.material), str(d.accountCode), str(d.accountName), str(d.wbs), num0(d.budgetQty), str(d.unit), num0(d.unitPrice), num0(d.actualQty), num0(d.committedQty), num0(d.reservedQty), num0(d.warningAt || 80), str(d.zahirProductId), str(d.zahirAccountId), r.dibuat, r.diubah, r.oleh]);
+      }
+      const normItems = (arr, d) => Array.isArray(arr) && arr.length ? arr : d.material ? [{ material: d.material, requestQty: d.requestQty, unit: d.unit, unitPrice: d.unitPrice, discount: 0, zahirProductId: d.zahirProductId }] : [];
+      for (const r of byMod('procurement')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO purchase_requests (id,kode,project_code,rab_doc,vendor,warehouse,request_date,needed_date,requester,requested_by,notes,status,zahir_vendor_id,zahir_warehouse_id,zahir_requester_id,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.projectCode), str(d.rabDoc), str(d.vendor), str(d.warehouse), dateOrNull(d.requestDate), dateOrNull(d.neededDate), str(d.requester), str(d.requestedBy), str(d.notes), str(d.status || 'Menunggu Approval'), str(d.zahirVendorId), str(d.zahirWarehouseId), str(d.zahirRequesterId), r.dibuat, r.diubah, r.oleh]);
+        const prItems = normItems(Array.isArray(d.prItems) && d.prItems.length ? d.prItems : d.items, d);
+        for (let i = 0; i < prItems.length; i++) {
+          const it = prItems[i];
+          await c.query(`INSERT INTO purchase_request_items (pr_id,line_no,type,item_code,material,account_code,zahir_account_id,zahir_product_id,request_qty,unit,unit_price,discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+            [r.id, i + 1, it.type === 'Jasa' ? 'Jasa' : 'Barang', str(it.itemCode), str(it.material), str(it.accountCode), str(it.zahirAccountId), str(it.zahirProductId), num0(it.requestQty), str(it.unit), num0(it.unitPrice), num0(it.discount)]);
+        }
+        if (d.status === 'PO Issued' || d.poNumber) {
+          const poNo = str(d.poNumber || r.kode);
+          const poRes = await c.query(`INSERT INTO purchase_orders (pr_id,po_number,po_date,project_code,rab_doc,vendor,warehouse,requester,po_notes,po_by,po_cost_kode,zahir_vendor_id,zahir_warehouse_id,zahir_requester_id,zahir_po_number,zahir_po_id,zahir_po_ep,dibuat,diubah) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (pr_id) DO NOTHING RETURNING id`,
+            [r.id, poNo, dateOrNull(d.poDate), str(d.projectCode), str(d.rabDoc), str(d.vendor), str(d.warehouse), str(d.requester), str(d.poNotes), str(d.poBy), str(d.poCostKode), str(d.zahirVendorId), str(d.zahirWarehouseId), str(d.zahirRequesterId), str(d.zahirPoNumber), str(d.zahirPoId), str(d.zahirPoEp), r.dibuat, r.diubah]);
+          if (poRes.rows[0]) {
+            const poId = poRes.rows[0].id, poItems = normItems(d.items, d);
+            for (let i = 0; i < poItems.length; i++) {
+              const it = poItems[i];
+              await c.query(`INSERT INTO purchase_order_items (po_id,line_no,type,item_code,material,account_code,zahir_account_id,zahir_product_id,request_qty,unit,unit_price,discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+                [poId, i + 1, it.type === 'Jasa' ? 'Jasa' : 'Barang', str(it.itemCode), str(it.material), str(it.accountCode), str(it.zahirAccountId), str(it.zahirProductId), num0(it.requestQty), str(it.unit), num0(it.unitPrice), num0(it.discount)]);
+            }
+          }
+        }
+      }
+      for (const r of byMod('inventory')) {
+        const d = r.data || {};
+        await c.query(`INSERT INTO inventory_items (id,kode,item_code,material,kategori,warehouse,stock,unit,min_stock,zahir_product_id,zahir_code,zahir_warehouse_id,zahir_nonaktif,stok_zahir,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.itemCode), str(d.material), str(d.kategori), str(d.warehouse), num0(d.stock), str(d.unit), num0(d.minStock), str(d.zahirProductId), str(d.zahirCode), str(d.zahirWarehouseId), !!d.zahirNonaktif, tsOrNull(d.stokZahir), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('movement')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO stock_movements (id,kode,type,project_code,material,warehouse,qty,unit,date,reference,notes,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.type || 'Penerimaan'), str(d.projectCode), str(d.material), str(d.warehouse), num0(d.qty), str(d.unit), dateOrNull(d.date), str(d.reference), str(d.notes), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('site')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO site_reports (id,kode,project_code,date,author,activity,worker_count,equipment,status,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.projectCode), dateOrNull(d.date), str(d.author), str(d.activity), num0(d.workerCount), str(d.equipment), str(d.status || 'Draft'), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('cost')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO project_costs (id,kode,project_code,cost_code,account_code,description,cost_type,amount,date,status,source,rab_line,zahir_ref,zahir_number,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.projectCode), str(d.costCode), str(d.accountCode), str(d.description), str(d.costType || 'Actual'), num0(d.amount), dateOrNull(d.date), str(d.status || 'Posted'), str(d.source || 'CMS'), numOrNull(d.rabLine), str(d.zahirRef), str(d.zahirNumber), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('progress')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO progress_reports (id,kode,project_code,work_package,plan_pct,actual_pct,date,notes,status,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.projectCode), str(d.workPackage), num0(d.planPct), num0(d.actualPct), dateOrNull(d.date), str(d.notes), str(d.status || 'Draft'), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const r of byMod('approval')) {
+        const d = r.data || {}; await ensureProj(str(d.projectCode));
+        await c.query(`INSERT INTO approvals (id,kode,doc_type,reference_id,project_code,requester,amount,reason,created_at,status,decided_at,decided_by,decision_note,dibuat,diubah,oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (kode) DO NOTHING`,
+          [r.id, r.kode, str(d.docType), str(d.referenceId), str(d.projectCode), str(d.requester), num0(d.amount), str(d.reason), dateOrNull(d.createdAt), str(d.status || 'Menunggu'), dateOrNull(d.decidedAt), str(d.decidedBy), str(d.decisionNote), r.dibuat, r.diubah, r.oleh]);
+      }
+      for (const tbl of ['tenders', 'projects', 'rab_docs', 'rab_items', 'purchase_requests', 'purchase_orders', 'inventory_items', 'stock_movements', 'site_reports', 'project_costs', 'progress_reports', 'approvals']) {
+        await syncSeq(c, tbl);
+      }
+      await c.query(`ALTER TABLE catatan RENAME TO catatan_legacy`);
+    }
+    await c.query('COMMIT');
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; }
+}
+
 // buat/perbarui tabel data satu ruang (idempotent) — dipanggil otomatis saat ruang dibuat dan tiap aplikasi start
 async function ensureData(t) {
   const { schema, db } = norm(t), c = await poolFor(db).connect();
@@ -127,12 +404,13 @@ async function ensureData(t) {
     if (schema !== 'public') await c.query(`CREATE SCHEMA IF NOT EXISTS ${ident(schema)}`);
     await c.query(`SET search_path TO ${ident(schema)}`); c.__sp = null;
     for (const s of DATA) await c.query(s);
+    await migrateLegacy(c);
   } finally { try { await c.query('RESET search_path'); } catch {} c.__sp = null; c.release(); }
 }
 async function dropData(t) {
   const { schema, db } = norm(t);
   if (db) return dropDatabase(db);   // data CMS punya database sendiri → hapus databasenya
-  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE catatan, zmaster, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
+  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE master_project_statuses, master_accounts, master_warehouses, master_units, master_products, master_contacts, tenders, projects, rab_docs, rab_items, purchase_requests, purchase_request_items, purchase_orders, purchase_order_items, inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
   await legacyPool.query(`DROP SCHEMA IF EXISTS ${ident(schema)} CASCADE`);
 }
 // Buat database aplikasi otomatis bila belum ada (butuh hak CREATE DATABASE; akun postgres punya).
