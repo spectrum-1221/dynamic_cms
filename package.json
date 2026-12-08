@@ -1,0 +1,89 @@
+{
+  "name": "dynamic-cms",
+  "version": "1.4.1",
+  "description": "Dynamic CMS (Contractor Management System) — proyek, RAB, procurement, stok, progress & approval di PostgreSQL sendiri; master & biaya dibaca dari Zahir, PO dikirim ke Zahir.",
+  "scripts": {
+    "start": "node mulai.js",
+    "test:e2e": "node tests/e2e.js",
+    "desktop": "electron .",
+    "fetch:pg": "node scripts/fetch-postgres.js",
+    "build:desktop": "node scripts/fetch-postgres.js && electron-builder --win nsis --config.win.signAndEditExecutable=false",
+    "build:dir": "node scripts/fetch-postgres.js && electron-builder --win dir",
+    "server": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "compression": "^1.7.4",
+    "express": "^4.19.2",
+    "pg": "^8.11.5",
+    "pg-connection-string": "^2.6.4"
+  },
+  "main": "desktop/main.js",
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "^25.1.8",
+    "extract-zip": "^2.0.1",
+    "rcedit": "^4.0.1"
+  },
+  "build": {
+    "appId": "id.co.zahir.cms",
+    "productName": "Dynamic CMS",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "desktop/**",
+      "server.js",
+      "db.js",
+      "logika.js",
+      "laporan.js",
+      "public/**",
+      "package.json",
+      "!**/tests/**",
+      "mulai.js",
+      "!node_modules/@embedded-postgres/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/pgsql",
+        "to": "pgsql"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build-resources/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Dynamic CMS",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build-resources/icon.ico",
+      "uninstallerIcon": "build-resources/icon.ico",
+      "installerHeaderIcon": "build-resources/icon.ico"
+    },
+    "afterPack": "scripts/after-pack.js",
+    "asarUnpack": [
+      "desktop/splash.html"
+    ],
+    "electronVersion": "33.4.11"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/windows-x64": "16.9.0-beta.15",
+    "@embedded-postgres/linux-x64": "16.9.0-beta.15",
+    "@embedded-postgres/darwin-arm64": "16.9.0-beta.15",
+    "@embedded-postgres/darwin-x64": "16.9.0-beta.15"
+  }
+}

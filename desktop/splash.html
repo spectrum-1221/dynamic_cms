@@ -1,0 +1,22 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Dynamic CMS</title>
+<style>
+:root{color-scheme:light}html,body{height:100%;margin:0}
+body{display:grid;place-items:center;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1b2a41;background:radial-gradient(900px 600px at 20% 0%,#e6f0fa 0%,#f5f8fc 55%,#fff 100%)}
+.box{display:grid;justify-items:center;gap:16px;text-align:center;padding:24px}
+.brand{display:flex;align-items:center;gap:14px;text-align:left;margin-bottom:8px}
+.brand img{height:64px;width:64px;border-radius:16px;box-shadow:0 14px 30px -14px rgba(31,63,174,.6)}
+.brand b{display:block;font-size:38px;font-weight:800;color:#111a33;line-height:1;letter-spacing:-.02em}
+.brand small{display:block;font-size:15px;font-weight:600;color:#2f6fe4;margin-top:4px}
+h1{font-size:17px;font-weight:600;margin:4px 0 0;color:#1b2a41}
+p{margin:0;color:#5b6b7d}
+.bar{width:220px;height:4px;border-radius:99px;background:#dbe6f2;overflow:hidden;margin-top:6px}
+.bar i{background:#2f6fe4;display:block;height:100%;width:40%;border-radius:99px;animation:slide 1.4s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-110%)}100%{transform:translateX(560%)}}
+@media (prefers-reduced-motion:reduce){.bar i{background:#2f6fe4;animation:none;width:100%;opacity:.5}}
+</style></head><body>
+<div class="box">
+  <div class="brand"><img src="{{LOGO}}" alt=""><div><b>dynamic</b><small>contractor management system</small></div></div>
+  <p id="m">Sedang menyiapkan semuanya untuk Anda…</p>
+  <div class="bar"><i></i></div>
+</div>
+</body></html>
