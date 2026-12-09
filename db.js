@@ -440,4 +440,6 @@ async function init() {
   await pruneRuang().catch(() => {});   // data CMS yang databasenya sudah dihapus dari PostgreSQL: dibuang dari daftar
   for (const r of (await pool.query(`SELECT schema_name, db_name, nama FROM ruang`)).rows) await ensureData(r).catch(e => console.error(`[init] data CMS "${r.nama}" tidak bisa dibuka: ${e.message}`));
 }
-module.exports = { pool, q, connect, runIn, als, init, ensureData, dropData, resetAll, ident, slugDb, dbNameOk, dbExists, pruneRuang, uniqueDbName, createDatabase, dropDatabase };
+// tutup semua koneksi (dipakai uji integrasi dan saat aplikasi berhenti)
+async function tutupSemua() { for (const k of [...pools.keys()]) await closePool(k); await legacyPool.end().catch(() => {}); await pool.end().catch(() => {}); }
+module.exports = { pool, q, connect, tutupSemua, BASE, poolFor, runIn, als, init, ensureData, dropData, resetAll, ident, slugDb, dbNameOk, dbExists, pruneRuang, uniqueDbName, createDatabase, dropDatabase };
