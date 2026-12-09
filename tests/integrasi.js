@@ -40,6 +40,16 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.ok(po.poNumber);
   });
 
+  it('daftar per halaman dari server dan dashboard SQL', async () => {
+    for (let i = 0; i < 7; i++) await A.api('/api/m/cost', { body: { projectCode: PRJ, costCode: 'MAN', description: 'Biaya manual ' + i, costType: 'Actual', amount: 1000 * (i + 1), date: '2026-03-0' + (i + 1), status: 'Posted' } });
+    const h1 = await A.api('/api/m/cost?hal=1&per=3&urut=amount&arah=desc&q=manual');
+    assert.strictEqual(h1.total, 7); assert.strictEqual(h1.rows.length, 3); assert.strictEqual(h1.rows[0].amount, 7000); assert.strictEqual(h1.jumlah.amount, 28000);
+    const h3 = await A.api('/api/m/cost?hal=3&per=3&urut=amount&arah=desc&q=manual'); assert.strictEqual(h3.rows.length, 1);
+    assert.ok(h1.stat.actual >= 28000);
+    const d = await A.api('/api/dasbor'); assert.ok(d.proyek.find(p => p.projectCode === PRJ).actualCost >= 28000); assert.ok(d.kpi.total >= 1);
+    const ap = await A.api('/api/m/approval?hal=1&per=50&status=Disetujui'); assert.ok(ap.total >= 1);
+  });
+
   it('galat tak terduga tidak membocorkan detail', async () => {
     await assert.rejects(A.api('/api/m/project', { method: 'POST', raw: true, body: '{rusak', headers: { 'Content-Type': 'application/json' } }), e => e.status === 400 && /Format data tidak valid/.test(e.message));
   });

@@ -592,7 +592,11 @@ app.put('/api/pengaturan', wrap(async (req, res) => {
 }));
 // nomor PR / PO berikutnya menurut pola di Pengaturan (diisi otomatis di form, bisa diganti)
 app.get('/api/nomor/:jenis', wrap(async (req, res) => { if (!['pr', 'po'].includes(req.params.jenis)) throw bad('Jenis nomor tidak dikenal.', 404); const tgl = /^\d{4}-\d{2}-\d{2}$/.test(req.query.tgl || '') ? req.query.tgl : undefined; res.json({ nomor: await L.nomorBerikut(db, req.params.jenis, tgl) }); }));
-app.get('/api/m/:modul', wrap(async (req, res) => res.json(await cachedRead(req, `m:${req.params.modul}`, () => L.daftar(req.params.modul)))));
+// ?hal= → satu halaman dari SQL (filter/urut/total di server) untuk modul yang barisnya bisa sangat banyak; tanpa ?hal= → seluruh daftar (perilaku lama)
+app.get('/api/m/:modul', wrap(async (req, res) => {
+  const q = req.query; if (q.hal != null && L.HAL_MODUL[req.params.modul]) return res.json(await L.daftarHal(req.params.modul, { hal: q.hal, per: q.per, q: String(q.q || ''), proyek: String(q.proyek || ''), status: String(q.status || ''), urut: String(q.urut || ''), arah: String(q.arah || ''), semua: q.semua === '1' }));
+  res.json(await cachedRead(req, `m:${req.params.modul}`, () => L.daftar(req.params.modul)));
+}));
 app.post('/api/m/:modul', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req)))));
 app.put('/api/m/:modul/:id', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req), req.params.id))));
 app.delete('/api/m/:modul/:id', wrap(async (req, res) => { if (!MODUL[req.params.modul]) throw bad('Modul tidak dikenal.', 404); await L.hapus(req.params.modul, req.params.id, siapa(req)); res.json({ ok: true }); }));
@@ -602,7 +606,11 @@ app.get('/api/dasbor', wrap(async (req, res) => { const p = String(req.query.pro
 // ringkasan nilai budget proyek untuk form RAB / PR / PO (estimasi biaya, total RAB, komitmen PR + PO)
 app.get('/api/budget/:proyek', wrap(async (req, res) => res.json(await L.infoBudget(req.params.proyek, { kecualiPR: String(req.query.kecualiPR || ''), kecualiRab: String(req.query.kecualiRab || '') }))));
 app.get('/api/laporan/:jenis', wrap(async (req, res) => { if (!LAPORAN.some(x => x[0] === req.params.jenis)) throw bad('Laporan tidak dikenal.', 404); res.json(await cachedRead(req, `lap:${req.params.jenis}`, () => L.laporan(req.params.jenis))); }));
-app.get('/api/jejak', wrap(async (req, res) => res.json((await db.q(`SELECT * FROM jejak ORDER BY waktu DESC, id DESC LIMIT $1`, [Math.min(500, Number(req.query.n) || 150)])).rows)));
+app.get('/api/jejak', wrap(async (req, res) => {
+  const n = Math.min(500, Number(req.query.n) || 150), dari = Math.max(0, Number(req.query.dari) || 0), cari = String(req.query.q || '').slice(0, 100);
+  const p = [n, dari]; let w = ''; if (cari) { p.push('%' + cari.replace(/[\\%_]/g, m => '\\' + m) + '%'); w = `WHERE x::text ILIKE $3`; } if (req.query.gagal === '1') w += (w ? ' AND' : 'WHERE') + ' NOT ok';
+  res.json((await db.q(`SELECT * FROM jejak x ${w} ORDER BY waktu DESC, id DESC LIMIT $1 OFFSET $2`, p)).rows);
+}));
 
 // ================= Integrasi Zahir =================
 // Token Zahir dari browser (header x-zahir-server/token/client). Perusahaan Zahir yang terhubung disimpan per data CMS.

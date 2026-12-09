@@ -70,8 +70,16 @@ async function rabUntuk(c, projectCode, it, rabDoc, kunci = true) {
 }
 const AKTIF = /berjalan|progress|running|aktif|ongoing/i, SELESAI = /selesai|complete|finish|done|closed/i;   // status Zahir: Not Started, In Progress, Pending, Finished
 const PR_TERTAHAN = ['Menunggu Approval', 'Overbudget - Menunggu Approval', 'Approved'];
+// indeks qty PR tertahan per (proyek, jenis, material) — dibuat sekali per daftar PR (sebelumnya tiap baris RAB memindai semua PR: O(RAB × PR))
+const _idxPR = new WeakMap();
+const kunciPR = (proyek, type, material) => `${proyek}|${type === 'Jasa' ? 'Jasa' : 'Barang'}|${material}`;
+function indeksPR(prs) {
+  let m = _idxPR.get(prs); if (m) return m; m = new Map();
+  for (const p of prs) { if (!PR_TERTAHAN.includes(p.status)) continue; for (const i of itemsPR(p)) { const k = kunciPR(p.projectCode, i.type, i.material); const a = m.get(k) || []; a.push({ rabDoc: p.rabDoc || '', qty: N(i.requestQty) }); m.set(k, a); } }
+  _idxPR.set(prs, m); return m;
+}
 function metrik(r, prs) {
-  const requested = prs.filter(p => p.projectCode === r.projectCode && PR_TERTAHAN.includes(p.status)).reduce((s, p) => s + itemsPR(p).filter(i => i.material === r.material && (i.type === 'Jasa' ? 'Jasa' : 'Barang') === (r.type === 'Jasa' ? 'Jasa' : 'Barang') && (!p.rabDoc || !r.rabDoc || p.rabDoc === r.rabDoc)).reduce((a, i) => a + N(i.requestQty), 0), 0);
+  const requested = (indeksPR(prs).get(kunciPR(r.projectCode, r.type, r.material)) || []).reduce((a, x) => a + (!x.rabDoc || !r.rabDoc || x.rabDoc === r.rabDoc ? x.qty : 0), 0);
   const actual = N(r.actualQty), committed = N(r.committedQty), reserved = N(r.reservedQty), bq = N(r.budgetQty);
   const available = bq - actual - committed - reserved - requested;
   return { requested, actual, committed, reserved, available, utilized: bq ? (actual + committed + reserved + requested) / bq * 100 : 0, budgetAmount: bq * N(r.unitPrice) };
@@ -149,6 +157,42 @@ async function ambilModul(c, moduls, projectCode = '') {
 }
 async function semua(c) {
   return ambilModul(c, ['rabdoc', 'project', 'rab', 'procurement', 'progress', 'approval', 'inventory', 'cost', 'tender', 'site']);
+}
+// ---- daftar per halaman langsung dari SQL (modul yang barisnya bisa sangat banyak: biaya dari buku besar, approval, laporan harian, …) ----
+// Filter, pencarian, urutan, total, dan jumlah dihitung PostgreSQL; browser hanya menerima satu halaman.
+const HAL_MODUL = { cost: { status: 'status', uang: 'amount' }, approval: { status: 'status', uang: 'amount' }, site: { status: 'status' }, progress: { status: 'status' }, movement: { status: 'type' } };
+const _kolom = new Map();
+async function kolomTabel(c, tbl) { if (!_kolom.has(tbl)) _kolom.set(tbl, new Set((await c.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1`, [tbl])).rows.map(x => x.column_name))); return _kolom.get(tbl); }
+const snake = k => k.replace(/[A-Z]/g, h => '_' + h.toLowerCase());
+async function daftarHal(modul, o = {}) {
+  const cfg = HAL_MODUL[modul]; if (!cfg) throw bad('Modul ini tidak mendukung halaman dari server.', 400);
+  const tbl = repo.MODUL_TBL[modul]; const c = await db.connect();
+  try {
+    const kol = await kolomTabel(c, tbl); const p = [], w = [];
+    const add = (sql, v) => { p.push(v); w.push(sql.replace('?', '$' + p.length)); };
+    if (o.proyek) add('project_code = ?', String(o.proyek));
+    if (o.status) add(`${cfg.status} = ?`, String(o.status));
+    if (o.q) add(`x::text ILIKE ?`, '%' + String(o.q).replace(/[\\%_]/g, m => '\\' + m).slice(0, 100) + '%');
+    const where = w.length ? 'WHERE ' + w.join(' AND ') : '';
+    // urutan: kunci dokumen (camelCase) → kolom SQL yang benar-benar ada; selain itu terbaru dulu
+    const kodeKey = MODUL[modul]?.kode; let urut = 'x.dibuat DESC, x.id DESC';
+    if (o.urut) { const k = String(o.urut); const col = k === kodeKey ? 'kode' : k === 'variance' && modul === 'progress' ? '(x.actual_pct - x.plan_pct)' : kol.has(snake(k)) ? 'x.' + snake(k) : null; if (col) urut = `${col} ${o.arah === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, x.id DESC`; }
+    const per = o.semua ? 20000 : Math.min(500, Math.max(1, Number(o.per) || 50)), hal = Math.max(1, Number(o.hal) || 1);
+    const [r, t, st, sts] = await Promise.all([
+      c.query(`SELECT x.* FROM ${tbl} x ${where} ORDER BY ${urut} LIMIT ${per} OFFSET ${(hal - 1) * per}`, p),
+      c.query(`SELECT count(*)::int AS n${cfg.uang ? `, coalesce(sum(${cfg.uang}), 0)::float8 AS uang` : ''} FROM ${tbl} x ${where}`, p),
+      c.query(statSql(modul)), c.query(`SELECT DISTINCT ${cfg.status} AS s FROM ${tbl} WHERE ${cfg.status} <> '' ORDER BY 1`)]);
+    const rows = hitung(modul, r.rows.map(x => repo.rowToDoc(modul, x)), {}, {});
+    return { rows, total: t.rows[0].n, hal, per, jumlah: cfg.uang ? { [cfg.uang]: t.rows[0].uang } : {}, stat: st.rows[0] || {}, status: sts.rows.map(x => x.s) };
+  } finally { c.release(); }
+}
+// ringkasan KPI untuk halaman (seluruh data, tanpa filter)
+function statSql(modul) {
+  if (modul === 'cost') return `SELECT coalesce(sum(amount) FILTER (WHERE cost_type = 'Actual' AND status <> 'Cancelled'), 0)::float8 AS actual, coalesce(sum(amount) FILTER (WHERE cost_type = 'Commitment' AND status <> 'Cancelled'), 0)::float8 AS komitmen, coalesce(sum(amount) FILTER (WHERE cost_type = 'Accrual' AND status <> 'Cancelled'), 0)::float8 AS accrual, count(*) FILTER (WHERE source IN ('Faktur Zahir', 'GL Zahir'))::int AS zahir FROM project_costs`;
+  if (modul === 'approval') return `SELECT count(*) FILTER (WHERE status = 'Menunggu')::int AS menunggu, count(*) FILTER (WHERE status = 'Disetujui')::int AS disetujui, count(*) FILTER (WHERE status = 'Ditolak')::int AS ditolak, coalesce(sum(amount) FILTER (WHERE status = 'Menunggu'), 0)::float8 AS nilai FROM approvals`;
+  if (modul === 'site') return `SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'Menunggu Review')::int AS review, count(*) FILTER (WHERE status = 'Disetujui')::int AS disetujui, coalesce(sum(worker_count), 0)::float8 AS pekerja FROM site_reports`;
+  if (modul === 'progress') return `SELECT count(*)::int AS total, count(*) FILTER (WHERE actual_pct < plan_pct)::int AS terlambat, coalesce(avg(actual_pct), 0)::float8 AS rata, count(*) FILTER (WHERE status = 'Menunggu Verifikasi')::int AS verifikasi FROM progress_reports`;
+  return `SELECT count(*)::int AS total FROM stock_movements`;
 }
 const DEPS_DAFTAR = { rab: ['rab', 'procurement'], project: ['project', 'progress'] };
 async function daftar(modul) {
@@ -450,9 +494,19 @@ async function gerakStok(b, user) {
 async function dasbor(filterProyek = '') {
   const c = await db.connect();
   try {
-    const mods = ['project', 'rab', 'procurement', 'progress', 'approval', 'inventory', 'cost', 'tender'];
-    const all = await ambilModul(c, mods, filterProyek), set = await pengaturan(c);
-    if (filterProyek) for (const m of Object.keys(all)) if (m !== 'tender' && m !== 'rabdoc') all[m] = all[m].filter(x => x.projectCode === filterProyek);
+    // tabel besar (biaya, approval, stok, tender, progress) diringkas di SQL; hanya proyek, RAB, dan PR yang dimuat utuh (perlu untuk metrik budget)
+    const all = await ambilModul(c, ['project', 'rab', 'procurement'], filterProyek), set = await pengaturan(c);
+    const fp = filterProyek ? [filterProyek] : [], wp = col => filterProyek ? `WHERE ${col} = $1` : '';
+    const [biayaQ, aprQ, invQ, tndQ, prgQ] = await Promise.all([
+      c.query(`SELECT project_code, cost_type, sum(amount)::float8 AS n FROM project_costs WHERE status <> 'Cancelled'${filterProyek ? ' AND project_code = $1' : ''} GROUP BY 1, 2`, fp),
+      c.query(`SELECT * FROM approvals WHERE status = 'Menunggu'${filterProyek ? ' AND project_code = $1' : ''} ORDER BY dibuat DESC`, fp),
+      c.query(`SELECT * FROM inventory_items WHERE stock < min_stock AND NOT zahir_nonaktif ORDER BY material`),
+      c.query(`SELECT count(*) FILTER (WHERE status IN ('Draft','Evaluasi','Disetujui Ikut Tender','Submitted'))::int AS aktif, coalesce(sum(estimated_value) FILTER (WHERE status IN ('Evaluasi','Disetujui Ikut Tender','Submitted')), 0)::float8 AS nilai FROM tenders`),
+      c.query(`SELECT project_code, max(actual_pct)::float8 AS pct FROM progress_reports ${wp('project_code')} GROUP BY 1`, fp)]);
+    all.approval = aprQ.rows.map(r => repo.rowToDoc('approval', r)); all.inventory = invQ.rows.map(r => repo.rowToDoc('inventory', r));
+    all.progress = prgQ.rows.map(r => ({ projectCode: r.project_code, actualPct: r.pct }));
+    all.cost = biayaQ.rows.map(r => ({ projectCode: r.project_code, costType: r.cost_type, amount: r.n, status: 'Posted' }));
+    all.tender = []; const tnd = tndQ.rows[0];
     const rab = hitung('rab', all.rab, all, set);
     const budget = rab.reduce((s, r) => s + r.budgetAmount, 0);
     const used = all.rab.reduce((s, r) => { const m = metrik(r, all.procurement); return s + (m.actual + m.committed + m.reserved) * N(r.unitPrice); }, 0);
@@ -474,7 +528,7 @@ async function dasbor(filterProyek = '') {
         menunggu: all.approval.filter(a => a.status === 'Menunggu').length, kontrak: all.project.reduce((s, p) => s + N(p.contractValue), 0) },
       budget: { total: budget, terpakai: used, sisa: budget - used, persen: budget ? Math.min(100, used / budget * 100) : 0 },
       alerts: alerts.slice(0, 10), proyek, material: rab.slice(0, 8),
-      tender: { aktif: all.tender.filter(t => ['Draft', 'Evaluasi', 'Disetujui Ikut Tender', 'Submitted'].includes(t.status)).length, nilai: all.tender.filter(t => ['Evaluasi', 'Disetujui Ikut Tender', 'Submitted'].includes(t.status)).reduce((s, t) => s + N(t.estimatedValue), 0) },
+      tender: { aktif: tnd.aktif, nilai: tnd.nilai },
     };
   } finally { c.release(); }
 }
@@ -633,4 +687,4 @@ async function hapusRabDoc(kode, user) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-module.exports = { costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+module.exports = { daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
