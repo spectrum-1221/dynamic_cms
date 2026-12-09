@@ -93,6 +93,15 @@ app.use((req, res, next) => {
 });
 app.use(compression());
 app.use(express.json({ limit: '4mb' }));
+// Galat ke browser: galat yang sengaja dibuat aplikasi (punya status, mis. validasi 4xx atau penolakan Zahir 502) dikirim apa adanya.
+// Galat tak terduga (bug, galat PostgreSQL, dll.) TIDAK dikirim isinya: pengguna hanya mendapat kode rujukan, detail lengkap ada di log server.
+function kirimGalat(req, res, e) {
+  const terduga = Number.isInteger(e?.status) && e.status >= 400 && e.status < 600;
+  if (!terduga || e.status >= 500) console.error(`[error] ${req.method} ${req.originalUrl}${terduga ? '' : ' (tak terduga)'}\n${e?.stack || e}`);
+  if (res.headersSent) return;
+  if (!terduga) { const ref = crypto.randomBytes(4).toString('hex'); console.error(`[error] rujukan ${ref}`); return res.status(500).json({ error: `Terjadi kesalahan di server. Coba lagi; bila berulang, laporkan kode rujukan ${ref} ke admin.`, ref }); }
+  res.status(e.status).json({ error: e.message, ...(e.lebihBudget ? { lebihBudget: e.lebihBudget } : {}), ...(e.zahirLogin ? { zahirLogin: true } : {}), ...(e.needHostOk ? { needHostOk: true } : {}) });
+}
 let DATAVER = 0;   // naik tiap ada perubahan data → cache laporan dibuang
 const READ_CACHE = new Map();
 app.use('/api', (req, res, next) => { if (req.method !== 'GET') { READ_CACHE.clear(); res.on('finish', () => { DATAVER++; READ_CACHE.clear(); }); } next(); });
@@ -146,7 +155,7 @@ app.use(async (req, res, next) => {
       req.ruangId = req.sesi.ruang_id; return db.als.run({ schema: req.sesi.schema_name, db: req.sesi.db_name || null }, () => next());
     }
     next();
-  } catch (e) { console.error(`[error] ${req.method} ${req.originalUrl}\n${e.stack || e}`); res.status(500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
 
 // ---- tujuan yang diizinkan (cegah SSRF): kredensial hanya dikirim ke server Zahir ----
@@ -196,7 +205,7 @@ async function zfetch(url, headers = {}, method = 'GET', body) {
     const hdrs = { Accept: 'application/json', 'Content-Language': 'id', ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) };
     for (const k of Object.keys(hdrs)) if (hdrs[k] == null || hdrs[k] === '') delete hdrs[k];
     r = await fetch(url, { method, headers: hdrs, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(Number(process.env.ZAHIR_TIMEOUT_MS) || 600000) });
-  } catch (e) { throw new Error(explain(e, url)); }
+  } catch (e) { throw Object.assign(new Error(explain(e, url)), { status: 502 }); }
   const text = await r.text(); let json; try { json = JSON.parse(text); } catch { json = { raw: text.slice(0, 2000) }; }
   return { status: r.status, json, headers: r.headers };
 }
@@ -236,7 +245,7 @@ app.post('/auth/login', async (req, res) => {
     }
     LOGIN_OF.set(idOf(r.json.access_token), { host: hostOf(server), at: Date.now(), httpOk: !!httpPublic });
     res.json({ server, me: r.json, clientSaved, httpOk: !!httpPublic });
-  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
 
 // daftar perusahaan: bentuk balasan berbeda-beda antar server, cari daftarnya di mana pun
@@ -263,7 +272,7 @@ app.post('/auth/companies', async (req, res) => {
       notes.push(`${ep}: HTTP ${r.status}`);
     }
     res.json({ endpoint: null, results: [], notes });
-  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
 app.post('/auth/company', async (req, res) => {
   try {
@@ -273,7 +282,7 @@ app.post('/auth/company', async (req, res) => {
     const r = await zfetch(server + (endpoint || '/api/v2/user_companies') + '/' + encodeURIComponent(id), { Authorization: 'Bearer ' + token, client: clientB64(req.body.client) });
     try { const nt = r.json?.access_token; if (nt && nt !== token) { const prev = LOGIN_OF.get(idOf(token)); LOGIN_OF.set(idOf(nt), prev ? { ...prev, at: Date.now() } : { host: hostOf(server), at: Date.now() }); } } catch {}
     res.status(r.status).json(r.json);
-  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
 
 function zahirHeaders(req) {
@@ -286,7 +295,7 @@ function zahirHeaders(req) {
 
 
 const errText = r => (r.json?.error?.detail?.message) || r.json?.error?.message || (typeof r.json?.error === 'string' ? r.json.error : '') || r.json?.message || ('HTTP ' + r.status);
-const wrap = fn => async (req, res) => { try { await fn(req, res); } catch (e) { if (!e.status || e.status >= 500) console.error(`[error] ${req.method} ${req.originalUrl}\n${e.stack || e}`); if (!res.headersSent) res.status(e.status || 500).json({ error: e.message, ...(e.lebihBudget ? { lebihBudget: e.lebihBudget } : {}) }); } };
+const wrap = fn => async (req, res) => { try { await fn(req, res); } catch (e) { kirimGalat(req, res, e); } };
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s));
 const sess = req => ({ server: req.body?.server, token: req.body?.token, client: req.body?.client });
@@ -1027,6 +1036,8 @@ app.post('/api/zahir/biaya', zwrap(async (req, res) => {
 
 app.use(express.static(path.join(__dirname, 'public'), { etag: true, lastModified: true, setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));   // 'no-cache' = selalu cek, tapi 304 (tanpa unduh ulang) bila tidak berubah
 app.use('/api', (req, res) => res.status(404).json({ error: 'Tidak ditemukan' }));
+// galat dari middleware (mis. JSON rusak / terlalu besar) → format galat yang sama, tanpa membocorkan detail
+app.use((e, req, res, next) => { if (e && e.type && /^(entity|request)\./.test(e.type)) e.status = e.status || 400; if (e && e.type === 'entity.too.large') e.message = 'Data yang dikirim terlalu besar.'; else if (e && e.type === 'entity.parse.failed') e.message = 'Format data tidak valid.'; kirimGalat(req, res, e); });
 
 // start(): dipakai langsung (node server.js) maupun oleh pembungkus desktop (desktop/main.js) yang memanggilnya di proses yang sama.
 function start() {
@@ -1036,4 +1047,4 @@ function start() {
     .catch(e => { if (e && Array.isArray(e.errors) && e.errors.length) { const x = e.errors[0]; e = Object.assign(new Error(`${x.code || ''} ${x.message || ''}`.trim() + (e.errors.length > 1 ? ` (dan ${e.errors.length - 1} alamat lain)` : '')), { code: x.code }); } const m = String(e.message || e) + ' ' + (e.code || ''); const tip = /password must be a string|SASL/.test(m) ? 'Password PostgreSQL belum diisi. Isi DATABASE_URL (atau file .env), contoh: postgres://postgres:SANDI_ANDA@localhost:5432/zahir_cms' : /password authentication failed/.test(m) ? 'Password PostgreSQL salah. Periksa sandi pada DATABASE_URL / .env.' : /ECONNREFUSED|ETIMEDOUT/.test(m) ? `PostgreSQL tidak bisa dihubungi di ${process.env.DATABASE_URL ? 'alamat DATABASE_URL' : 'localhost:5432 (DATABASE_URL belum diisi)'}. Pastikan PostgreSQL terpasang dan service-nya berjalan (Windows: services.msc → postgresql-x64-NN → Start), dan port di DATABASE_URL sama dengan port PostgreSQL Anda.` : /EADDRINUSE/.test(m) ? `Port ${PORT} sudah dipakai program lain. Ganti dengan variabel PORT.` : 'Atur DATABASE_URL (contoh: postgres://user:sandi@localhost:5432/zahir_cms).'; e.tip = tip; throw e; });
 }
 if (require.main === module) start().catch(e => { console.error('\nGagal memulai: ' + (e.message || e) + '\n→ ' + e.tip + '\n'); process.exit(1); });
-module.exports = { app, start, plainLan, isPrivateAddr, isLoopbackAddr, MASTER };
+module.exports = { app, start, plainLan, isPrivateAddr, isLoopbackAddr, MASTER, kirimGalat };
