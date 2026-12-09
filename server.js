@@ -321,9 +321,8 @@ async function openEntity(e, s) {
   }
   const slug = (findSlug(detail) || e.slug || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const mk = () => { const h = { Authorization: 'Bearer ' + tk, client: cl }; if (coId) h['X-Company-Id'] = coId; if (slug) { h.slug = slug; h['X-Slug'] = slug; } return h; };
-  const sqs = slug ? '&slug=' + encodeURIComponent(slug) : '';
-  let base = server; let p = await zfetch(`${base}/api/v2/accounts?per_page=1${sqs}`, mk());
-  if (p.status >= 300 && slug && /\./.test(slug)) { const alt = assertTarget(normServer('https://' + slug), tk); const p2 = await zfetch(`${alt}/api/v2/accounts?per_page=1${sqs}`, mk()); if (p2.status < 300) { base = alt; p = p2; } }
+  let base = server; let p = await zfetch(`${base}/api/v2/accounts?per_page=1`, mk());
+  if (p.status >= 300 && slug && /\./.test(slug)) { const alt = assertTarget(normServer('https://' + slug), tk); const p2 = await zfetch(`${alt}/api/v2/accounts?per_page=1`, mk()); if (p2.status < 300) { base = alt; p = p2; } }
   if (p.status >= 300) throw bad(`Database "${e.nama}" tidak bisa diakses: ${errText(p)}`, 502);
   return { base, headers: mk(), slug };
 }
@@ -576,12 +575,11 @@ async function bukaZahir(req, b) {
   catch (e) { if (e.status === 401) e.zahirLogin = true; throw e; }
 }
 const zwrap = fn => wrap(async (req, res) => { try { await fn(req, res); } catch (e) { if (e.zahirLogin && !res.headersSent) return res.status(401).json({ error: e.message, zahirLogin: true }); throw e; } });
-const sqOf = ctx => ctx.slug ? 'slug=' + encodeURIComponent(ctx.slug) : '';
 async function zList(ctx, ep, maxPage = 60, extra = {}, diag = null) {
   if (Array.isArray(ep)) { let err; for (const e of ep) { try { return await zList(ctx, e, maxPage, extra, diag); } catch (x) { err = x; if (!/HTTP 404|not found|tidak ditemukan/i.test(x.message)) throw x; } } throw err; }
   const out = []; let first = null; const per = Number(extra.per_page) || 200;
   for (let page = 1; page <= maxPage; page++) {
-    const qs = new URLSearchParams({ ...extra, page, per_page: per }); if (ctx.slug) qs.set('slug', ctx.slug);
+    const qs = new URLSearchParams({ ...extra, ...(page > 1 ? { page } : {}), per_page: per });
     const url = `${ctx.base}${ep}?${qs}`;
     const r = await zfetch(url, ctx.headers);
     if (page === 1 && diag) Object.assign(diag, { url, status: r.status, preview: JSON.stringify(r.json ?? r.text ?? null).slice(0, 400) });
@@ -737,7 +735,7 @@ app.post('/api/zahir/cek', zwrap(async (req, res) => {
   if (!d) throw bad('Jenis master tidak dikenal.', 404);
   const ctx = await bukaZahir(req); const eps = Array.isArray(d.ep) ? d.ep : [d.ep];
   const extra = d.query || {}; const per = Number(extra.per_page) || 200;
-  const qs = new URLSearchParams({ ...extra, page: 1, per_page: per }); if (ctx.slug) qs.set('slug', ctx.slug);
+  const qs = new URLSearchParams({ ...extra, per_page: per });
   let url = '', r = null;
   for (const ep of eps) {
     url = `${ctx.base}${ep}?${qs}`; r = await zfetch(url, ctx.headers);
@@ -792,22 +790,22 @@ async function bodyProyek(d) {
 }
 async function kirimProyekZahir(ctx, kode, oleh, alasan = '') {
   const r0 = await repo.findByKode(db, 'project', kode); if (!r0) throw bad('Proyek tidak ditemukan.', 404);
-  const d = r0.data; const body = await bodyProyek({ ...d, projectCode: kode }); const sq = sqOf(ctx); const q = sq ? '?' + sq : '';
+  const d = r0.data; const body = await bodyProyek({ ...d, projectCode: kode });
   let zid = d.zahirId || '', r;
   if (!zid) {   // sudah ada di Zahir dengan kode yang sama? → perbarui, jangan dobel
-    const cari = await zfetch(`${ctx.base}/api/v2/projects?${new URLSearchParams({ search: kode, per_page: 50, ...(ctx.slug ? { slug: ctx.slug } : {}) })}`, ctx.headers);
+    const cari = await zfetch(`${ctx.base}/api/v2/projects?${new URLSearchParams({ search: kode, per_page: 50 })}`, ctx.headers);
     const ada = cari.status < 300 ? LAP.listOf(cari.json).find(x => String(x.code || '').toLowerCase() === kode.toLowerCase()) : null; if (ada) zid = String(ada.id);
   }
   const baru = !zid;
   const ofDari = y => { let v = y?.results ?? y?.data ?? y; if (Array.isArray(v)) v = v[0]; return Array.isArray(v?.other_fields) ? v.other_fields : []; };
   if (zid) {   // proyek sudah ada: sertakan id other_fields lama supaya nilainya diperbarui, bukan ditambah
-    try { const g0 = await zfetch(`${ctx.base}/api/v2/projects/${encodeURIComponent(zid)}${q}`, ctx.headers); const lama = g0.status < 300 ? ofDari(g0.json) : [];
+    try { const g0 = await zfetch(`${ctx.base}/api/v2/projects/${encodeURIComponent(zid)}`, ctx.headers); const lama = g0.status < 300 ? ofDari(g0.json) : [];
       body.other_fields = body.other_fields.map(f => { const x = lama.find(o => o.key === f.key); return x?.id ? { ...f, id: x.id, data: x.data || { id: zid } } : f; }); } catch { /* lanjut tanpa id */ }
   }
   // perubahan proyek di Zahir disertai alasan (reason), seperti PO
   const reason = alasan || 'Disinkronkan dari Dynamic CMS';
-  const qPut = '?' + new URLSearchParams({ reason, ...(ctx.slug ? { slug: ctx.slug } : {}) });
-  r = await zfetch(`${ctx.base}/api/v2/projects${zid ? '/' + encodeURIComponent(zid) + qPut : q}`, ctx.headers, zid ? 'PUT' : 'POST', zid ? { ...body, reason } : body);
+  const qPut = '?' + new URLSearchParams({ reason });
+  r = await zfetch(`${ctx.base}/api/v2/projects${zid ? '/' + encodeURIComponent(zid) + qPut : ''}`, ctx.headers, zid ? 'PUT' : 'POST', zid ? { ...body, reason } : body);
   if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
   const now = new Date().toISOString();
   if (r.status >= 300) { const msg = `Zahir menolak proyek (HTTP ${r.status}): ${errText(r)}`; await db.q(`UPDATE projects SET zahir_error = $2, zahir_tried = $3, diubah = now() WHERE id = $1`, [r0.id, msg, now]); await L.catat(db, oleh, 'kirim proyek ke Zahir', 'project', kode, msg, false); throw bad(msg, 502); }
@@ -818,7 +816,7 @@ async function kirimProyekZahir(ctx, kode, oleh, alasan = '') {
   // baca ulang dari Zahir: pastikan nomor order, estimasi biaya, dan budget pendapatan benar-benar tersimpan
   let peringatan = '';
   try {
-    const g = await zfetch(`${ctx.base}/api/v2/projects/${encodeURIComponent(zid)}${q}`, ctx.headers);
+    const g = await zfetch(`${ctx.base}/api/v2/projects/${encodeURIComponent(zid)}`, ctx.headers);
     let y = g.json?.results ?? g.json?.data ?? g.json; if (Array.isArray(y)) y = y[0];
     if (g.status < 300 && y && typeof y === 'object') {
       const of = ofDari(y); const ambil = k => of.find(o => o.key === k)?.value;
@@ -888,11 +886,11 @@ async function kirimPOZahir(ctx, pr, kode, nomor, ubah = false, alasan = '') {
     lines.push({ product: { id: barang.zid }, quantity: N(it.requestQty), unit_price: N(it.unitPrice), ...(N(it.discount) ? { discount: { rate: N(it.discount) } } : {}), ...(barang.data.unit_id ? { unit: { id: barang.data.unit_id } } : {}), description: it.material, ...(zp ? { project: { id: zp.zid } } : {}) });
   }
   const body = { status: 'approved', date: pr.poDate || L.hariIni(), number: nomor, description: (pr.poNotes || pr.notes || '').slice(0, 250) || `${kode} · ${pr.projectCode} · dari Dynamic CMS`, supplier: { id: vendor.zid }, ...(gudang ? { warehouse: { id: gudang.zid } } : {}), ...(zp ? { project: { id: zp.zid } } : {}), ...(peminta ? { employees: [{ contact: { id: peminta.zid, code: peminta.kode, name: peminta.nama } }] } : {}), line_items: lines };
-  const sq = sqOf(ctx); let last = '';
+  let last = '';
   const eps = ubah && pr.zahirPoEp ? [pr.zahirPoEp, ...PO_EP.filter(e => e !== pr.zahirPoEp)] : PO_EP;
   for (const ep of eps) {
     // perubahan PO di Zahir wajib menyertakan alasan (reason)
-    const qs = ubah ? '?' + new URLSearchParams({ reason: alasan, ...(ctx.slug ? { slug: ctx.slug } : {}) }) : sq ? '?' + sq : '';
+    const qs = ubah ? '?' + new URLSearchParams({ reason: alasan }) : '';
     const r = await zfetch(`${ctx.base}${ep}${ubah ? '/' + encodeURIComponent(pr.zahirPoId) : ''}${qs}`, ctx.headers, ubah ? 'PUT' : 'POST', ubah ? { ...body, reason: alasan } : body);
     if (r.status === 404 && ep !== eps[eps.length - 1]) { last = errText(r); continue; }
     if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
@@ -914,10 +912,10 @@ app.delete('/api/m/procurement/:id/po', zwrap(async (req, res) => {
   const alasan = String(req.body?.alasan || '').trim().slice(0, 500); if (!alasan) throw bad('Alasan penghapusan wajib diisi.');
   const diZahir = !!r0.data.zahirPoId && req.body?.keZahir !== false; const ctx = diZahir ? await bukaZahir(req) : null;
   const hapus = diZahir ? async d => {
-    const eps = d.zahirPoEp ? [d.zahirPoEp, ...PO_EP.filter(e => e !== d.zahirPoEp)] : PO_EP; const sq = sqOf(ctx); let last = '';
+    const eps = d.zahirPoEp ? [d.zahirPoEp, ...PO_EP.filter(e => e !== d.zahirPoEp)] : PO_EP; let last = '';
     for (const ep of eps) {
       // Zahir mewajibkan alasan penghapusan: dikirim di body (reason) dan juga di query
-      const q = new URLSearchParams({ reason: alasan, ...(ctx.slug ? { slug: ctx.slug } : {}) });
+      const q = new URLSearchParams({ reason: alasan });
       const r = await zfetch(`${ctx.base}${ep}/${encodeURIComponent(d.zahirPoId)}?${q}`, ctx.headers, 'DELETE', { reason: alasan });
       if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
       if (r.status < 300) return;
@@ -945,7 +943,7 @@ async function lapZahir(ctx, def, d1, d2) {
       let r = null, err = '';
       for (const e of (ep ? [ep] : def.ep)) {
         for (const p of (period !== undefined ? [period] : def.period)) {
-          const q = new URLSearchParams({ page, per_page: 500, ...(p ? { period: p } : {}), 'date[$gte]': x, 'date[$lte]': y, ...def.query }); if (ctx.slug) q.set('slug', ctx.slug);
+          const q = new URLSearchParams({ ...(page > 1 ? { page } : {}), per_page: 500, ...(p ? { period: p } : {}), 'date[$gte]': x, 'date[$lte]': y, ...def.query });
           r = await zfetch(`${ctx.base}${e}?${q}`, ctx.headers);
           if (r.status < 300) { ep = e; period = p; break; } err = `${e}: ${errText(r)}`; if (r.status === 404 || r.status === 401) break;
         }
