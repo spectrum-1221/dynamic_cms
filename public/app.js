@@ -575,6 +575,7 @@ $('#page').addEventListener('click', async e => {
     if (a === 'tarikBiaya') return dlgBiaya();
     if (a === 'sinkronSemua') return sinkron(Object.keys(JML_LABEL), t);
     if (a === 'sinkron') return sinkron([t.dataset.j], t);
+    if (a === 'cekMaster') return cekMaster(t.dataset.j, t);
     if (a === 'masukZahir') { if (await dlgMasukZahir()) await pgIntegrasi(); return; }
     if (a === 'keluarZahir') { zs.set(null); chipZahir(); toast('Keluar dari Zahir di browser ini.'); return pgIntegrasi(); }
     if (a === 'gantiCo') { INT.ganti = true; return pgIntegrasi(); }
@@ -973,7 +974,7 @@ async function pgIntegrasi() {
     <div class="small" style="margin-top:4px">${z ? `<span class="pill ok">Masuk Zahir</span> ${esc(z.email || '')}` : '<span class="pill warn">Belum masuk Zahir di browser ini</span>'}</div></div>
     <div class="row">${z ? `<button class="btn" type="button" data-aksi="keluarZahir">Keluar Zahir</button>${ik0 && !INT.ganti ? '<button class="btn" type="button" data-aksi="gantiCo">Ganti perusahaan</button>' : ''}` : `<button class="btn primary" type="button" data-aksi="masukZahir">Masuk Zahir</button>`}${ik0 ? '<button class="btn danger" type="button" data-aksi="putuskan">Putuskan</button>' : ''}</div></div></div>
   ${perluPilih ? `<div class="panel" style="margin-top:16px"><div class="panel-h"><h3>Pilih perusahaan Zahir</h3><div class="row" style="margin:0">${INT.ganti ? '<button class="btn ghost" type="button" data-aksi="batalCo">Batal</button>' : ''}<button class="btn" type="button" data-aksi="muatCo">${ik('sinkron')}Muat daftar</button></div></div><div id="coWrap">${tabelCo()}</div></div>` : ''}
-  ${ik0 ? `<div class="sync">${Object.entries(JML_LABEL).map(([j, l]) => { const s = b.sinkron[j]; return `<div class="s"><span>${esc(l)}</span><b>${angka(b.master[j] || 0)}</b><small>${s ? 'Sinkron ' + waktu(s.waktu) : 'Belum pernah disinkronkan'}</small><button class="btn small" type="button" data-aksi="sinkron" data-j="${j}" style="margin-top:10px">${ik('sinkron')}Sinkronkan</button></div>`; }).join('')}</div>
+  ${ik0 ? `<div class="sync">${Object.entries(JML_LABEL).map(([j, l]) => { const s = b.sinkron[j]; return `<div class="s"><span>${esc(l)}</span><b>${angka(b.master[j] || 0)}</b><small>${s ? 'Sinkron ' + waktu(s.waktu) : 'Belum pernah disinkronkan'}</small><div class="row" style="margin-top:10px;gap:6px"><button class="btn small" type="button" data-aksi="sinkron" data-j="${j}">${ik('sinkron')}Sinkronkan</button><button class="btn small ghost" type="button" data-aksi="cekMaster" data-j="${j}">Cek</button></div></div>`; }).join('')}</div>
     <div class="row"><button class="btn primary" type="button" data-aksi="sinkronSemua">${ik('sinkron')}Sinkronkan semua master</button><span class="muted small">Ambil ulang daftar dari Zahir. Dokumen CMS tidak berubah.</span></div>` : ''}
   <div class="panel" style="margin-top:16px"><div class="panel-h"><h3>Riwayat aktivitas</h3><span class="muted small">80 terakhir</span></div>
     ${log.length ? `<div class="tbl-wrap" style="max-height:420px"><table class="tbl"><thead><tr><th>Waktu</th><th>Oleh</th><th>Aktivitas</th><th>Dokumen</th><th>Keterangan</th></tr></thead><tbody>${log.map(x => `<tr><td style="white-space:nowrap">${waktu(x.waktu)}</td><td>${esc(x.oleh)}</td><td>${x.ok ? '' : '<span class="pill bad">gagal</span> '}${esc(x.aksi)}</td><td>${esc(x.kode || '')}</td><td class="wrap">${esc(x.ket || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada aktivitas.</div>'}</div>`;
@@ -1010,6 +1011,27 @@ async function sinkron(jenis, btn) {
   try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis } })); kosongkanMaster(); const ok = Object.entries(r.hasil).map(([j, n]) => `${n} ${j}`).join(', '); const gagal = Object.entries(r.galat); toast(gagal.length ? `Sebagian gagal: ${gagal.map(([j, m]) => j + ' — ' + m).join('; ')}` : `Sinkron selesai: ${ok}.`); }
   catch (x) { toast(x.message, 'galat'); }
   busy(btn, false); if (HAL === 'integrasi') await pgIntegrasi(); else await muatBoot();
+}
+async function cekMaster(j, btn) {
+  busy(btn, true, 'Cek…');
+  try {
+    const r = await denganZahir(() => api('/api/zahir/cek', { body: { jenis: j } }));
+    const label = JML_LABEL[j] || j;
+    const baris = [
+      ['HTTP Status', r.status],
+      ['Baris Terbaca', angka(r.count)],
+      ['Base URL', r.base],
+      ['Slug', r.slug || '—'],
+      ['Header X-Company-Id', r.hasCompanyId ? 'Ada' : 'Tidak ada'],
+      ['Keys JSON', (r.keys || []).join(', ') || '—'],
+    ].map(([k, v]) => `<tr><th style="width:165px">${esc(k)}</th><td class="mono">${esc(v)}</td></tr>`).join('');
+    bukaDlg('Cek API Zahir — ' + label,
+      `<div class="tbl-wrap"><table class="tbl"><tbody>${baris}</tbody></table></div>
+      <div class="f" style="margin-top:10px"><span>URL Request</span><pre class="mono small" style="white-space:pre-wrap;word-break:break-all;margin:4px 0;padding:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px">${esc(r.url)}</pre></div>
+      <div class="f" style="margin-top:10px"><span>Preview Respons Zahir</span><pre class="mono small" style="max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:4px 0;padding:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px">${esc(r.raw)}</pre></div>`,
+      `<button class="btn primary" type="button" data-close>Tutup</button>`, true);
+  } catch (x) { toast(x.message, 'galat'); }
+  busy(btn, false);
 }
 // dialog masuk ke Zahir (server, email, password) — token disimpan di sessionStorage browser ini saja
 function dlgMasukZahir() {

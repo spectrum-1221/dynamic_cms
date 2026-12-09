@@ -577,12 +577,14 @@ async function bukaZahir(req, b) {
 }
 const zwrap = fn => wrap(async (req, res) => { try { await fn(req, res); } catch (e) { if (e.zahirLogin && !res.headersSent) return res.status(401).json({ error: e.message, zahirLogin: true }); throw e; } });
 const sqOf = ctx => ctx.slug ? 'slug=' + encodeURIComponent(ctx.slug) : '';
-async function zList(ctx, ep, maxPage = 60, extra = {}) {
-  if (Array.isArray(ep)) { let err; for (const e of ep) { try { return await zList(ctx, e, maxPage, extra); } catch (x) { err = x; if (!/HTTP 404|not found|tidak ditemukan/i.test(x.message)) throw x; } } throw err; }
+async function zList(ctx, ep, maxPage = 60, extra = {}, diag = null) {
+  if (Array.isArray(ep)) { let err; for (const e of ep) { try { return await zList(ctx, e, maxPage, extra, diag); } catch (x) { err = x; if (!/HTTP 404|not found|tidak ditemukan/i.test(x.message)) throw x; } } throw err; }
   const out = []; let first = null; const per = Number(extra.per_page) || 200;
   for (let page = 1; page <= maxPage; page++) {
     const qs = new URLSearchParams({ ...extra, page, per_page: per }); if (ctx.slug) qs.set('slug', ctx.slug);
-    const r = await zfetch(`${ctx.base}${ep}?${qs}`, ctx.headers);
+    const url = `${ctx.base}${ep}?${qs}`;
+    const r = await zfetch(url, ctx.headers);
+    if (page === 1 && diag) Object.assign(diag, { url, status: r.status, preview: JSON.stringify(r.json ?? r.text ?? null).slice(0, 400) });
     if (r.status >= 300) throw bad(`${ep}: ${errText(r)}`, r.status === 401 ? 401 : 502);
     const rows = LAP.listOf(r.json); const sig = rows.length ? JSON.stringify(rows[0]).slice(0, 200) : '';
     if (page > 1 && sig && sig === first) break; if (page === 1) first = sig;
@@ -690,7 +692,7 @@ async function tarikStokZahir(ctx, oleh) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 async function sinkronMaster(ctx, jenis, oleh) {
-  const d = MASTER[jenis]; const rows = await zList(ctx, d.ep, d.maxPage || 60, d.query || {});
+  const d = MASTER[jenis]; const diag = {}; const rows = await zList(ctx, d.ep, d.maxPage || 60, d.query || {}, diag);
   const c = await db.connect();
   try {
     await c.query('BEGIN');
@@ -699,6 +701,7 @@ async function sinkronMaster(ctx, jenis, oleh) {
     await c.query(`INSERT INTO pengaturan (k, v) VALUES ('zahir_sinkron', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [cur]);
     let ket = '';
     if (jenis === 'barang') { const h = await sinkronInventori(c, false); sinkronMaster.inv = h; ket = ` · inventory: ${h.baru} item baru, ${h.ubah} diperbarui${h.nonaktif ? `, ${h.nonaktif} tidak aktif di Zahir` : ''}`; }
+    if (n === 0 && diag.url) { const dInfo = ` · cek HTTP ${diag.status} (${diag.url}): ${diag.preview}`; ket += dInfo; console.log(`[zahir-sinkron-0] ${jenis}:`, dInfo); }
     await L.catat(c, oleh, 'sinkron ' + jenis, 'zahir', null, `${n} data dari ${d.ep}${ket}`);
     await c.query('COMMIT'); return n;
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
@@ -729,6 +732,25 @@ app.post('/api/zahir/sinkron', zwrap(async (req, res) => {
   res.json({ hasil, galat, ...(daftar.includes('barang') && sinkronMaster.inv ? { inventori: sinkronMaster.inv } : {}), ...(stok ? { stok } : {}) });
 }));
 app.get('/api/zahir/master/:jenis', wrap(async (req, res) => { if (!MASTER[req.params.jenis]) throw bad('Jenis tidak dikenal.', 404); res.json(await repo.listMaster(db, req.params.jenis)); }));
+app.post('/api/zahir/cek', zwrap(async (req, res) => {
+  const jenis = String(req.body?.jenis || ''); const d = MASTER[jenis];
+  if (!d) throw bad('Jenis master tidak dikenal.', 404);
+  const ctx = await bukaZahir(req); const eps = Array.isArray(d.ep) ? d.ep : [d.ep];
+  const extra = d.query || {}; const per = Number(extra.per_page) || 200;
+  const qs = new URLSearchParams({ ...extra, page: 1, per_page: per }); if (ctx.slug) qs.set('slug', ctx.slug);
+  let url = '', r = null;
+  for (const ep of eps) {
+    url = `${ctx.base}${ep}?${qs}`; r = await zfetch(url, ctx.headers);
+    if (r.status < 300 || eps.length === 1 || !/404|not found|tidak ditemukan/i.test(errText(r))) break;
+  }
+  const rows = LAP.listOf(r.json);
+  res.json({
+    jenis, base: ctx.base, slug: ctx.slug || '', hasCompanyId: !!ctx.headers['X-Company-Id'],
+    url, status: r.status, count: rows.length,
+    keys: r.json && typeof r.json === 'object' ? Object.keys(r.json) : [],
+    raw: JSON.stringify(r.json ?? r.text ?? null, null, 2).slice(0, 3000),
+  });
+}));
 // tambahkan proyek / barang Zahir terpilih ke CMS (yang sudah ada dilewati)
 app.post('/api/zahir/impor/:jenis', wrap(async (req, res) => {
   const jenis = req.params.jenis; if (jenis !== 'barang') throw bad('Jenis tidak dikenal.', 404);
