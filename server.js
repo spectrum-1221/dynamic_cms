@@ -607,7 +607,7 @@ const MASTER = {
   barang: { ep: '/api/v2/products', map: x => ({ data: { unit: teks(x.unit || x.default_unit) || x.unit_name || '', unit_id: x.unit?.id || x.default_unit?.id || null,
     harga: angkaPertama(x.purchase_price, x.buy_price, N(x.unit_cost) > 0 ? x.unit_cost : null, x.cost, x.price?.purchase), stok: angkaPertama(x.quantity, x.stock, x.qty_on_hand, x.quantity_on_hand, x.stock_quantity, x.inventory?.quantity),
     kategori: teks(x.category || x.product_category), minStok: angkaPertama(x.minimum_stock, x.min_stock) ?? 0, persediaan: x.is_tracked_as_inventory !== false && x.is_service !== true, aktif: x.is_active !== false } }) },
-  kontak: { ep: '/api/v2/contacts', maxPage: 250, query: { is_active: 'true', 'code[$ne]': 'N/A', 'isort[name]': '1', per_page: '20' }, map: x => ({ data: {
+  kontak: { ep: '/api/v2/contacts', maxPage: 250, query: { is_active: 'true', per_page: '20' }, map: x => ({ data: {
     vendor: boolPertama(x.is_supplier, x.is_vendor, x.supplier, x.vendor) ?? bendera(x, /(vendor|supplier|pemasok)/),
     pelanggan: boolPertama(x.is_customer, x.customer) ?? bendera(x, /(customer|pelanggan)/),
     karyawan: boolPertama(x.is_employee, x.employee, x.is_salesman) ?? bendera(x, /(employee|karyawan|pegawai|salesman)/) } }) },
