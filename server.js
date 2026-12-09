@@ -533,6 +533,41 @@ app.delete('/api/tim/:id', wrap(async (req, res) => {
 }));
 const N = L.N;
 
+// ---- cadangan (backup) & pemulihan: hanya pemilik data CMS ----
+const CAD = require('./cadangan');
+const ruangAktif = async req => (await db.pool.query(`SELECT * FROM ruang WHERE id = $1`, [req.sesi.ruang_id])).rows[0];
+const needPemilikCad = req => { if (!pemilikData(req)) throw bad('Hanya pemilik data CMS ini yang boleh membuat, mengunduh, atau memulihkan cadangan.', 403); };
+app.get('/api/cadangan', wrap(async (req, res) => { needPemilikCad(req); const r = await ruangAktif(req); res.json({ ...CAD.info(), daftar: CAD.daftar(r) }); }));
+app.post('/api/cadangan', wrap(async (req, res) => { needPemilikCad(req); const r = await ruangAktif(req); const nama = await CAD.buat(r); await L.catat(db, siapa(req).nama, 'buat cadangan', 'cadangan', nama); res.json({ nama, pesan: 'Cadangan dibuat: ' + nama }); }));
+app.get('/api/cadangan/:nama', wrap(async (req, res) => {
+  needPemilikCad(req); const f = CAD.berkas(await ruangAktif(req), req.params.nama);
+  await L.catat(db, siapa(req).nama, 'unduh cadangan', 'cadangan', req.params.nama);
+  res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Content-Disposition', `attachment; filename="${req.params.nama}"`); fs.createReadStream(f).pipe(res);
+}));
+// pulihkan → selalu ke data CMS BARU milik pengguna ini. Sumber: file cadangan otomatis data yang sedang dibuka ({ sumber }), atau unggahan file (octet-stream).
+async function pulihkanKeRuangBaru(req, file, nama) {
+  nama = String(nama || '').trim().slice(0, 80); if (!nama) throw bad('Nama data CMS baru wajib diisi.');
+  CAD.cekFile(file);
+  const dbName = await db.uniqueDbName(nama); await db.createDatabase(dbName); let id;
+  try {
+    await CAD.pulihkan(file, dbName);
+    id = (await db.pool.query(`INSERT INTO ruang (nama, schema_name, db_name, dibuat_oleh) VALUES ($1,'public',$2,$3) RETURNING id`, [nama, dbName, req.sesi.pengguna_id])).rows[0].id;
+    await db.runIn({ db: dbName, schema: 'public' }, () => L.catat(null, siapa(req).nama, 'pulihkan dari cadangan', 'cadangan', path.basename(file)));
+  } catch (e) { if (id) await db.pool.query(`DELETE FROM ruang WHERE id = $1`, [id]).catch(() => {}); await db.dropDatabase(dbName).catch(() => {}); throw e; }
+  return { id: Number(id), nama, pesan: `Cadangan dipulihkan sebagai data CMS baru "${nama}".` };
+}
+app.post('/api/ruang/pulihkan', express.raw({ type: 'application/octet-stream', limit: '1gb' }), wrap(async (req, res) => {
+  if (Buffer.isBuffer(req.body)) {   // unggahan file
+    if (!req.body.length) throw bad('File cadangan kosong.');
+    const tmp = path.join(os.tmpdir(), `dcms-pulih-${process.pid}-${Date.now()}.dump`); fs.writeFileSync(tmp, req.body);
+    try { res.json(await pulihkanKeRuangBaru(req, tmp, decodeURIComponent(String(req.get('x-nama-data') || '')))); } finally { fs.rmSync(tmp, { force: true }); }
+    return;
+  }
+  if (!req.sesi.ruang_id) throw bad('Pilih data CMS sumber dulu.', 409);
+  if (!pemilikData(req)) throw bad('Hanya pemilik data CMS ini yang boleh memulihkan cadangannya.', 403);
+  const f = CAD.berkas(await ruangAktif(req), req.body?.sumber); res.json(await pulihkanKeRuangBaru(req, f, req.body?.nama));
+}));
+
 app.get('/api/boot', wrap(async (req, res) => {
   const set = await L.pengaturan(db);
   const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
@@ -1043,7 +1078,7 @@ app.use((e, req, res, next) => { if (e && e.type && /^(entity|request)\./.test(e
 function start() {
   if (PLAIN_LAN) console.warn('[peringatan] Mode HTTP di jaringan lokal: hanya melayani alamat IP privat. Lalu lintas tidak terenkripsi di kabel/Wi-Fi; untuk keamanan penuh isi TLS_CERT+TLS_KEY atau pakai reverse proxy HTTPS (README: "Akses dari beberapa komputer").');
   const tls = TLS_CERT && TLS_KEY ? { cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) } : null;
-  return db.init().then(() => new Promise((ok, no) => { const srv = (tls ? require('https').createServer(tls, app) : require('http').createServer(app)); srv.once('error', no); srv.listen(PORT, HOST, () => { const sch = tls ? 'https' : 'http'; console.log(`Dynamic CMS v${APP_VERSION} → ${sch}://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` + (HOST === '0.0.0.0' ? ' (juga dari komputer lain lewat alamat/hostname server)' : '') + (TRUST_PROXY ? ' · di belakang reverse proxy' : '') + (DAFTAR_OPEN ? '' : ' · pendaftaran ditutup')); const ak = aksesInfo(); if (ak.alamat.length) console.log('Dari komputer lain di jaringan, buka: ' + ak.alamat.map(x => x.url).join('  atau  ')); ok(srv); }); }))
+  return db.init().then(() => new Promise((ok, no) => { const srv = (tls ? require('https').createServer(tls, app) : require('http').createServer(app)); srv.once('error', no); srv.listen(PORT, HOST, () => { CAD.mulaiOtomatis(); const sch = tls ? 'https' : 'http'; console.log(`Dynamic CMS v${APP_VERSION} → ${sch}://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` + (HOST === '0.0.0.0' ? ' (juga dari komputer lain lewat alamat/hostname server)' : '') + (TRUST_PROXY ? ' · di belakang reverse proxy' : '') + (DAFTAR_OPEN ? '' : ' · pendaftaran ditutup')); const ak = aksesInfo(); if (ak.alamat.length) console.log('Dari komputer lain di jaringan, buka: ' + ak.alamat.map(x => x.url).join('  atau  ')); ok(srv); }); }))
     .catch(e => { if (e && Array.isArray(e.errors) && e.errors.length) { const x = e.errors[0]; e = Object.assign(new Error(`${x.code || ''} ${x.message || ''}`.trim() + (e.errors.length > 1 ? ` (dan ${e.errors.length - 1} alamat lain)` : '')), { code: x.code }); } const m = String(e.message || e) + ' ' + (e.code || ''); const tip = /password must be a string|SASL/.test(m) ? 'Password PostgreSQL belum diisi. Isi DATABASE_URL (atau file .env), contoh: postgres://postgres:SANDI_ANDA@localhost:5432/zahir_cms' : /password authentication failed/.test(m) ? 'Password PostgreSQL salah. Periksa sandi pada DATABASE_URL / .env.' : /ECONNREFUSED|ETIMEDOUT/.test(m) ? `PostgreSQL tidak bisa dihubungi di ${process.env.DATABASE_URL ? 'alamat DATABASE_URL' : 'localhost:5432 (DATABASE_URL belum diisi)'}. Pastikan PostgreSQL terpasang dan service-nya berjalan (Windows: services.msc → postgresql-x64-NN → Start), dan port di DATABASE_URL sama dengan port PostgreSQL Anda.` : /EADDRINUSE/.test(m) ? `Port ${PORT} sudah dipakai program lain. Ganti dengan variabel PORT.` : 'Atur DATABASE_URL (contoh: postgres://user:sandi@localhost:5432/zahir_cms).'; e.tip = tip; throw e; });
 }
 if (require.main === module) start().catch(e => { console.error('\nGagal memulai: ' + (e.message || e) + '\n→ ' + e.tip + '\n'); process.exit(1); });

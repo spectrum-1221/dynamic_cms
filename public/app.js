@@ -279,6 +279,7 @@ $('#pQ').addEventListener('input', gambarPilih);
 $('#pBody').addEventListener('click', e => { const tr = e.target.closest('tr.r'); if (!tr || tr.classList.contains('buka')) return; pSel = +tr.dataset.i; for (const x of $('#pBody').querySelectorAll('tr.r')) x.classList.toggle('sel', x === tr); tr.classList.add('buka'); bukaData(tr.dataset.id).finally(() => tr.classList.remove('buka')); });
 $('#pBody').addEventListener('keydown', e => { const tr = e.target.closest('tr.r'); if (tr && e.key === 'Enter') bukaData(tr.dataset.id); });
 $('#btnBaru').addEventListener('click', () => dlgDataBaru());
+$('#btnPulih').addEventListener('click', () => dlgPulihkan());
 $('#btnKeluarP').addEventListener('click', keluar);
 $('#btnKembali').addEventListener('click', () => mulai());
 async function bukaData(id) { $('#pErr').textContent = ''; try { await api('/api/ruang/pilih', { body: { id: Number(id) } }); S.rows = {}; await mulai(); } catch (e) { $('#pErr').textContent = e.message; } }
@@ -1645,10 +1646,40 @@ async function pgSetelan() {
       <label class="f"><span>Password lama</span><input id="pwL" type="password" autocomplete="current-password"></label><label class="f"><span>Password baru (min. 8)</span><input id="pwB" type="password" autocomplete="new-password"></label></div>
       <div class="row"><button class="btn" type="button" data-aksi="gantiPw">Ganti password</button></div></div>
     <div class="panel"><h3 style="margin-bottom:12px">Akses dari komputer lain</h3>${akses ? (akses.lan ? `<p style="margin-top:0">Buka salah satu alamat ini dari komputer lain di jaringan kantor:</p>${akses.alamat.map(a => `<div class="srv-url" style="margin-bottom:6px"><code>${esc(a.url)}</code></div>`).join('') || '<p class="muted">Tidak ada alamat jaringan terdeteksi.</p>'}${akses.tanpa_enkripsi ? '<p class="hint warn">HTTP tanpa enkripsi: pakai hanya di jaringan kantor tepercaya, atau pasang TLS_CERT/TLS_KEY.</p>' : ''}` : `<p class="muted" style="margin-top:0">Aplikasi hanya bisa dibuka dari komputer ini (${esc(akses.lokal_url)}). Untuk server bersama, jalankan dengan <code>HOST=0.0.0.0</code>.</p>`) : ''}</div>
-  </div>`;
+  </div>
+  ${S.boot.pengguna.pemilik ? `<div class="panel" id="cadPanel"><h3 style="margin-bottom:4px">Cadangan data</h3><p class="muted small" style="margin:0 0 12px">Cadangan berisi seluruh isi data CMS ini (proyek, RAB, PR/PO, stok, biaya, approval, lampiran). Pemulihan selalu dibuat sebagai <b>data CMS baru</b>, data yang sedang dipakai tidak pernah ditimpa. Hanya pemilik data yang bisa membuat dan mengunduh cadangan.</p><div id="cadIsi" class="muted">Memuat…</div></div>` : ''}`;
   const contoh = () => { for (const [i, c] of [['#sNoPR', '#cNoPR'], ['#sNoPO', '#cNoPO']]) { const p = $(i).value.trim(); const ok = /\{#+\}/.test(p) && (p.match(/\{#+\}/g) || []).length === 1; $(c).textContent = ok ? contohNomor(p) : 'pola harus memuat satu {####}'; $(c).classList.toggle('neg', !ok); } };
   contoh(); $('#page').oninput = e => { if (e.target.id === 'sNoPR' || e.target.id === 'sNoPO') contoh(); };
-  $('#page').onclick = e => { const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); } };
+  $('#page').onclick = async e => { const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); }
+    const c = e.target.closest('[data-cad]'); if (!c) return;
+    if (c.dataset.cad === 'buat') { busy(c, true, 'Membuat cadangan…'); try { toast((await api('/api/cadangan', { body: {} })).pesan, 'sukses'); await gambarCadangan(); } catch (x) { toast(x.message, 'galat'); } finally { busy(c, false); } }
+    if (c.dataset.cad === 'pulih') dlgPulihkan(c.dataset.n);
+  };
+  if (S.boot.pengguna.pemilik) gambarCadangan();
+}
+const ukuranTeks = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+async function gambarCadangan() {
+  const el = $('#cadIsi'); if (!el) return; let c;
+  try { c = await api('/api/cadangan'); } catch (x) { el.innerHTML = `<p class="hint bad">${esc(x.message)}</p>`; return; }
+  el.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn primary" type="button" data-cad="buat">${ik('unduh')}Buat cadangan sekarang</button><span class="muted small">${c.otomatis ? `Cadangan otomatis harian aktif · ${c.simpan} file terakhir disimpan di <code>${esc(c.folder)}</code>` : 'Cadangan otomatis dimatikan (BACKUP_OTOMATIS=off).'}</span></div>
+    ${c.galat ? `<p class="hint bad">Cadangan otomatis terakhir gagal: ${esc(c.galat)}</p>` : ''}
+    ${c.daftar.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>File</th><th>Waktu</th><th class="num">Ukuran</th><th></th></tr></thead><tbody>${c.daftar.map(f => `<tr><td class="nw">${esc(f.nama)}</td><td>${waktu(f.waktu)}</td><td class="num">${ukuranTeks(f.ukuran)}</td><td class="act"><a class="btn small" href="/api/cadangan/${encodeURIComponent(f.nama)}" download>Unduh</a><button class="btn small" type="button" data-cad="pulih" data-n="${esc(f.nama)}">Pulihkan sebagai data baru</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada cadangan.</div>'}`;
+}
+function dlgPulihkan(sumber) {
+  bukaDlg(sumber ? 'Pulihkan cadangan' : 'Pulihkan dari file cadangan', `<p class="muted" style="margin-top:0">${sumber ? `Isi cadangan <b>${esc(sumber)}</b>` : 'Isi file cadangan (.dump)'} dipulihkan ke <b>data CMS baru</b>. Data yang ada tidak berubah.</p>
+    ${sumber ? '' : '<label class="f"><span>File cadangan <i>*</i></span><input id="plFile" type="file" accept=".dump"></label>'}
+    <label class="f"><span>Nama data CMS baru <i>*</i></span><input id="plNama" maxlength="80" value="${esc((S.boot?.ruang?.nama || 'Data') + ' (pulihan)')}"></label><p class="err" id="plErr"></p>`,
+  `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="plOk">Pulihkan</button>`);
+  $('#plOk').onclick = async () => {
+    const b = $('#plOk'), nama = $('#plNama').value.trim(); if (!nama) return void ($('#plErr').textContent = 'Nama wajib diisi.');
+    busy(b, true, 'Memulihkan…');
+    try {
+      let r;
+      if (sumber) r = await api('/api/ruang/pulihkan', { body: { sumber, nama } });
+      else { const f = $('#plFile').files[0]; if (!f) throw new Error('Pilih file cadangan.'); const x = await fetch('/api/ruang/pulihkan', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': encodeURIComponent(nama) }, body: f }); r = await x.json().catch(() => ({})); if (!x.ok) throw new Error(r.error || 'HTTP ' + x.status); }
+      tutupDlg(); toast(r.pesan, 'sukses'); if (!sumber) muatPilih();
+    } catch (x) { $('#plErr').textContent = x.message; } finally { busy(b, false); }
+  };
 }
 function contohNomor(p) { const [Y, M, D] = hariIni().split('-'); return p.replace(/\{YYYY\}/g, Y).replace(/\{YY\}/g, Y.slice(2)).replace(/\{MM\}/g, M).replace(/\{DD\}/g, D).replace(/\{(#+)\}/, (_, h) => '1'.padStart(h.length, '0')); }
 async function simpanSetelan(btn) {

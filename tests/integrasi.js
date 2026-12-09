@@ -39,4 +39,20 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     const po = await A.api(`/api/m/procurement/${pr.row.id}/po`, { body: { po: {} } });
     assert.ok(po.poNumber);
   });
+
+  it('galat tak terduga tidak membocorkan detail', async () => {
+    await assert.rejects(A.api('/api/m/project', { method: 'POST', raw: true, body: '{rusak', headers: { 'Content-Type': 'application/json' } }), e => e.status === 400 && /Format data tidak valid/.test(e.message));
+  });
+
+  it('cadangan dibuat, diunduh, dan dipulihkan sebagai data baru', async () => {
+    const b = await A.api('/api/cadangan', { body: {} });
+    const l = await A.api('/api/cadangan'); assert.ok(l.daftar.some(x => x.nama === b.nama));
+    const file = await A.api('/api/cadangan/' + b.nama); assert.ok(file.slice(0, 5).toString() === 'PGDMP' || (file[0] === 0x1f && file[1] === 0x8b));
+    const p = await A.api('/api/ruang/pulihkan', { raw: true, body: file, headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': encodeURIComponent('Pulihan Uji') } });
+    const asal = (await A.api('/api/ruang')).aktif;
+    await A.api('/api/ruang/pilih', { body: { id: p.id } });
+    assert.ok((await A.api('/api/m/project')).some(x => x.projectCode === PRJ), 'proyek ikut terpulihkan');
+    await A.api('/api/ruang/pilih', { body: { id: asal } });
+    await assert.rejects(A.api('/api/ruang/pulihkan', { raw: true, body: Buffer.from('bukan dump'), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': 'x' } }), /bukan cadangan/);
+  });
 });
