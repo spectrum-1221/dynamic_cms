@@ -285,6 +285,43 @@ const DATA = [
      type text NOT NULL DEFAULT 'Barang', item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '',
      qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '', unit_price numeric(18,2) NOT NULL DEFAULT 0, cost_kode text NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS goods_receipt_items_gr ON goods_receipt_items (gr_id)`,
+  // Variation Order
+  `CREATE TABLE IF NOT EXISTS variation_orders (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, title text NOT NULL DEFAULT '', vo_type text NOT NULL DEFAULT 'Pekerjaan tambah',
+     contract_change numeric(18,2) NOT NULL DEFAULT 0, cost_change numeric(18,2) NOT NULL DEFAULT 0, reason text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  // termin / penagihan ke pelanggan
+  `CREATE TABLE IF NOT EXISTS termins (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, jenis text NOT NULL DEFAULT 'Progress', progress_pct numeric(6,2) NOT NULL DEFAULT 0, dp_pct numeric(6,2) NOT NULL DEFAULT 0,
+     retensi_pct numeric(6,2) NOT NULL DEFAULT 0, ppn_pct numeric(6,2) NOT NULL DEFAULT 0,
+     bruto numeric(18,2) NOT NULL DEFAULT 0, pot_dp numeric(18,2) NOT NULL DEFAULT 0, retensi numeric(18,2) NOT NULL DEFAULT 0,
+     dpp numeric(18,2) NOT NULL DEFAULT 0, ppn numeric(18,2) NOT NULL DEFAULT 0, tagihan numeric(18,2) NOT NULL DEFAULT 0,
+     notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval', zahir_invoice_id text NOT NULL DEFAULT '', zahir_invoice_no text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  // subkontraktor: SPK + opname
+  `CREATE TABLE IF NOT EXISTS subcontracts (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     vendor text NOT NULL DEFAULT '', zahir_vendor_id text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '', rab_id bigint,
+     contract_value numeric(18,2) NOT NULL DEFAULT 0, retensi_pct numeric(6,2) NOT NULL DEFAULT 0, start_date date, end_date date,
+     scope text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE TABLE IF NOT EXISTS subcontract_opnames (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, spk_kode text NOT NULL DEFAULT '', project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, progress_pct numeric(6,2) NOT NULL DEFAULT 0, nilai numeric(18,2) NOT NULL DEFAULT 0, retensi numeric(18,2) NOT NULL DEFAULT 0, bayar numeric(18,2) NOT NULL DEFAULT 0,
+     notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval', cost_kode text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS subcontract_opnames_spk ON subcontract_opnames (spk_kode)`,
+  // riwayat revisi RAB: potret baris sebelum tiap perubahan dokumen
+  `CREATE TABLE IF NOT EXISTS rab_revisions (
+     id bigserial PRIMARY KEY, rab_doc text NOT NULL, revisi int NOT NULL, date date, alasan text NOT NULL DEFAULT '', total numeric(18,2) NOT NULL DEFAULT 0,
+     lines jsonb NOT NULL DEFAULT '[]'::jsonb, dibuat timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '', UNIQUE (rab_doc, revisi))`,
+  // lampiran file per dokumen (foto laporan harian, dokumen tender, scan PO, …)
+  `CREATE TABLE IF NOT EXISTS lampiran (
+     id bigserial PRIMARY KEY, modul text NOT NULL, ref text NOT NULL, nama text NOT NULL, mime text NOT NULL DEFAULT 'application/octet-stream',
+     ukuran int NOT NULL DEFAULT 0, isi bytea NOT NULL, dibuat timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS lampiran_ref ON lampiran (modul, ref)`,
   `CREATE TABLE IF NOT EXISTS pengaturan (k text PRIMARY KEY, v jsonb NOT NULL)`,
   // jejak aktivitas: siapa mengubah apa, sinkron & kiriman ke Zahir
   `CREATE TABLE IF NOT EXISTS jejak (

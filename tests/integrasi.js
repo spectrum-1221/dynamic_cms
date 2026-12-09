@@ -69,6 +69,69 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.deepStrictEqual([x.items[0].material, x.items[0].budgetQty, x.items[0].itemCode], ['Pasir Beton', 4, 'PSR-BTN']);
   });
 
+  const setuju = async ref => { const a = (await A.api('/api/m/approval')).find(x => x.referenceId === ref && x.status === 'Menunggu'); assert.ok(a, 'pengajuan ' + ref); return A.api(`/api/approval/${a.id}/putus`, { body: { setuju: true } }); };
+
+  it('Variation Order mengubah nilai kontrak & estimasi biaya setelah disetujui', async () => {
+    const v = await A.api('/api/m/vo', { body: { projectCode: PRJ, date: '2026-03-01', title: 'Tambah lantai mezanin', voType: 'Pekerjaan tambah', contractChange: 100000000, costChange: 50000000, reason: 'Permintaan owner' } });
+    assert.strictEqual((await ambil('project', p => p.projectCode === PRJ)).contractValue, 1000000000);
+    await setuju(v.row.kode);
+    const p = await ambil('project', x => x.projectCode === PRJ); assert.strictEqual(p.contractValue, 1100000000); assert.strictEqual(p.budget, 850000000);
+    assert.strictEqual((await ambil('vo', x => x.voNo === v.row.kode)).status, 'Disetujui');
+    await assert.rejects(A.api(`/api/m/vo/${v.row.id}`, { method: 'DELETE' }), /sudah disetujui/);
+  });
+
+  it('termin: uang muka, progress dengan potongan UM & retensi, kirim ke Zahir, lunas', async () => {
+    const um = await A.api('/api/m/termin', { body: { projectCode: PRJ, date: '2026-03-02', jenis: 'Uang Muka', dpPct: 20, ppnPct: 11 } });
+    assert.strictEqual(um.row.bruto, 220000000); await setuju(um.row.kode);
+    const t = await A.api('/api/m/termin', { body: { projectCode: PRJ, date: '2026-03-20', jenis: 'Progress', progressPct: 30, retensiPct: 5, ppnPct: 11 } });
+    assert.deepStrictEqual([t.row.bruto, t.row.potDp, t.row.retensi, t.row.dpp, t.row.ppn, t.row.tagihan], [330000000, 66000000, 16500000, 247500000, 27225000, 274725000]);
+    await assert.rejects(A.api('/api/m/termin', { body: { projectCode: PRJ, date: '2026-03-21', jenis: 'Progress', progressPct: 20, ppnPct: 11 } }), /lebih besar/);
+    await setuju(t.row.kode);
+    await A.api('/api/pengaturan', { method: 'PUT', body: { akunPendapatan: '410000' } });
+    const z = await A.api(`/api/termin/${t.row.id}/zahir`, { body: {} }); assert.match(z.pesan, /faktur/);
+    const mock = await (await fetch(E.zahir + '/__log')).json(); assert.strictEqual(mock.SI.at(-1).line_items[0].unit_price, 247500000);
+    await A.api(`/api/termin/${t.row.id}/status`, { body: { status: 'Lunas' } });
+    assert.strictEqual((await ambil('termin', x => x.id === t.row.id)).status, 'Lunas');
+  });
+
+  it('subkontraktor: SPK jadi komitmen pos jasa, opname jadi biaya actual', async () => {
+    const pos0 = await ambil('rab', r => r.material === 'Upah tukang' && r.projectCode === PRJ);
+    const s = await A.api('/api/m/subkon', { body: { projectCode: PRJ, vendor: 'CV Mitra Material', material: 'Upah tukang', contractValue: 40000000, retensiPct: 5 } });
+    await assert.rejects(A.api('/api/m/opname', { body: { spkNo: s.row.kode, date: '2026-03-10', progressPct: 10 } }), /SPK aktif/);
+    await setuju(s.row.kode);
+    assert.ok(Math.abs((await ambil('rab', r => r.id === pos0.id)).committedQty - (pos0.committedQty + 0.4)) < 1e-9);
+    const o = await A.api('/api/m/opname', { body: { spkNo: s.row.kode, date: '2026-03-15', progressPct: 50 } });
+    assert.deepStrictEqual([o.row.nilai, o.row.retensi, o.row.bayar], [20000000, 1000000, 19000000]);
+    await setuju(o.row.kode);
+    const pos1 = await ambil('rab', r => r.id === pos0.id); assert.ok(Math.abs(pos1.actualQty - (pos0.actualQty + 0.2)) < 1e-9);
+    const c = await A.api('/api/costing/' + PRJ); const ps = c.pos.find(x => x.id === pos0.id); assert.ok(ps.sumber.some(x => x.jenis === 'Opname subkon' && x.nilai === 20000000));
+    assert.strictEqual((await ambil('subkon', x => x.spkNo === s.row.kode)).opnamePct, 50);
+  });
+
+  it('revisi RAB tersimpan berversi', async () => {
+    const doc = (await A.api('/api/rabdoc')).find(d => d.projectCode === PRJ); const isi = await A.api('/api/rabdoc/' + doc.kode);
+    const items = isi.items.map(i => ({ ...i, budgetQty: i.material === 'Semen Portland 50kg' ? 1100 : i.budgetQty }));
+    await A.api('/api/rabdoc/' + doc.kode, { method: 'PUT', body: { projectCode: PRJ, date: isi.date, description: isi.description, items, alasan: 'Tambah volume VO-0001' } });
+    await A.api('/api/rabdoc/' + doc.kode, { method: 'PUT', body: { projectCode: PRJ, date: isi.date, description: 'hanya keterangan', items } });   // baris sama → tidak membuat revisi
+    const rev = await A.api(`/api/rabdoc/${doc.kode}/revisi`); assert.strictEqual(rev.length, 1); assert.strictEqual(rev[0].revisi, 0); assert.strictEqual(rev[0].alasan, 'Tambah volume VO-0001');
+    assert.strictEqual(rev[0].lines.find(l => l.material === 'Semen Portland 50kg').budgetQty, 1000);
+  });
+
+  it('kurva S dari laporan progress', async () => {
+    for (const [wp, pl, ac, d] of [['Struktur', 40, 30, '2026-03-01'], ['Arsitektur', 10, 5, '2026-03-01'], ['Struktur', 60, 50, '2026-04-01']]) await A.api('/api/m/progress', { body: { projectCode: PRJ, workPackage: wp, planPct: pl, actualPct: ac, date: d, status: 'Disetujui' } });
+    const k = await A.api('/api/kurva-s/' + PRJ); assert.strictEqual(k.titik.length, 2); assert.deepStrictEqual(k.titik[1], { tanggal: '2026-04-01', rencana: 35, aktual: 27.5 });
+    assert.ok(k.biaya.length >= 1);
+  });
+
+  it('lampiran: unggah, daftar, unduh, hapus', async () => {
+    const vo = (await A.api('/api/m/vo'))[0];
+    const r = await A.api(`/api/lampiran?modul=vo&ref=${encodeURIComponent(vo.voNo)}`, { raw: true, body: Buffer.from('isi berita acara'), headers: { 'Content-Type': 'text/plain', 'x-nama-file': encodeURIComponent('BA VO.txt') } });
+    const l = await A.api(`/api/lampiran?modul=vo&ref=${encodeURIComponent(vo.voNo)}`); assert.strictEqual(l.length, 1); assert.strictEqual(l[0].nama, 'BA VO.txt');
+    assert.strictEqual((await A.api('/api/lampiran/' + r.id)).toString(), 'isi berita acara');
+    await A.api('/api/lampiran/' + r.id, { method: 'DELETE' }); assert.strictEqual((await A.api(`/api/lampiran?modul=vo&ref=${encodeURIComponent(vo.voNo)}`)).length, 0);
+    await assert.rejects(A.api('/api/lampiran?modul=vo&ref=TIDAK-ADA', { raw: true, body: Buffer.from('x'), headers: { 'Content-Type': 'text/plain' } }), e => e.status === 404);
+  });
+
   it('daftar per halaman dari server dan dashboard SQL', async () => {
     for (let i = 0; i < 7; i++) await A.api('/api/m/cost', { body: { projectCode: PRJ, costCode: 'MAN', description: 'Biaya manual ' + i, costType: 'Actual', amount: 1000 * (i + 1), date: '2026-03-0' + (i + 1), status: 'Posted' } });
     const h1 = await A.api('/api/m/cost?hal=1&per=3&urut=amount&arah=desc&q=manual');

@@ -3,7 +3,7 @@
 'use strict';
 const http = require('http');
 const PORT = Number(process.env.MOCK_PORT) || 3398;
-const LOG = [], PO = [];
+const LOG = [], PO = [], SI = [];
 const PROYEK = [{ id: 'zp1', code: 'PRJ-2026-01', name: 'Gedung Kantor Cikarang', customer: { name: 'PT Mitra Usaha' }, start_date: '2026-01-05', end_date: '2027-03-31' },
   { id: 'zp2', code: 'PRJ-2026-02', name: 'Renovasi Pabrik Bekasi', customer: { name: 'PT Industri Jaya' }, start_date: '2026-03-01', end_date: '2026-12-20' }];
 const BARANG = [{ id: 'zb1', code: 'SMN-PC50', name: 'Semen Portland 50kg', unit: { id: 'u1', name: 'Zak' }, purchase_price: 65000, quantity: 420 },
@@ -14,7 +14,7 @@ const BARANG = [{ id: 'zb1', code: 'SMN-PC50', name: 'Semen Portland 50kg', unit
 const GUDANG = [{ id: 'g1', code: 'GPA', name: 'Gudang Proyek A' }, { id: 'g2', code: 'HQ', name: 'Head Quarter' }];
 const PROJ_LOG = [];
 const STATUS = [{ id: 'ced921ff', name: 'Finished', is_active: true }, { id: '6b76950a', name: 'In Progress', is_active: true }, { id: '7954fc89', name: 'Not Started', is_active: true }, { id: '266212d1', name: 'Pending', is_active: true }];
-const AKUN = [{ id: 'a0', code: '600000', name: 'Beban Proyek', is_parent: true }, { id: 'a1', code: '611000', name: 'Beban Upah Tukang', is_parent: false, account_type: 'Expense' }, { id: 'a2', code: '612000', name: 'Beban Sewa Alat', is_parent: false, account_type: 'Expense' }];
+const AKUN = [{ id: 'a0', code: '600000', name: 'Beban Proyek', is_parent: true }, { id: 'a1', code: '611000', name: 'Beban Upah Tukang', is_parent: false, account_type: 'Expense' }, { id: 'a2', code: '612000', name: 'Beban Sewa Alat', is_parent: false, account_type: 'Expense' }, { id: 'a3', code: '410000', name: 'Pendapatan Proyek', is_parent: false, account_type: 'Revenue' }];
 const KONTAK = [{ id: 'k1', code: 'V-001', name: 'CV Bahan Bangunan', is_vendor: true, is_customer: false }, { id: 'k2', code: 'V-002', name: 'CV Mitra Material', is_vendor: true, is_customer: false },
   { id: 'k3', code: 'C-001', name: 'PT Mitra Usaha', is_vendor: false, is_customer: true }, { id: 'k4', code: 'C-002', name: 'PT Industri Jaya', is_vendor: false, is_customer: true },
   { id: 'k5', code: 'AS-00001', name: 'Ari Sentani', is_vendor: false, is_customer: false, is_employee: true }];
@@ -26,7 +26,7 @@ http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), q = u.searchParams, a = req.headers.authorization || '';
   const J = (code, o) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
   let body = ''; req.on('data', c => body += c); req.on('end', () => {
-    if (u.pathname === '/__log') return J(200, { LOG, PO, PROYEK, PROJ_LOG });
+    if (u.pathname === '/__log') return J(200, { LOG, PO, PROYEK, PROJ_LOG, SI });
     LOG.push(req.method + ' ' + u.pathname);
     if (/^\/api\//.test(u.pathname) && !(a.startsWith('Basic ') || a === 'Bearer tok')) return J(401, { error: { message: 'Token tidak sah' } });
     const p = u.pathname;
@@ -72,6 +72,7 @@ http.createServer((req, res) => {
     if (mpo && req.method === 'DELETE') { const i = Number(mpo[1].replace('po', '')) - 1; if (!PO[i] || PO[i].dihapus) return J(404, { error: { message: 'not found' } }); PO[i].dihapus = true; return J(200, { results: { id: mpo[1] } }); }
     if (p === '/api/v2/reports/purchases_invoice_detail') return J(404, { error: { message: 'Route not found' } });
     if (p === '/api/v2/reports/purchase_invoice_detail') { const d1 = q.get('date[$gte]'), d2 = q.get('date[$lte]'); return J(200, { results: FAKTUR.filter(f => f.date >= d1 && f.date <= d2), page_context: { total_pages: 1 } }); }
+    if (p === '/api/v2/sales_invoices' && req.method === 'POST') { const b = JSON.parse(body || '{}'); if (!b.customer?.id || !b.line_items?.length) return J(422, { error: { message: 'customer dan line_items wajib' } }); SI.push(b); return J(201, { results: { id: 'si' + SI.length, number: b.number } }); }
     J(404, { error: { message: 'mock: ' + p } });
   });
 }).listen(PORT, '127.0.0.1', () => console.log('mock Zahir di ' + PORT));

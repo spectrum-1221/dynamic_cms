@@ -55,10 +55,32 @@
       columns: ['progressNo', 'projectCode', 'workPackage', 'planPct', 'actualPct', 'variance', 'date', 'status'],
       labels: { progressNo: 'No. progress', projectCode: 'Proyek', workPackage: 'Pekerjaan', planPct: 'Rencana (%)', actualPct: 'Aktual (%)', variance: 'Deviasi', date: 'Tanggal', status: 'Status' } },
     approval: { title: 'Approval Center', desc: 'Tinjau purchase request, budget override, variation order, dan dokumen lain yang perlu persetujuan.', action: 'Buat pengajuan', prefix: 'APR', kode: 'approvalNo',
-      fields: [['approvalNo', 'Nomor approval', 'text', 0], ['docType', 'Jenis transaksi', 'select', 1, ['Purchase Request', 'Material Budget Override', 'Variation Order', 'Budget Revision', 'Daily Report', 'Progress Claim']],
+      fields: [['approvalNo', 'Nomor approval', 'text', 0], ['docType', 'Jenis transaksi', 'select', 1, ['Purchase Request', 'Material Budget Override', 'Variation Order', 'Budget Revision', 'Daily Report', 'Progress Claim', 'Subkontrak (SPK)', 'Opname Subkon']],
         ['referenceId', 'Referensi dokumen', 'text', 1], ['projectCode', 'Proyek', 'select', 1, '@proyek'], ['amount', 'Nilai (Rp)', 'number', 1], ['reason', 'Alasan', 'textarea', 1], ['createdAt', 'Tanggal pengajuan', 'date', 1]],
       columns: ['approvalNo', 'docType', 'referenceId', 'projectCode', 'requester', 'amount', 'createdAt', 'status'],
       labels: { approvalNo: 'No. approval', docType: 'Jenis', referenceId: 'Referensi', projectCode: 'Proyek', requester: 'Pemohon', amount: 'Nilai', createdAt: 'Tanggal', status: 'Status' } },
+    // ---- Variation Order: pekerjaan tambah/kurang → disetujui di Approval Center → nilai kontrak & estimasi biaya proyek berubah ----
+    vo: { title: 'Variation Order', desc: 'Pekerjaan tambah/kurang. Setelah disetujui, nilai kontrak dan estimasi biaya proyek ikut berubah (RAB bisa direvisi sesuai batas baru).', action: 'Buat VO', prefix: 'VO', kode: 'voNo',
+      fields: [['voNo', 'Nomor VO', 'text', 0], ['projectCode', 'Proyek', 'select', 1, '@proyek'], ['date', 'Tanggal', 'date', 1], ['title', 'Judul perubahan', 'text', 1], ['voType', 'Jenis', 'select', 1, ['Pekerjaan tambah', 'Pekerjaan kurang']],
+        ['contractChange', 'Perubahan nilai kontrak (Rp)', 'number', 1], ['costChange', 'Perubahan estimasi biaya (Rp)', 'number', 1], ['reason', 'Alasan / dasar perubahan', 'textarea', 1]],
+      columns: ['voNo', 'projectCode', 'date', 'title', 'voType', 'contractChange', 'costChange', 'status'],
+      labels: { voNo: 'No. VO', projectCode: 'Proyek', date: 'Tanggal', title: 'Judul', voType: 'Jenis', contractChange: 'Nilai kontrak', costChange: 'Estimasi biaya', status: 'Status' } },
+    // ---- Termin / progress billing ke pelanggan ----
+    termin: { title: 'Termin & Penagihan', desc: 'Penagihan ke pelanggan: uang muka, termin progress (kumulatif), retensi, dan pelunasan. Nilai dihitung dari nilai kontrak proyek; disetujui di Approval Center lalu dikirim ke Zahir sebagai faktur penjualan.', action: 'Buat termin', prefix: 'TRM', kode: 'terminNo',
+      fields: [['terminNo', 'Nomor termin', 'text', 0], ['projectCode', 'Proyek', 'select', 1, '@proyek'], ['date', 'Tanggal', 'date', 1], ['jenis', 'Jenis tagihan', 'select', 1, ['Uang Muka', 'Progress', 'Retensi', 'Pelunasan']],
+        ['progressPct', 'Progress kumulatif yang ditagih (%)', 'number', 0], ['dpPct', 'Uang muka (% kontrak)', 'number', 0], ['retensiPct', 'Retensi (%)', 'number', 0], ['ppnPct', 'PPN (%)', 'number', 0], ['notes', 'Catatan', 'textarea', 0]],
+      columns: ['terminNo', 'projectCode', 'date', 'jenis', 'progressPct', 'bruto', 'retensi', 'tagihan', 'status'],
+      labels: { terminNo: 'No. termin', projectCode: 'Proyek', date: 'Tanggal', jenis: 'Jenis', progressPct: 'Progress %', bruto: 'Nilai bruto', potDp: 'Potongan UM', retensi: 'Retensi', dpp: 'DPP', ppn: 'PPN', tagihan: 'Total tagihan', status: 'Status' } },
+    // ---- Subkontraktor: SPK (mengikat pos jasa RAB) + opname progress ----
+    subkon: { title: 'Subkontraktor', desc: 'SPK subkontraktor mengikat pos jasa RAB (menjadi komitmen setelah disetujui). Opname progress menjadi biaya actual, dipotong retensi.', action: 'Buat SPK', prefix: 'SPK', kode: 'spkNo',
+      fields: [['spkNo', 'Nomor SPK', 'text', 0], ['projectCode', 'Proyek', 'select', 1, '@proyek'], ['vendor', 'Subkontraktor', 'list', 1, '@vendor'], ['material', 'Pos jasa RAB', 'list', 1, '@rabJasa'],
+        ['contractValue', 'Nilai SPK (Rp)', 'number', 1], ['retensiPct', 'Retensi (%)', 'number', 0], ['startDate', 'Mulai', 'date', 0], ['endDate', 'Selesai', 'date', 0], ['scope', 'Lingkup pekerjaan', 'textarea', 0]],
+      columns: ['spkNo', 'projectCode', 'vendor', 'material', 'contractValue', 'opnamePct', 'dibayar', 'status'],
+      labels: { spkNo: 'No. SPK', projectCode: 'Proyek', vendor: 'Subkontraktor', material: 'Pos jasa', contractValue: 'Nilai SPK', opnamePct: 'Opname %', dibayar: 'Opname disetujui', status: 'Status' } },
+    opname: { title: 'Opname Subkon', desc: '', action: 'Buat opname', prefix: 'OPN', kode: 'opnameNo',
+      fields: [['opnameNo', 'Nomor opname', 'text', 0], ['spkNo', 'SPK', 'select', 1, '@spk'], ['date', 'Tanggal', 'date', 1], ['progressPct', 'Progress kumulatif (%)', 'number', 1], ['notes', 'Catatan', 'textarea', 0]],
+      columns: ['opnameNo', 'spkNo', 'projectCode', 'date', 'progressPct', 'nilai', 'retensi', 'bayar', 'status'],
+      labels: { opnameNo: 'No. opname', spkNo: 'SPK', projectCode: 'Proyek', date: 'Tanggal', progressPct: 'Progress %', nilai: 'Nilai opname', retensi: 'Retensi', bayar: 'Dibayar', status: 'Status' } },
   };
   // laporan (menu Reports & Analytics)
   const LAPORAN = [

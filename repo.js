@@ -30,6 +30,10 @@ const MODUL_TBL = {
   cost: 'project_costs',
   progress: 'progress_reports',
   approval: 'approvals',
+  vo: 'variation_orders',
+  termin: 'termins',
+  subkon: 'subcontracts',
+  opname: 'subcontract_opnames',
 };
 
 // ---- master Zahir ----
@@ -134,6 +138,10 @@ function rowToDoc(modul, r) {
     case 'cost': return { ...base, costNo: r.kode, projectCode: r.project_code, costCode: r.cost_code, accountCode: r.account_code, description: r.description, costType: r.cost_type, amount: N(r.amount), date: DSTR(r.date), status: r.status, source: r.source, ...(r.rab_line != null ? { rabLine: String(r.rab_line) } : {}), ...(r.zahir_ref ? { zahirRef: r.zahir_ref } : {}), ...(r.zahir_number ? { zahirNumber: r.zahir_number } : {}) };
     case 'progress': return { ...base, progressNo: r.kode, projectCode: r.project_code, workPackage: r.work_package, planPct: N(r.plan_pct), actualPct: N(r.actual_pct), date: DSTR(r.date), notes: r.notes, status: r.status };
     case 'approval': return { ...base, approvalNo: r.kode, docType: r.doc_type, referenceId: r.reference_id, projectCode: r.project_code, requester: r.requester, amount: N(r.amount), reason: r.reason, createdAt: DSTR(r.created_at), status: r.status, decidedAt: DSTR(r.decided_at), decidedBy: r.decided_by || '', decisionNote: r.decision_note || '', level: N(r.level) || 1, levels: N(r.levels) || 1, riwayat: Array.isArray(r.riwayat) ? r.riwayat : [] };
+    case 'vo': return { ...base, voNo: r.kode, projectCode: r.project_code, date: DSTR(r.date), title: r.title, voType: r.vo_type, contractChange: N(r.contract_change), costChange: N(r.cost_change), reason: r.reason, status: r.status };
+    case 'termin': return { ...base, terminNo: r.kode, projectCode: r.project_code, date: DSTR(r.date), jenis: r.jenis, progressPct: N(r.progress_pct), dpPct: N(r.dp_pct), retensiPct: N(r.retensi_pct), ppnPct: N(r.ppn_pct), bruto: N(r.bruto), potDp: N(r.pot_dp), retensi: N(r.retensi), dpp: N(r.dpp), ppn: N(r.ppn), tagihan: N(r.tagihan), notes: r.notes, status: r.status, zahirInvoiceId: r.zahir_invoice_id || '', zahirInvoiceNo: r.zahir_invoice_no || '' };
+    case 'subkon': return { ...base, spkNo: r.kode, projectCode: r.project_code, vendor: r.vendor, zahirVendorId: r.zahir_vendor_id || '', material: r.material, rabId: r.rab_id != null ? String(r.rab_id) : '', contractValue: N(r.contract_value), retensiPct: N(r.retensi_pct), startDate: DSTR(r.start_date), endDate: DSTR(r.end_date), scope: r.scope, status: r.status };
+    case 'opname': return { ...base, opnameNo: r.kode, spkNo: r.spk_kode, projectCode: r.project_code, date: DSTR(r.date), progressPct: N(r.progress_pct), nilai: N(r.nilai), retensi: N(r.retensi), bayar: N(r.bayar), notes: r.notes, status: r.status, costKode: r.cost_kode || '' };
     default: return base;
   }
 }
@@ -238,6 +246,10 @@ function valsFor(modul, d) {
     case 'cost': return ['costNo', ['project_code', S(d.projectCode)], ['cost_code', S(d.costCode)], ['account_code', S(d.accountCode)], ['description', S(d.description)], ['cost_type', S(d.costType || 'Actual')], ['amount', N(d.amount)], ['date', D(d.date)], ['status', S(d.status || 'Posted')], ['source', S(d.source || 'CMS')], ['rab_line', d.rabLine ? Number(d.rabLine) || null : null], ['zahir_ref', S(d.zahirRef)], ['zahir_number', S(d.zahirNumber)]];
     case 'progress': return ['progressNo', ['project_code', S(d.projectCode)], ['work_package', S(d.workPackage)], ['plan_pct', N(d.planPct)], ['actual_pct', N(d.actualPct)], ['date', D(d.date)], ['notes', S(d.notes)], ['status', S(d.status || 'Draft')]];
     case 'approval': return ['approvalNo', ['doc_type', S(d.docType)], ['reference_id', S(d.referenceId)], ['project_code', S(d.projectCode)], ['requester', S(d.requester)], ['amount', N(d.amount)], ['reason', S(d.reason)], ['created_at', D(d.createdAt)], ['status', S(d.status || 'Menunggu')], ['decided_at', D(d.decidedAt)], ['decided_by', S(d.decidedBy)], ['decision_note', S(d.decisionNote)], ['level', Math.max(1, Math.trunc(N(d.level)) || 1)], ['levels', Math.max(1, Math.trunc(N(d.levels)) || 1)], ['riwayat', JSON.stringify(Array.isArray(d.riwayat) ? d.riwayat : [])]];
+    case 'vo': return ['voNo', ['project_code', S(d.projectCode)], ['date', D(d.date)], ['title', S(d.title)], ['vo_type', S(d.voType || 'Pekerjaan tambah')], ['contract_change', N(d.contractChange)], ['cost_change', N(d.costChange)], ['reason', S(d.reason)], ['status', S(d.status || 'Menunggu Approval')]];
+    case 'termin': return ['terminNo', ['project_code', S(d.projectCode)], ['date', D(d.date)], ['jenis', S(d.jenis || 'Progress')], ['progress_pct', N(d.progressPct)], ['dp_pct', N(d.dpPct)], ['retensi_pct', N(d.retensiPct)], ['ppn_pct', N(d.ppnPct)], ['bruto', N(d.bruto)], ['pot_dp', N(d.potDp)], ['retensi', N(d.retensi)], ['dpp', N(d.dpp)], ['ppn', N(d.ppn)], ['tagihan', N(d.tagihan)], ['notes', S(d.notes)], ['status', S(d.status || 'Menunggu Approval')], ['zahir_invoice_id', S(d.zahirInvoiceId)], ['zahir_invoice_no', S(d.zahirInvoiceNo)]];
+    case 'subkon': return ['spkNo', ['project_code', S(d.projectCode)], ['vendor', S(d.vendor)], ['zahir_vendor_id', S(d.zahirVendorId)], ['material', S(d.material)], ['rab_id', d.rabId ? Number(d.rabId) || null : null], ['contract_value', N(d.contractValue)], ['retensi_pct', N(d.retensiPct)], ['start_date', D(d.startDate)], ['end_date', D(d.endDate)], ['scope', S(d.scope)], ['status', S(d.status || 'Menunggu Approval')]];
+    case 'opname': return ['opnameNo', ['spk_kode', S(d.spkNo)], ['project_code', S(d.projectCode)], ['date', D(d.date)], ['progress_pct', N(d.progressPct)], ['nilai', N(d.nilai)], ['retensi', N(d.retensi)], ['bayar', N(d.bayar)], ['notes', S(d.notes)], ['status', S(d.status || 'Menunggu Approval')], ['cost_kode', S(d.costKode)]];
     default: throw new Error('Modul tidak dikenal: ' + modul);
   }
 }

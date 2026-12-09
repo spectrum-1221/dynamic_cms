@@ -171,7 +171,7 @@ app.use('/api', async (req, res, next) => {
 function modulRute(method, p, body) {
   const tulis = !['GET', 'HEAD'].includes(method); let m;
   if ((m = /^\/m\/procurement\/[^/]+\/po$/.exec(p))) return { modul: 'po', tulis };
-  if ((m = /^\/m\/([a-z]+)/.exec(p))) { const k = m[1] === 'movement' ? 'inventory' : m[1]; return { modul: k, tulis }; }
+  if ((m = /^\/m\/([a-z]+)/.exec(p))) { const k = { movement: 'inventory', opname: 'subkon' }[m[1]] || m[1]; return { modul: k, tulis }; }
   if (/^\/rabdoc/.test(p)) return { modul: 'rab', tulis };
   if (/^\/(approval)\//.test(p)) return { modul: 'approval', tulis: true };
   if (/^\/(stok|grn)/.test(p)) return { modul: 'inventory', tulis };
@@ -502,6 +502,7 @@ app.delete('/api/pengguna/:id', wrap(async (req, res) => {
 const L = require('./logika');
 const repo = require('./repo');
 const LAP = require('./laporan');
+const F = require('./fitur');   // VO, termin, subkon, revisi RAB, kurva S, lampiran (mendaftarkan kait ke logika)
 const { MODUL, LAPORAN } = require('./public/modul');
 const siapa = req => ({ nama: req.sesi.nama || req.sesi.username, username: req.sesi.username, id: req.sesi.pengguna_id });
 
@@ -627,6 +628,7 @@ app.put('/api/pengaturan', wrap(async (req, res) => {
   if (b.strictBudget != null) v.strictBudget = !!b.strictBudget;
   for (const k of ['tingkat2', 'tingkat3']) if (b[k] != null) { const x = Number(b[k]) || 0; if (x < 0) throw bad('Batas approval bertingkat tidak boleh negatif.'); v[k] = x; }
   if (v.tingkat2 > 0 && v.tingkat3 > 0 && v.tingkat3 <= v.tingkat2) throw bad('Batas approval tingkat 3 harus lebih besar dari batas tingkat 2.');
+  if (b.akunPendapatan != null) v.akunPendapatan = String(b.akunPendapatan).trim().slice(0, 60);
   if (b.akunBiaya != null) v.akunBiaya = String(b.akunBiaya).replace(/[^\d,\s]/g, '').slice(0, 60) || '5,6';
   if (b.poGudang != null) { v.poGudang = String(b.poGudang).trim().slice(0, 120); const gz = (await db.q(`SELECT nama FROM master_warehouses`)).rows.map(x => x.nama); if (v.poGudang && gz.length && !gz.includes(v.poGudang)) throw bad(`Gudang "${v.poGudang}" tidak ada di Zahir.`); }
   for (const k of ['nomorPR', 'nomorPO']) if (b[k] != null) v[k] = L.cekPola(b[k]) || (k === 'nomorPR' ? 'PR-{####}' : 'PO-{####}');
@@ -959,6 +961,46 @@ app.post('/api/rabdoc/impor', express.raw({ type: 'application/octet-stream', li
   }
   res.json({ ...hasil, cocok });
 }));
+app.get('/api/rabdoc/:kode/revisi', wrap(async (req, res) => res.json(await F.revisiRab(req.params.kode))));
+// ---- termin: status manual & kirim ke Zahir sebagai faktur penjualan ----
+app.post('/api/termin/:id/status', wrap(async (req, res) => res.json(await F.statusTermin(req.params.id, String(req.body?.status || ''), siapa(req)))));
+// BELUM TERVERIFIKASI: endpoint & bentuk body faktur penjualan Zahir. Dicoba /api/v2/sales_invoices; satu baris akun pendapatan senilai DPP.
+const SI_EP = ['/api/v2/sales_invoices', '/api/v2/sales_invoice'];
+app.post('/api/termin/:id/zahir', zwrap(async (req, res) => {
+  const t = await repo.findById(db, 'termin', req.params.id); if (!t) throw bad('Termin tidak ditemukan.', 404); if (t.data.status !== 'Disetujui') throw bad('Hanya termin yang sudah disetujui yang bisa dikirim ke Zahir.');
+  const set = await L.pengaturan(db); const p = (await repo.findByKode(db, 'project', t.data.projectCode)).data;
+  const pel = await cocokMaster('kontak', [p.zahirCustomerId, p.customer]); if (!pel) throw bad(`Pelanggan "${p.customer}" tidak ditemukan di kontak Zahir.`);
+  const akun = await cocokMaster('akun', [set.akunPendapatan]); if (!akun) throw bad('Isi "Akun pendapatan termin" di Pengaturan dengan kode akun pendapatan Zahir.');
+  const ctx = await bukaZahir(req);
+  const body = { date: t.data.date || L.hariIni(), number: t.kode, description: `${t.data.jenis} ${t.data.jenis === 'Progress' ? t.data.progressPct + '% ' : ''}${p.projectName} · dari Dynamic CMS`.slice(0, 250), customer: { id: pel.zid }, ...(p.zahirId ? { project: { id: p.zahirId } } : {}),
+    line_items: [{ account: { id: akun.zid }, description: `${t.data.jenis} ${t.kode}`, quantity: 1, unit_price: t.data.dpp, ...(p.zahirId ? { project: { id: p.zahirId } } : {}) }] };
+  let last = '';
+  for (const ep of SI_EP) {
+    const r = await zfetch(ctx.base + ep, ctx.headers, 'POST', body);
+    if (r.status === 404 && ep !== SI_EP[SI_EP.length - 1]) { last = errText(r); continue; }
+    if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
+    if (r.status >= 300) { const msg = `Zahir menolak faktur penjualan (${ep}, HTTP ${r.status}): ${errText(r)}`; await L.catat(db, siapa(req).nama, 'kirim termin ke Zahir', 'termin', t.kode, msg, false); throw bad(msg, 502); }
+    let x = r.json?.results ?? r.json?.data ?? r.json; if (Array.isArray(x)) x = x[0] || {};
+    return res.json(await F.statusTermin(t.id, 'Ditagih', siapa(req), { id: String(x?.id ?? ''), number: String(x?.number ?? t.kode) }));
+  }
+  throw bad('Endpoint faktur penjualan Zahir tidak ditemukan: ' + last, 502);
+}));
+// ---- kurva S ----
+app.get('/api/kurva-s/:proyek', wrap(async (req, res) => res.json(await F.kurvaS(req.params.proyek))));
+// ---- lampiran: hak akses mengikuti modul dokumennya ----
+async function cekAksesLampiran(req, modul, tulis) { const k = { opname: 'subkon' }[modul] || modul; const lvl = (await aksesModul(req))[k] || 'tulis'; if (lvl === 'tidak' || (tulis && lvl !== 'tulis')) throw bad('Anda tidak punya hak untuk lampiran dokumen ini.', 403); }
+app.get('/api/lampiran', wrap(async (req, res) => { const m = String(req.query.modul || ''); await cekAksesLampiran(req, m, false); res.json(await F.daftarLampiran(m, String(req.query.ref || ''))); }));
+app.post('/api/lampiran', express.raw({ type: () => true, limit: '16mb' }), wrap(async (req, res) => {
+  const m = String(req.query.modul || ''); await cekAksesLampiran(req, m, true);
+  res.json(await F.simpanLampiran(m, String(req.query.ref || ''), decodeURIComponent(String(req.get('x-nama-file') || '')), String(req.get('content-type') || ''), Buffer.isBuffer(req.body) ? req.body : null, siapa(req)));
+}));
+app.get('/api/lampiran/:id', wrap(async (req, res) => {
+  const r = await F.ambilLampiran(req.params.id); await cekAksesLampiran(req, r.modul, false);
+  const gambar = /^image\/(png|jpeg|gif|webp)$/.test(r.mime) && req.query.unduh !== '1';
+  res.setHeader('Content-Type', gambar ? r.mime : 'application/octet-stream'); res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; sandbox");
+  res.setHeader('Content-Disposition', `${gambar ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(r.nama)}`); res.end(r.isi);
+}));
+app.delete('/api/lampiran/:id', wrap(async (req, res) => { const r = await F.ambilLampiran(req.params.id); await cekAksesLampiran(req, r.modul, true); await F.hapusLampiran(r.id, siapa(req)); res.json({ ok: true }); }));
 app.get('/api/rabdoc', wrap(async (req, res) => res.json(await cachedRead(req, 'rabdocs', () => L.rabDocs()))));
 app.get('/api/rabdoc/:kode', wrap(async (req, res) => res.json(await L.rabDoc(req.params.kode))));
 app.post('/api/rabdoc', wrap(async (req, res) => res.json(await L.simpanRabDoc(req.body || {}, siapa(req)))));
