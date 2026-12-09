@@ -273,6 +273,18 @@ const DATA = [
   `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS levels int NOT NULL DEFAULT 1`,
   `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS riwayat jsonb NOT NULL DEFAULT '[]'::jsonb`,
 
+  // penerimaan barang / BAPP jasa dari PO (GRN): barang masuk stok & berpindah dari committed ke reserved; jasa langsung jadi actual
+  `CREATE TABLE IF NOT EXISTS goods_receipts (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, pr_id bigint NOT NULL REFERENCES purchase_requests(id) ON DELETE RESTRICT,
+     po_number text NOT NULL DEFAULT '', project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, warehouse text NOT NULL DEFAULT '', delivery_no text NOT NULL DEFAULT '', notes text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS goods_receipts_pr ON goods_receipts (pr_id)`,
+  `CREATE TABLE IF NOT EXISTS goods_receipt_items (
+     id bigserial PRIMARY KEY, gr_id bigint NOT NULL REFERENCES goods_receipts(id) ON DELETE CASCADE, line_no int NOT NULL DEFAULT 1,
+     type text NOT NULL DEFAULT 'Barang', item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '',
+     qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '', unit_price numeric(18,2) NOT NULL DEFAULT 0, cost_kode text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS goods_receipt_items_gr ON goods_receipt_items (gr_id)`,
   `CREATE TABLE IF NOT EXISTS pengaturan (k text PRIMARY KEY, v jsonb NOT NULL)`,
   // jejak aktivitas: siapa mengubah apa, sinkron & kiriman ke Zahir
   `CREATE TABLE IF NOT EXISTS jejak (

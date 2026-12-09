@@ -436,6 +436,7 @@ async function ubahPO(id, user, kirim, po = {}, alasan = '') {
     await c.query('BEGIN'); const pr = await satu(c, 'procurement', id, true);
     if (pr.data.status !== 'PO Issued') throw bad('PO belum diterbitkan.');
     const items = await susunItemsPO(c, pr.data, po);
+    { const ter = await diterima(c, pr.id); const baru = jumlahPer(items); for (const [k, q] of Object.entries(ter)) if ((baru[k] || 0) + 1e-9 < q) throw bad(`${k.split('|')[1]}: qty PO tidak boleh lebih kecil dari yang sudah diterima (${q}).`); }
     const nomor = String(po.poNumber || '').trim().slice(0, 60) || pr.data.poNumber;
     if ((await c.query(`SELECT 1 FROM purchase_orders WHERE pr_id <> $1 AND (po_number = $2 OR zahir_po_number = $2)`, [pr.id, nomor])).rowCount) throw bad(`Nomor PO ${nomor} sudah dipakai. Isi nomor lain.`, 409);
     const data = { ...pr.data, items, poNumber: nomor, poDate: /^\d{4}-\d{2}-\d{2}$/.test(po.poDate || '') ? po.poDate : pr.data.poDate, vendor: String(po.vendor || pr.data.vendor).trim().slice(0, 300), warehouse: String(po.warehouse ?? pr.data.warehouse ?? '').trim().slice(0, 120), poNotes: String(po.notes ?? pr.data.poNotes ?? '').slice(0, 2000),
@@ -461,6 +462,8 @@ async function hapusPO(id, user, hapusZahir, alasan = '', zahirDilewati = false)
   try {
     await c.query('BEGIN'); const pr = await satu(c, 'procurement', id, true);
     if (pr.data.status !== 'PO Issued') throw bad('Dokumen ini belum punya PO.');
+    const gr = (await c.query(`SELECT kode FROM goods_receipts WHERE pr_id = $1 ORDER BY id`, [pr.id])).rows;
+    if (gr.length) throw bad(`PO ${pr.data.poNumber} sudah punya penerimaan barang (${gr.map(x => x.kode).join(', ')}). Batalkan penerimaannya dulu.`);
     if (hapusZahir) await hapusZahir(pr.data);
     for (const it of itemsPR(pr.data)) {
       const rab = await rabUntuk(c, pr.data.projectCode, it, pr.data.rabDoc);
@@ -491,11 +494,13 @@ async function gerakStok(b, user) {
     if (type === 'OUT') {
       if (!itemR || N(itemR.data.stock) < qty) throw bad(`Stok ${r.material} di ${gudang} tidak cukup (tersedia ${itemR ? N(itemR.data.stock) : 0} ${r.unit}).`);
       const m = metrik(r, await ambil(c, 'procurement'));
-      if (qty > m.available && set.strictBudget) throw bad('Pemakaian diblokir: melebihi sisa budget material.');
+      // barang yang sudah diterima dari PO untuk proyek ini (reserved) sudah dihitung di budget: pemakaiannya memindahkan reserved → actual
+      const dariReserved = Math.min(qty, N(r.reservedQty)), lebih = qty - dariReserved - Math.max(0, m.available);
+      if (lebih > 1e-9 && set.strictBudget) throw bad('Pemakaian diblokir: melebihi sisa budget material.');
       await ubahData(c, 'inventory', itemR.id, { ...itemR.data, stock: N(itemR.data.stock) - qty });
-      await ubahData(c, 'rab', rab.id, { ...r, actualQty: N(r.actualQty) + qty });
-      if (qty > m.available) {
-        await tambah(c, 'approval', { docType: 'Material Budget Override', referenceId: b.reference || 'Pemakaian ' + tgl, projectCode: r.projectCode, requester: user.nama, amount: Math.max(0, qty - Math.max(0, m.available)) * N(r.unitPrice), reason: 'Pemakaian material melampaui sisa budget.', createdAt: hariIni(), status: 'Menunggu' }, user.nama);
+      await ubahData(c, 'rab', rab.id, { ...r, actualQty: N(r.actualQty) + qty, reservedQty: N(r.reservedQty) - dariReserved });
+      if (lebih > 1e-9) {
+        await tambah(c, 'approval', { docType: 'Material Budget Override', referenceId: b.reference || 'Pemakaian ' + tgl, projectCode: r.projectCode, requester: user.nama, amount: lebih * N(r.unitPrice), reason: 'Pemakaian material melampaui sisa budget.', createdAt: hariIni(), status: 'Menunggu' }, user.nama);
         pesan = 'Pemakaian melebihi budget: approval khusus dibuat.';
       }
     } else if (itemR) await ubahData(c, 'inventory', itemR.id, { ...itemR.data, stock: N(itemR.data.stock) + qty });
@@ -506,6 +511,90 @@ async function gerakStok(b, user) {
     await c.query('COMMIT'); return { pesan: pesan || (type === 'IN' ? 'Penerimaan material dicatat.' : 'Pemakaian material dicatat.') };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
+
+// ---------- penerimaan barang / BAPP jasa dari PO (GRN) ----------
+const kunciBaris = i => `${i.type === 'Jasa' ? 'Jasa' : 'Barang'}|${i.material}`;
+const jumlahPer = items => items.reduce((m, i) => (m[kunciBaris(i)] = (m[kunciBaris(i)] || 0) + N(i.requestQty ?? i.qty), m), {});
+async function diterima(c, prId) { return jumlahPer((await c.query(`SELECT i.type, i.material, i.qty FROM goods_receipt_items i JOIN goods_receipts g ON g.id = i.gr_id WHERE g.pr_id = $1`, [prId])).rows.map(x => ({ type: x.type, material: x.material, qty: N(x.qty) }))); }
+// ringkasan PO: baris dipesan / diterima / sisa + daftar penerimaan
+async function infoTerima(prId) {
+  const c = await db.connect();
+  try {
+    const pr = await satu(c, 'procurement', prId); if (pr.data.status !== 'PO Issued') throw bad('PR ini belum menjadi PO.');
+    const ter = await diterima(c, pr.id); const pakai = {};
+    const baris = itemsPR(pr.data).map(i => { const k = kunciBaris(i); const sudah = Math.min(N(i.requestQty), Math.max(0, (ter[k] || 0) - (pakai[k] || 0))); pakai[k] = (pakai[k] || 0) + sudah; return { type: i.type === 'Jasa' ? 'Jasa' : 'Barang', itemCode: i.itemCode || '', material: i.material, unit: i.unit || '', unitPrice: N(i.unitPrice), discount: N(i.discount), dipesan: N(i.requestQty), diterima: sudah, sisa: N(i.requestQty) - sudah }; });
+    const gr = (await c.query(`SELECT g.*, coalesce(json_agg(json_build_object('type', i.type, 'material', i.material, 'qty', i.qty, 'unit', i.unit) ORDER BY i.line_no) FILTER (WHERE i.id IS NOT NULL), '[]') AS items FROM goods_receipts g LEFT JOIN goods_receipt_items i ON i.gr_id = g.id WHERE g.pr_id = $1 GROUP BY g.id ORDER BY g.id`, [pr.id])).rows
+      .map(g => ({ id: String(g.id), kode: g.kode, date: g.date || '', warehouse: g.warehouse, deliveryNo: g.delivery_no, notes: g.notes, oleh: g.oleh, items: g.items.map(x => ({ ...x, qty: N(x.qty) })) }));
+    return { prId: pr.id, kode: pr.kode, poNumber: pr.data.poNumber, projectCode: pr.data.projectCode, vendor: pr.data.vendor, warehouse: pr.data.warehouse || '', baris, penerimaan: gr, selesai: baris.every(b => b.sisa <= 1e-9) };
+  } finally { c.release(); }
+}
+async function terimaBarang(prId, b, user) {
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN'); const pr = await satu(c, 'procurement', prId, true);
+    if (pr.data.status !== 'PO Issued') throw bad('Penerimaan hanya untuk PR yang sudah menjadi PO.');
+    const tgl = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : hariIni();
+    const po = itemsPR(pr.data); const ter = await diterima(c, pr.id); const pesan = jumlahPer(po);
+    const minta = (Array.isArray(b.items) ? b.items : []).map(i => ({ type: i.type === 'Jasa' ? 'Jasa' : 'Barang', material: String(i.material || ''), qty: Number(i.qty) })).filter(i => i.material && i.qty);
+    if (!minta.length) throw bad('Isi qty diterima minimal satu baris.');
+    const gudang = String(b.warehouse || pr.data.warehouse || '').trim().slice(0, 120);
+    if (minta.some(i => i.type === 'Barang')) {
+      if (!gudang) throw bad('Gudang penerimaan wajib diisi.');
+      const gz = (await c.query(`SELECT nama FROM master_warehouses`)).rows.map(x => x.nama); if (gz.length && !gz.includes(gudang)) throw bad(`Gudang "${gudang}" tidak ada di Zahir.`);
+    }
+    const kode = await nomorGR(c);
+    const g = (await c.query(`INSERT INTO goods_receipts (kode, pr_id, po_number, project_code, date, warehouse, delivery_no, notes, oleh) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [kode, pr.id, pr.data.poNumber || '', pr.data.projectCode, tgl, gudang, String(b.deliveryNo || '').slice(0, 120), String(b.notes || '').slice(0, 1000), user.nama])).rows[0];
+    let no = 0;
+    for (const i of minta) {
+      const k = kunciBaris(i); if (!(i.qty > 0)) throw bad(`${i.material}: qty diterima harus lebih dari 0.`);
+      const sisa = (pesan[k] || 0) - (ter[k] || 0); if (!(pesan[k] > 0)) throw bad(`${i.material} tidak ada di PO ${pr.data.poNumber}.`);
+      if (i.qty > sisa + 1e-9) throw bad(`${i.material}: diterima ${i.qty} melebihi sisa PO ${Math.max(0, sisa)}.`);
+      ter[k] = (ter[k] || 0) + i.qty;
+      const baris = po.find(x => kunciBaris(x) === k); const harga = nilaiBaris({ ...baris, requestQty: 1 });
+      const rab = await rabUntuk(c, pr.data.projectCode, i, pr.data.rabDoc); let biayaKode = '';
+      if (i.type === 'Jasa') {   // BAPP jasa: committed → actual + biaya actual
+        if (rab) await ubahData(c, 'rab', rab.id, { ...rab.data, committedQty: Math.max(0, N(rab.data.committedQty) - i.qty), actualQty: N(rab.data.actualQty) + i.qty });
+        biayaKode = (await tambah(c, 'cost', { projectCode: pr.data.projectCode, costCode: baris.accountCode || 'JASA', accountCode: baris.accountCode || '', description: `${kode} · ${i.material} (PO ${pr.data.poNumber})`, costType: 'Actual', amount: Math.round(i.qty * harga * 100) / 100, date: tgl, status: 'Posted', source: 'Penerimaan PO', ...(rab ? { rabLine: String(rab.id) } : {}) }, user.nama)).kode;
+      } else {   // barang: masuk stok gudang, committed → reserved (untuk proyek ini)
+        if (rab) await ubahData(c, 'rab', rab.id, { ...rab.data, committedQty: Math.max(0, N(rab.data.committedQty) - i.qty), reservedQty: N(rab.data.reservedQty) + i.qty });
+        const ir = (await c.query(`SELECT * FROM inventory_items WHERE material = $1 AND warehouse = $2 FOR UPDATE`, [i.material, gudang])).rows[0];
+        if (ir) await c.query(`UPDATE inventory_items SET stock = stock + $2, diubah = now() WHERE id = $1`, [ir.id, i.qty]);
+        else await tambah(c, 'inventory', { material: i.material, itemCode: baris.itemCode || '', warehouse: gudang, stock: i.qty, unit: baris.unit || '', minStock: 0, zahirProductId: baris.zahirProductId || '' }, user.nama, '');
+        await tambah(c, 'movement', { type: 'Penerimaan PO', projectCode: pr.data.projectCode, material: i.material, warehouse: gudang, qty: i.qty, unit: baris.unit || '', date: tgl, reference: `${kode} / ${pr.data.poNumber}${b.deliveryNo ? ' / SJ ' + b.deliveryNo : ''}`.slice(0, 120), notes: String(b.notes || '').slice(0, 500) }, user.nama);
+      }
+      await c.query(`INSERT INTO goods_receipt_items (gr_id, line_no, type, item_code, material, qty, unit, unit_price, cost_kode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [g.id, ++no, i.type, baris.itemCode || '', i.material, i.qty, baris.unit || '', harga, biayaKode]);
+    }
+    await catat(c, user.nama, 'penerimaan barang', 'procurement', pr.kode, `${kode} · PO ${pr.data.poNumber} · ${minta.map(i => `${i.material} ${i.qty}`).join(', ')}`);
+    await c.query('COMMIT'); return { kode, pesan: `Penerimaan ${kode} dicatat.` };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+// batalkan penerimaan: dibalik semua (stok berkurang, reserved/actual kembali ke committed, biaya jasa dihapus)
+async function batalTerima(grId, user) {
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const g = (await c.query(`SELECT * FROM goods_receipts WHERE id = $1 FOR UPDATE`, [Number(grId) || 0])).rows[0]; if (!g) throw bad('Penerimaan tidak ditemukan.', 404);
+    const pr = await satu(c, 'procurement', g.pr_id, true);
+    for (const i of (await c.query(`SELECT * FROM goods_receipt_items WHERE gr_id = $1`, [g.id])).rows) {
+      const q = N(i.qty); const rab = await rabUntuk(c, g.project_code, { type: i.type, material: i.material }, pr.data.rabDoc);
+      if (i.type === 'Jasa') {
+        if (rab) await ubahData(c, 'rab', rab.id, { ...rab.data, committedQty: N(rab.data.committedQty) + q, actualQty: Math.max(0, N(rab.data.actualQty) - q) });
+        if (i.cost_kode) await c.query(`DELETE FROM project_costs WHERE kode = $1`, [i.cost_kode]);
+      } else {
+        const ir = (await c.query(`SELECT * FROM inventory_items WHERE material = $1 AND warehouse = $2 FOR UPDATE`, [i.material, g.warehouse])).rows[0];
+        if (!ir || N(ir.stock) + 1e-9 < q) throw bad(`Stok ${i.material} di ${g.warehouse} tinggal ${ir ? N(ir.stock) : 0}, sudah terpakai. Penerimaan tidak bisa dibatalkan.`);
+        if (rab && N(rab.data.reservedQty) + 1e-9 < q) throw bad(`${i.material} dari penerimaan ini sudah dipakai proyek. Penerimaan tidak bisa dibatalkan.`);
+        await c.query(`UPDATE inventory_items SET stock = stock - $2, diubah = now() WHERE id = $1`, [ir.id, q]);
+        if (rab) await ubahData(c, 'rab', rab.id, { ...rab.data, committedQty: N(rab.data.committedQty) + q, reservedQty: N(rab.data.reservedQty) - q });
+        await tambah(c, 'movement', { type: 'Batal Penerimaan PO', projectCode: g.project_code, material: i.material, warehouse: g.warehouse, qty: -q, unit: i.unit, date: hariIni(), reference: `${g.kode} dibatalkan`, notes: '' }, user.nama);
+      }
+    }
+    await c.query(`DELETE FROM goods_receipts WHERE id = $1`, [g.id]);
+    await catat(c, user.nama, 'batalkan penerimaan', 'procurement', pr.kode, g.kode);
+    await c.query('COMMIT'); return { pesan: `Penerimaan ${g.kode} dibatalkan.` };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+async function nomorGR(c) { const r = (await c.query(`SELECT kode FROM goods_receipts WHERE kode ~ '^GR-[0-9]+$'`)).rows; return 'GR-' + String(r.reduce((m, x) => Math.max(m, Number(x.kode.slice(3)) || 0), 0) + 1).padStart(4, '0'); }
 
 async function dasbor(filterProyek = '') {
   const c = await db.connect();
@@ -558,7 +647,7 @@ function hitungCosting(all, projectCode, set) {
   const p = all.project.find(x => x.projectCode === projectCode); if (!p) throw bad('Proyek tidak ditemukan.', 404);
   const rab = all.rab.filter(r => r.projectCode === projectCode).sort((a, b) => String(a.rabDoc).localeCompare(String(b.rabDoc)) || N(a.line) - N(b.line));
   let biaya = all.cost.filter(x => x.projectCode === projectCode && x.status !== 'Cancelled' && x.costType !== 'Commitment');
-  if (biaya.some(x => x.source === 'GL Zahir')) biaya = biaya.filter(x => x.costCode !== 'PI');   // buku besar sudah memuat faktur pembelian: jangan dobel
+  if (biaya.some(x => x.source === 'GL Zahir')) biaya = biaya.filter(x => x.costCode !== 'PI' && !['Penerimaan PO', 'Opname Subkon'].includes(x.source));   // buku besar sudah memuat faktur pembelian & tagihan jasa/subkon: jangan dobel
   const pos = rab.map(r => ({ id: r.id, rabDoc: r.rabDoc || '', line: N(r.line), type: r.type || 'Barang', material: r.material, kode: r.type === 'Jasa' ? r.accountCode || '' : r.itemCode || '', wbs: r.wbs || '', unit: r.unit,
     budget: N(r.budgetQty) * N(r.unitPrice), po: 0, actual: 0, sumber: [] }));
   const cariPos = (material, type, rabDoc) => pos.find(x => x.material === material && x.type === (type === 'Jasa' ? 'Jasa' : 'Barang') && (!rabDoc || !x.rabDoc || x.rabDoc === rabDoc));
@@ -568,7 +657,7 @@ function hitungCosting(all, projectCode, set) {
   for (const b of biaya) {
     const m = /^Pemakaian (.+)$/.exec(b.description || '');
     const ps = (b.rabLine && pos.find(x => x.id === String(b.rabLine))) || (m && cariPos(m[1], 'Barang')) || null;
-    const src = { jenis: b.costType === 'Accrual' ? 'Accrual' : b.source === 'GL Zahir' ? 'Buku besar Zahir' : b.source === 'Faktur Zahir' || b.costCode === 'PI' ? 'Faktur Zahir' : b.costCode === 'MAT' ? 'Pemakaian material' : 'Manual', no: b.kode, tgl: b.date || '', ket: b.description || '', nilai: N(b.amount), akun: b.accountCode || '' };
+    const src = { jenis: b.costType === 'Accrual' ? 'Accrual' : b.source === 'Penerimaan PO' ? 'BAPP jasa' : b.source === 'Opname Subkon' ? 'Opname subkon' : b.source === 'GL Zahir' ? 'Buku besar Zahir' : b.source === 'Faktur Zahir' || b.costCode === 'PI' ? 'Faktur Zahir' : b.costCode === 'MAT' ? 'Pemakaian material' : 'Manual', no: b.kode, tgl: b.date || '', ket: b.description || '', nilai: N(b.amount), akun: b.accountCode || '' };
     if (ps) { ps.actual += N(b.amount); ps.sumber.push(src); } else lain.push(src);
   }
   for (const x of pos) { x.committed = Math.max(0, x.po - x.actual); x.sisaBelum = Math.max(0, x.budget - x.committed - x.actual); x.sisa = x.budget - x.committed - x.actual; x.pakai = x.budget ? (x.committed + x.actual) / x.budget * 100 : (x.committed + x.actual ? 999 : 0);
@@ -703,4 +792,4 @@ async function hapusRabDoc(kode, user) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-module.exports = { tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+module.exports = { infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };

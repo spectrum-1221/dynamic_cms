@@ -40,6 +40,35 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.ok(po.poNumber);
   });
 
+  it('penerimaan barang dari PO → stok & reserved, pemakaian → actual, batal penerimaan', async () => {
+    const po = (await A.api('/api/m/procurement')).find(p => p.status === 'PO Issued');
+    const rab0 = await ambil('rab', r => r.material === 'Semen Portland 50kg' && r.projectCode === PRJ);
+    await assert.rejects(A.api('/api/grn/' + po.id, { body: { warehouse: 'Gudang Proyek A', items: [{ type: 'Barang', material: 'Semen Portland 50kg', qty: 999 }] } }), /melebihi sisa PO/);
+    const g = await A.api('/api/grn/' + po.id, { body: { warehouse: 'Gudang Proyek A', date: '2026-02-10', deliveryNo: 'SJ-01', items: [{ type: 'Barang', material: 'Semen Portland 50kg', qty: 120 }] } });
+    const rab1 = await ambil('rab', r => r.id === rab0.id);
+    assert.strictEqual(rab1.committedQty, rab0.committedQty - 120); assert.strictEqual(rab1.reservedQty, rab0.reservedQty + 120); assert.strictEqual(rab1.availableQty, rab0.availableQty);
+    const info = await A.api('/api/grn/' + po.id); assert.strictEqual(info.baris[0].diterima, 120); assert.strictEqual(info.baris[0].sisa, 80);
+    await assert.rejects(A.api(`/api/m/procurement/${po.id}/po`, { method: 'DELETE', body: { alasan: 'uji' } }), /penerimaan barang/);
+    // pemakaian 100 dari barang yang sudah diterima: reserved → actual, sisa budget tetap
+    await A.api('/api/stok', { body: { type: 'OUT', rabId: rab0.id, warehouse: 'Gudang Proyek A', qty: 100, date: '2026-02-12' } });
+    const rab2 = await ambil('rab', r => r.id === rab0.id);
+    assert.strictEqual(rab2.actualQty, rab0.actualQty + 100); assert.strictEqual(rab2.reservedQty, rab0.reservedQty + 20); assert.strictEqual(rab2.availableQty, rab0.availableQty);
+    await assert.rejects(A.api(`/api/grn/${po.id}/${info.penerimaan[0].id}`, { method: 'DELETE' }), /sudah (dipakai|terpakai)/);
+    const g2 = await A.api('/api/grn/' + po.id, { body: { warehouse: 'Gudang Proyek A', items: [{ type: 'Barang', material: 'Semen Portland 50kg', qty: 10 }] } });
+    const id2 = (await A.api('/api/grn/' + po.id)).penerimaan.find(x => x.kode === g2.kode).id;
+    await A.api(`/api/grn/${po.id}/${id2}`, { method: 'DELETE' });
+    assert.strictEqual((await ambil('rab', r => r.id === rab0.id)).reservedQty, rab2.reservedQty);
+    assert.ok(g.kode.startsWith('GR-'));
+  });
+
+  it('impor RAB dari CSV dan .xlsx', async () => {
+    const csv = 'Kode;Uraian Pekerjaan;Volume;Satuan;Harga Satuan;Jumlah Harga\n;PEKERJAAN STRUKTUR;;;;\nBSI-12;Besi Beton 12 mm;1.250;Kg;15.000;18.750.000\n;Upah besi;1;Ls;"2.500.000,00";\n;Subtotal;;;;\n';
+    const r = await A.api('/api/rabdoc/impor', { raw: true, body: Buffer.from(csv), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'rab.csv' } });
+    assert.strictEqual(r.items.length, 2); assert.strictEqual(r.items[0].budgetQty, 1250); assert.strictEqual(r.items[0].unitPrice, 15000); assert.strictEqual(r.items[0].zahirProductId, 'zb2'); assert.strictEqual(r.items[0].wbs, 'PEKERJAAN STRUKTUR'); assert.strictEqual(r.items[1].unitPrice, 2500000);
+    const x = await A.api('/api/rabdoc/impor', { raw: true, body: require('./xlsx-uji').buatXlsx([['Uraian', 'Vol', 'Sat', 'Harga satuan'], ['Pasir Beton', 4, 'M3', 250000]]), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'rab.xlsx' } });
+    assert.deepStrictEqual([x.items[0].material, x.items[0].budgetQty, x.items[0].itemCode], ['Pasir Beton', 4, 'PSR-BTN']);
+  });
+
   it('daftar per halaman dari server dan dashboard SQL', async () => {
     for (let i = 0; i < 7; i++) await A.api('/api/m/cost', { body: { projectCode: PRJ, costCode: 'MAN', description: 'Biaya manual ' + i, costType: 'Actual', amount: 1000 * (i + 1), date: '2026-03-0' + (i + 1), status: 'Posted' } });
     const h1 = await A.api('/api/m/cost?hal=1&per=3&urut=amount&arah=desc&q=manual');

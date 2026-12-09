@@ -644,6 +644,10 @@ app.post('/api/m/:modul', (req, res, next) => req.params.modul === 'project' ? n
 app.put('/api/m/:modul/:id', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req), req.params.id))));
 app.delete('/api/m/:modul/:id', wrap(async (req, res) => { if (!MODUL[req.params.modul]) throw bad('Modul tidak dikenal.', 404); await L.hapus(req.params.modul, req.params.id, siapa(req)); res.json({ ok: true }); }));
 app.post('/api/approval/:id/putus', wrap(async (req, res) => res.json(await L.putuskan(req.params.id, req.body?.setuju === true, { ...siapa(req), hak: await hakApproval(req) }, req.body?.catatan))));
+// penerimaan barang / BAPP jasa dari PO
+app.get('/api/grn/:prId', wrap(async (req, res) => res.json(await L.infoTerima(req.params.prId))));
+app.post('/api/grn/:prId', wrap(async (req, res) => res.json(await L.terimaBarang(req.params.prId, req.body || {}, siapa(req)))));
+app.delete('/api/grn/:prId/:id', wrap(async (req, res) => res.json(await L.batalTerima(req.params.id, siapa(req)))));
 app.post('/api/stok', wrap(async (req, res) => res.json(await L.gerakStok(req.body || {}, siapa(req)))));
 app.get('/api/dasbor', wrap(async (req, res) => { const p = String(req.query.proyek || '').slice(0, 60); res.json(await cachedRead(req, `dasbor:${p}`, () => L.dasbor(p))); }));
 // ringkasan nilai budget proyek untuk form RAB / PR / PO (estimasi biaya, total RAB, komitmen PR + PO)
@@ -942,6 +946,19 @@ app.post('/api/m/project/:id/zahir', zwrap(async (req, res) => {
   const z = await kirimProyekZahir(ctx, k, siapa(req).nama, String(req.body?.alasan || '').trim().slice(0, 500)); res.json({ ...z, pesan: `Proyek ${k} ${z.baru ? 'dibuat' : 'diperbarui'} di Zahir.` + (z.peringatan ? ' ' + z.peringatan : '') });
 }));
 // ---- dokumen RAB ----
+// impor baris RAB dari Excel (.xlsx) / CSV / teks tab: dikembalikan ke form (belum disimpan) + dicocokkan ke barang & akun Zahir
+app.post('/api/rabdoc/impor', express.raw({ type: 'application/octet-stream', limit: '10mb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw bad('File kosong.');
+  const IMP = require('./impor'); const hasil = IMP.barisRab(IMP.bacaTabel(req.body, decodeURIComponent(String(req.get('x-nama-file') || ''))));
+  let cocok = 0;
+  for (const it of hasil.items) {
+    if (it.type === 'Jasa') { const a = it.accountCode ? await cocokMaster('akun', [it.accountCode]) : null; if (a) { it.accountName = a.nama; it.zahirAccountId = a.zid; cocok++; } else hasil.peringatan.push(`"${it.material}": akun jasa "${it.accountCode || '-'}" tidak ditemukan di akun Zahir; pilih akun sebelum menyimpan.`); if (!it.unit) it.unit = 'Pcs'; continue; }
+    const b = await cocokMaster('barang', [it.itemCode, it.material]);
+    if (b) { it.itemCode = b.kode; it.material = b.nama; it.zahirProductId = b.zid; if (!it.unit) it.unit = b.data.unit || ''; if (!it.unitPrice && b.data.harga) it.unitPrice = b.data.harga; cocok++; }
+    else hasil.peringatan.push(`"${it.material}" tidak cocok dengan barang Zahir (kode/nama). Tetap diimpor; pastikan namanya sama dengan barang Zahir agar bisa dikirim di PO.`);
+  }
+  res.json({ ...hasil, cocok });
+}));
 app.get('/api/rabdoc', wrap(async (req, res) => res.json(await cachedRead(req, 'rabdocs', () => L.rabDocs()))));
 app.get('/api/rabdoc/:kode', wrap(async (req, res) => res.json(await L.rabDoc(req.params.kode))));
 app.post('/api/rabdoc', wrap(async (req, res) => res.json(await L.simpanRabDoc(req.body || {}, siapa(req)))));

@@ -518,7 +518,7 @@ function aksiBaris(m, r) {
   if (m === 'tender' && !r.projectCode && r.status === 'Won') b.push(`<button class="btn small primary" type="button" data-r="jadikanProyek" data-id="${r.id}">Jadikan proyek</button>`);
   if (m === 'project' && r.zahir !== 'Terkirim') b.push(`<button class="btn small" type="button" data-r="kirimProyek" data-id="${r.id}" title="${esc(r.zahirError || 'Belum dikirim ke Zahir')}">${ik('zahir')}Kirim</button>`);
   if (m === 'approval') { if (r.status === 'Menunggu') { const alasan = tanpaHak(r); b.push(alasan ? `<span class="putus muted" title="Bukan wewenang Anda: ${esc(alasan)}">Bukan wewenang<small>${esc(alasan.startsWith('di atas') ? 'di atas batas' : 'tanpa hak jenis ini')}</small></span>` : `<button class="btn small ok" type="button" data-r="setuju" data-id="${r.id}">Setujui</button><button class="btn small danger" type="button" data-r="tolak" data-id="${r.id}">Tolak</button>`); } else b.push(`<span class="putus">${esc(r.decidedBy || '')}<small>${tgl(r.decidedAt)}</small></span>`); return b.join(''); }
-  if (m === 'po') return `<button class="btn small" type="button" data-r="po" data-id="${r.id}">Buka</button>` + tHapus('hapusPO', r.id, 'Hapus PO ' + esc(r.poNumber || ''));
+  if (m === 'po') return `<button class="btn small" type="button" data-r="po" data-id="${r.id}">Buka</button><button class="btn small" type="button" data-r="terima" data-id="${r.id}" title="Penerimaan barang / BAPP jasa">${ik('stok')}Terima</button>` + tHapus('hapusPO', r.id, 'Hapus PO ' + esc(r.poNumber || ''));
   if (m === 'procurement') {
     if (r.status === 'PO Issued') return `<button class="btn small" type="button" data-r="lihat" data-id="${r.id}">Lihat</button><button class="btn small" type="button" data-r="po" data-id="${r.id}">Buka PO</button>`;
     return (r.status === 'Approved' ? `<button class="btn small primary" type="button" data-r="po" data-id="${r.id}">Tarik ke PO</button>` : '') + `<button class="btn small" type="button" data-r="ubah" data-id="${r.id}">Ubah</button>` + tHapus('hapus', r.id, 'Hapus ' + esc(r.kode));
@@ -627,6 +627,7 @@ $('#page').addEventListener('click', async e => {
     if (r === 'setuju') { busy(t, true, '…'); const x = await api(`/api/approval/${row.id}/putus`, { body: { setuju: true } }); toast(x.pesan || `${row.kode} disetujui.`, 'sukses'); return segarkan(); }
     if (r === 'tolak') return dlgTolak(row);
     if (r === 'po') { location.hash = `#/po/${row.id}`; return; }
+    if (r === 'terima') return dlgTerima(row.id);
   } catch (x) { busy(t, false); toast(x.message, 'galat'); }
 });
 async function segarkan() { delete S.rows.rab; delete S.rows.approval; delete S.rows.procurement; delete S.rows.po; delete S.rows.cost; delete S.rows.inventory; await muatBoot(); await rute(); }
@@ -683,6 +684,27 @@ async function formModul(m, row) {
     busy(btn, true, 'Menyimpan…');
     try { const r = await api(`/api/m/${m}${ubah ? '/' + row.id : ''}`, { method: ubah ? 'PUT' : 'POST', body }); tutupDlg(); toast(r.pesan || 'Tersimpan.'); await segarkan(); }
     catch (x) { $('#fErr').textContent = x.message; } finally { busy(btn, false); }
+  };
+}
+// penerimaan barang (masuk stok gudang, committed → reserved) / BAPP jasa (committed → actual) dari PO
+async function dlgTerima(prId) {
+  const [t, gud] = await Promise.all([api('/api/grn/' + prId), sumber('@gudang')]);
+  const adaBarang = t.baris.some(b => b.type !== 'Jasa' && b.sisa > 0);
+  bukaDlg(`Penerimaan PO ${t.poNumber}`, `<p class="muted" style="margin-top:0">${esc(t.projectCode)} · ${esc(t.vendor)}. Barang masuk ke stok gudang dan dicadangkan untuk proyek; jasa (BAPP) langsung tercatat sebagai biaya actual.</p>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Jenis</th><th>Barang / jasa</th><th class="num">Dipesan</th><th class="num">Diterima</th><th class="num">Sisa</th><th class="num">Terima sekarang</th></tr></thead><tbody>
+    ${t.baris.map((b, i) => `<tr><td>${esc(b.type)}</td><td>${esc(b.material)}<span class="sub">${esc(b.itemCode)}</span></td><td class="num">${angka(b.dipesan)} ${esc(b.unit)}</td><td class="num">${angka(b.diterima)}</td><td class="num">${angka(b.sisa)}</td><td class="num">${b.sisa > 0 ? `<input type="number" min="0" step="any" max="${b.sisa}" data-gi="${i}" value="${b.sisa}" style="width:110px">` : '<span class="pill ok">Lengkap</span>'}</td></tr>`).join('')}</tbody></table></div>
+    ${t.selesai ? '<p class="hint">Semua baris PO sudah diterima.</p>' : `<div class="fgrid" style="margin-top:12px">${adaBarang ? `<label class="f"><span>Gudang <i>*</i></span>${pilihGudang('gGud', gud, t.warehouse || gudangBawaan(gud))}</label>` : ''}
+      <label class="f"><span>Tanggal <i>*</i></span><input id="gTgl" type="date" value="${hariIni()}"></label><label class="f"><span>No. surat jalan / BAPP</span><input id="gSj" maxlength="120"></label><label class="f full"><span>Catatan</span><textarea id="gNote"></textarea></label></div>`}
+    ${t.penerimaan.length ? `<h4 style="margin:16px 0 6px">Riwayat penerimaan</h4><div class="tbl-wrap"><table class="tbl"><thead><tr><th>No.</th><th>Tanggal</th><th>Gudang</th><th>Isi</th><th>Oleh</th><th></th></tr></thead><tbody>${t.penerimaan.map(g => `<tr><td class="nw">${esc(g.kode)}${g.deliveryNo ? `<span class="sub">SJ ${esc(g.deliveryNo)}</span>` : ''}</td><td>${tgl(g.date)}</td><td>${esc(g.warehouse || '—')}</td><td>${g.items.map(x => `${esc(x.material)} ${angka(x.qty)} ${esc(x.unit)}`).join('<br>')}</td><td>${esc(g.oleh)}</td><td class="act"><button class="btn small danger" type="button" data-gbatal="${g.id}">Batalkan</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p class="err" id="gErr"></p>`, `<button class="btn ghost" type="button" data-close>Tutup</button>${t.selesai ? '' : '<button class="btn primary" type="button" id="gOk">Simpan penerimaan</button>'}`, true);
+  $('#dlgBody').onclick = async e => { const b = e.target.closest('[data-gbatal]'); if (!b) return; if (!(await ask('Batalkan penerimaan ini? Stok dan budget dikembalikan seperti sebelum diterima.', 'Batalkan'))) return; try { toast((await api(`/api/grn/${prId}/${b.dataset.gbatal}`, { method: 'DELETE' })).pesan); dlgTerima(prId); } catch (x) { toast(x.message, 'galat'); } };
+  const ok = $('#gOk'); if (!ok) return;
+  ok.onclick = async () => {
+    const items = [...document.querySelectorAll('#dlgBody [data-gi]')].map(el => ({ ...t.baris[+el.dataset.gi], qty: N(el.value) })).filter(x => x.qty > 0).map(x => ({ type: x.type, material: x.material, qty: x.qty }));
+    if (!items.length) return void ($('#gErr').textContent = 'Isi qty diterima minimal satu baris.');
+    busy(ok, true, 'Menyimpan…');
+    try { const r = await api('/api/grn/' + prId, { body: { items, warehouse: $('#gGud')?.value || '', date: $('#gTgl').value, deliveryNo: $('#gSj').value, notes: $('#gNote').value } }); toast(r.pesan, 'sukses'); delete S.rows.rab; delete S.rows.inventory; dlgTerima(prId); }
+    catch (x) { $('#gErr').textContent = x.message; } finally { busy(ok, false); }
   };
 }
 function dlgTolak(row) {
@@ -1542,7 +1564,7 @@ async function pgRab(kode) {
       <label class="f" style="grid-column:span 3"><span>Keterangan</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
     </div>
     <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
-      <tfoot><tr><td colspan="11"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button></td></tr></tfoot></table>
+      <tfoot><tr><td colspan="11"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button> <button class="btn ghost small" type="button" id="rImpor" title="Kolom yang dikenali: Uraian, Volume, Satuan, Harga satuan, Kode, Akun, WBS, Jenis">${ik('unduh')}Impor Excel / CSV</button><input type="file" id="rFile" accept=".xlsx,.csv,.txt,.tsv" hidden></td></tr></tfoot></table>
       <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>
       <datalist id="dl-rsat">${sat.map(o => `<option value="${esc(o.nama)}">${esc(o.kode && o.kode !== o.nama ? o.kode : '')}</option>`).join('')}</datalist><datalist id="dl-rak">${akun.map(o => `<option value="${esc(o.v)}">${esc(o.nama)}${o.tipe ? ' · ' + esc(o.tipe) : ''}</option>`).join('')}</datalist></div>
     <div class="trx-bot">
@@ -1575,13 +1597,23 @@ async function pgRab(kode) {
       if (o) { if (f === 'itemCode') b.material = o.v; else if (o.kode) b.itemCode = o.kode; if (!b.unit) b.unit = o.unit || ''; if (!N(b.unitPrice) && o.harga) b.unitPrice = o.harga; b.zahirProductId = o.zid || ''; } }
     if (tr) for (const k of ['itemCode', 'accountCode', 'material', 'unit', 'unitPrice']) { const el = tr.querySelector(`[data-f=${k}]`); if (el && el !== document.activeElement) el.value = b[k] ?? ''; }
   };
+  // impor dari Excel/CSV: baris ditambahkan ke form (belum tersimpan), dicocokkan ke barang & akun Zahir di server
+  const imporRab = async f => {
+    if (!f) return; const b = $('#rImpor'); busy(b, true, 'Membaca file…');
+    try {
+      const x = await fetch('/api/rabdoc/impor', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': encodeURIComponent(f.name) }, body: f }); const r = await x.json().catch(() => ({})); if (!x.ok) throw new Error(r.error || 'HTTP ' + x.status);
+      RAB.baris = RAB.baris.filter(b0 => String(b0.material || '').trim()).concat(r.items); gambar();
+      toast(`${r.items.length} baris diimpor (${r.cocok} cocok dengan Zahir). Periksa lalu klik Simpan.` + (r.peringatan.length ? ' ' + r.peringatan.slice(0, 3).join(' ') + (r.peringatan.length > 3 ? ` (+${r.peringatan.length - 3} peringatan lain)` : '') : ''), r.peringatan.length ? 'warn' : 'sukses');
+    } catch (x) { toast(x.message, 'galat'); } finally { busy(b, false); }
+  };
   gambar(); total(); muatBud();
   const pg = $('#page');
   pg.oninput = e => { const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = RAB.baris[+tr.dataset.i], f = e.target.dataset.f; if (!f || f === 'type') return; b[f] = e.target.value; if (['itemCode', 'accountCode', 'material'].includes(f)) cocok(b, f, tr); tr.querySelector('.jml').textContent = rp(N(b.budgetQty) * N(b.unitPrice)); total(); };
-  pg.onchange = e => { if (e.target.id === 'rProj') return muatBud(); const tr = e.target.closest('tr[data-i]'); if (tr && e.target.dataset.f === 'type') { const b = RAB.baris[+tr.dataset.i]; b.type = e.target.value; b.itemCode = b.accountCode = b.accountName = ''; if (b.type === 'Jasa') b.unit = SAT_JASA(); gambar(); } if (tr && e.target.dataset.f === 'accountCode') gambar(); };
+  pg.onchange = e => { if (e.target.id === 'rFile') return imporRab(e.target.files[0]); if (e.target.id === 'rProj') return muatBud(); const tr = e.target.closest('tr[data-i]'); if (tr && e.target.dataset.f === 'type') { const b = RAB.baris[+tr.dataset.i]; b.type = e.target.value; b.itemCode = b.accountCode = b.accountName = ''; if (b.type === 'Jasa') b.unit = SAT_JASA(); gambar(); } if (tr && e.target.dataset.f === 'accountCode') gambar(); };
   pg.onclick = async e => {
     const t = e.target.closest('[data-tambah]'); if (t) { RAB.baris.push({ type: t.dataset.tambah, unit: t.dataset.tambah === 'Jasa' ? SAT_JASA() : '' }); gambar(); return; }
     const d = e.target.closest('[data-del]'); if (d) { RAB.baris.splice(+d.dataset.del, 1); if (!RAB.baris.length) RAB.baris.push({ type: 'Barang' }); gambar(); return; }
+    if (e.target.closest('#rImpor')) { $('#rFile').value = ''; $('#rFile').click(); return; }
     if (e.target.closest('#rSimpan')) {
       const btn = $('#rSimpan'); $('#rErr').textContent = '';
       const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
