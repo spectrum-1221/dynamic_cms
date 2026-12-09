@@ -5,6 +5,7 @@
   "scripts": {
     "start": "node mulai.js",
     "test": "node --test tests/unit.js",
+    "test:integrasi": "node --test tests/integrasi.js",
     "test:e2e": "node tests/e2e.js",
     "desktop": "electron .",
     "fetch:pg": "node scripts/fetch-postgres.js",
@@ -39,6 +40,9 @@
       "server.js",
       "db.js",
       "repo.js",
+      "cadangan.js",
+      "impor.js",
+      "fitur.js",
       "logika.js",
       "laporan.js",
       "public/**",

@@ -56,6 +56,20 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Integrasi Zahir**: hubungkan/putuskan perusahaan, sinkron master, dan riwayat aktivitas (siapa mengubah apa, kiriman ke Zahir yang gagal).
 - **Pengaturan**: profil, ambang warning/critical, kontrol budget ketat, gudang bawaan PO, **penomoran dokumen** (pola nomor PR & PO dengan token `{YYYY}` `{YY}` `{MM}` `{DD}` `{####}`; form PR/PO langsung terisi nomor berikutnya dan tetap bisa diketik manual; bila tidak diubah, nomor dibuat ulang saat simpan supaya tidak bentrok antar pengguna), ganti password, alamat akses dari komputer lain.
 
+- **Penerimaan barang (GRN)**: tombol *Terima* di daftar Purchase Order. Bisa bertahap; barang masuk stok gudang dan berpindah dari committed ke reserved (dicadangkan untuk proyek), jasa (BAPP) langsung menjadi actual + biaya. Penerimaan bisa dibatalkan selama barangnya belum terpakai. PO yang sudah diterima tidak bisa dihapus atau diturunkan di bawah qty diterima. Pemakaian material mengambil dari reserved lebih dulu.
+- **Impor RAB dari Excel/CSV**: tombol *Impor Excel / CSV* di form RAB (.xlsx, .csv, atau teks tab). Kolom dikenali dari judul: Uraian/Nama, Volume/Qty, Satuan, Harga satuan, Kode, Akun, WBS, Jenis. Baris judul kelompok (tanpa volume) menjadi WBS baris di bawahnya; baris Subtotal dilewati. Barang dan akun dicocokkan ke master Zahir.
+- **Revisi RAB**: setiap perubahan baris RAB meminta alasan dan menyimpan isi sebelumnya (versi 0 = RAB awal). Tombol *Riwayat revisi* membandingkan qty, harga, dan nilai antar versi.
+- **Variation Order**: pekerjaan tambah/kurang. Setelah disetujui di Approval Center, nilai kontrak dan estimasi biaya proyek berubah otomatis (kirim ulang proyek ke Zahir agar sama).
+- **Termin & Penagihan**: uang muka (% kontrak), termin progress kumulatif (potongan uang muka proporsional, retensi, PPN), pencairan retensi, pelunasan. Disetujui (*Progress Claim*) lalu *Kirim ke Zahir* sebagai faktur penjualan, atau *Tandai ditagih* / *Lunas* manual. Klaim di atas progress fisik tercatat diberi peringatan di pengajuan.
+- **Subkontraktor**: SPK mengikat pos jasa RAB dan menjadi komitmen setelah disetujui. Opname progress kumulatif → biaya actual pos jasa (sumber *Opname subkon* di Project Costing), dipotong retensi.
+- **Kurva S** (tab di Progress Report): progress fisik rencana vs aktual tertimbang nilai RAB per WBS (paket pekerjaan = WBS RAB), garis waktu berjalan, dan biaya actual ÷ estimasi biaya.
+- **Lampiran**: ikon klip di baris tender, VO, PR/PO, laporan harian, SPK/opname, termin, progress, biaya. Maks. 15 MB per file, disimpan di database data CMS (ikut cadangan).
+- **Hak akses per menu**: di menu Pengguna, pemilik data mengatur tiap menu per pengguna: *Ubah*, *Lihat*, atau *Tidak* (menu disembunyikan). Server menolak (403) akses di luar hak.
+- **Approval bertingkat**: di Pengaturan isi batas nilai tingkat 2 dan 3; di menu Pengguna atur tingkat approval tiap pengguna. Pengajuan di atas batas perlu disetujui berurutan oleh orang berbeda.
+- **Cadangan data** (Pengaturan, khusus pemilik data): buat cadangan sekarang, unduh, atau pulihkan sebagai data CMS baru (tidak pernah menimpa data yang dipakai). Cadangan otomatis harian disimpan di `data/backup/<database>/` (7 file terakhir; `BACKUP_OTOMATIS=off`, `BACKUP_SIMPAN`, `BACKUP_DIR`). Format `.dump` (pg_dump) bila pg_dump tersedia (versi desktop), selain itu `.json.gz`. Di layar *Pilih Data CMS* ada tombol *Pulihkan cadangan* dari file.
+- **Daftar besar**: biaya, approval, laporan harian, progress, dan riwayat stok diambil per halaman dari server (filter, cari, urut, total dihitung PostgreSQL). Dashboard memakai ringkasan SQL.
+- **Galat**: kesalahan tak terduga tidak lagi menampilkan detail server; pengguna mendapat kode rujukan, detail ada di log server.
+
 Semua aturan bisnis dijalankan di server dalam satu transaksi PostgreSQL (`logika.js`), jadi aman dipakai beberapa orang bersamaan.
 
 ## BELUM TERVERIFIKASI pada Zahir asli
@@ -66,6 +80,7 @@ Semua aturan bisnis dijalankan di server dalam satu transaksi PostgreSQL (`logik
   - Body: `status: "approved", date, number, description, supplier{id}, warehouse{id}, project{id}, line_items[{product{id}, quantity, unit_price, discount{rate}, unit{id}, project{id}}]` (mengikuti pola faktur pembelian di Zahir Import).
   - Bila Zahir menolak, pesan Zahir tampil apa adanya dan PR tetap *Approved*.
 - **Laporan faktur pembelian.** Dicoba `/api/v2/reports/purchases_invoice_detail` lalu `purchase_invoice_detail`, dibaca dengan normalizer longgar yang sama dengan Zahir Sales Dashboard (`laporan.js`).
+- **Faktur penjualan dari termin.** Dicoba `POST /api/v2/sales_invoices` lalu `/api/v2/sales_invoice`; body `date, number, description, customer{id}, project{id}, line_items[{account{id} (akun pendapatan di Pengaturan), description, quantity: 1, unit_price: DPP}]`. PPN belum dikirim sebagai pajak Zahir.
 - **Field master.** Bendera vendor/pelanggan pada kontak dan stok pada barang dibaca dari beberapa kemungkinan nama field. Bila tidak ada, semua kontak tampil sebagai pilihan vendor.
 
 ## Menjalankan
@@ -86,6 +101,9 @@ Lalu buka http://127.0.0.1:3620 (`PORT`). Bila `DATABASE_URL` tidak diisi, `npm 
 Variabel lain: `ZAHIR_CLIENT_B64` (atau `data/client.txt`), `ZAHIR_ALLOWED_HOSTS`, `APP_HOSTS`, `DAFTAR=off`.
 
 ## Uji
+
+- `npm test`: unit test (perhitungan budget, termin, kurva S, impor, normalizer Zahir, dll.).
+- `npm run test:integrasi`: server sungguhan + PostgreSQL (bawaan di folder sementara, atau `TEST_DATABASE_URL`) + Zahir tiruan; menguji alur proyek → RAB → PR → approval bertingkat → PO → penerimaan → pemakaian, VO, termin, subkon, revisi RAB, kurva S, lampiran, hak akses, cadangan & pemulihan. Dijalankan juga di GitHub Actions (`.github/workflows/ci.yml`).
 
 - `tests/mock-zahir.js`: Zahir tiruan (login, perusahaan, master, PO, laporan faktur pembelian).
 - `tests/e2e.js`: Playwright, mencakup daftar → data baru → hubungkan Zahir → impor proyek → RAB → PR → approval → PO ke Zahir → overbudget → stok → tarik biaya → laporan → tampilan HP.

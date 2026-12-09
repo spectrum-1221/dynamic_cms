@@ -1,8 +1,18 @@
 # Dynamic CMS — catatan pengembang
 - Stack: Node + Express + pg; frontend vanilla di `public/` (CSP `script-src 'self'`, tanpa inline script → event delegation).
 - Kerangka (auth lokal, data CMS = database sendiri, keamanan, login Zahir) diambil dari Report Konsolidasi; tampilan dari Zahir Import (`app.css`) + `cms.css`.
-- `public/modul.js` = definisi modul bersama server & browser. `logika.js` = aturan bisnis (transaksi). `laporan.js` = normalizer laporan Zahir (sama dengan Zahir Sales Dashboard + kolom proyek/pemasok).
-- Semua query data lewat `db.q`/`db.connect()` (search_path/database data CMS aktif), `db.pool.query` hanya untuk tabel global.
-- Data dokumen disimpan di tabel `catatan (modul, kode, data jsonb)`; master Zahir di `zmaster`; jejak aktivitas di `jejak`.
-- Ke Zahir: GET master & laporan; POST/PUT proyek (proyek dibuat di CMS, tidak diambil dari Zahir); POST pesanan pembelian.
-- RAB = dokumen `rabdoc` + baris `rab` (data.rabDoc, type Barang/Jasa, accountCode untuk jasa). PR boleh memilih dokumen RAB (data.rabDoc); baris PR punya type Barang/Jasa (jasa → akun).
+- File utama:
+  - `server.js` rute HTTP, integrasi Zahir, hak akses per modul (middleware `modulRute`), galat aman (`kirimGalat`).
+  - `logika.js` aturan bisnis inti dalam satu transaksi: RAB, PR, approval (bertingkat), PO, penerimaan barang (GRN), stok, dashboard, costing, daftar per halaman (`daftarHal`).
+  - `fitur.js` VO, termin/penagihan, subkontraktor (SPK + opname), revisi RAB, kurva S, lampiran. Mendaftar ke kait `SEBELUM` / `SESUDAH` / `HAPUS` / `PUTUSAN` di `logika.js`.
+  - `repo.js` pemetaan tabel relasional ↔ objek dokumen (`rowToDoc`, `valsFor`). Modul baru = tambah di `MODUL_TBL`, `rowToDoc`, `valsFor`, dan tabel di `db.js`.
+  - `db.js` skema (daftar `DATA`, idempotent, dijalankan tiap start) + pool per database. `migrateLegacy` memindahkan format lama (`catatan` jsonb) sekali.
+  - `cadangan.js` backup/restore (pg_dump bila ada, selain itu JSON .json.gz) + cadangan otomatis harian.
+  - `impor.js` pembaca .xlsx/CSV tanpa pustaka (impor baris RAB).
+  - `laporan.js` normalizer laporan Zahir. `public/modul.js` definisi modul (field/kolom/label) + daftar `AKSES`, dipakai server & browser.
+- Data: satu data CMS = satu database PostgreSQL. Semua query data lewat `db.q`/`db.connect()` (database data CMS aktif via AsyncLocalStorage); `db.pool.query` hanya untuk tabel global (pengguna, ruang, sesi).
+- Tabel per modul (tenders, projects, rab_docs, rab_items, purchase_requests(+_items), purchase_orders(+_items), goods_receipts(+_items), inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, variation_orders, termins, subcontracts, subcontract_opnames, rab_revisions, lampiran); master Zahir di `master_*`; jejak aktivitas di `jejak`; pengaturan di `pengaturan` (k/v jsonb: `umum`, `approver` = hak approval & akses per pengguna, `zahir`, …).
+- Budget per baris RAB: `available = budget − actual − committed − reserved − PR tertahan`. PO → committed; penerimaan barang → reserved; pemakaian → actual (memakai reserved dulu); BAPP jasa & opname subkon → actual.
+- Ke Zahir: GET master & laporan; POST/PUT proyek; POST/PUT/DELETE pesanan pembelian; POST faktur penjualan dari termin (BELUM TERVERIFIKASI).
+- Uji: `npm test` (unit), `npm run test:integrasi` (server + PostgreSQL bawaan/`TEST_DATABASE_URL` + `tests/mock-zahir.js`), `tests/e2e.js` (Playwright). CI: `.github/workflows/ci.yml`.
+- File baru di root yang dipakai server wajib ditambahkan ke `build.files` di `package.json` (aplikasi desktop).

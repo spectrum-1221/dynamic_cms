@@ -555,3 +555,15 @@ input.in-angka{text-align:right;font-variant-numeric:tabular-nums}
 .baca-saja [data-r=jadikanProyek], .baca-saja [data-r=kirimProyek], .baca-saja [data-aksi=gerak], .baca-saja [data-aksi=tarikBiaya], .baca-saja [data-aksi=sinkronBarang], .baca-saja [data-aksi=simpanSet], .baca-saja .trx-simpan { display: none !important; }
 .aksesgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 12px; }
 .aksesgrid .aks { margin: 0; }
+
+/* kurva S */
+.kurva { width: 100%; height: auto; max-height: 340px; display: block; }
+.kurva .kv-grid { stroke: var(--line, #e3e8ee); stroke-width: 1; }
+.kurva .kv-ax { font-size: 11px; fill: var(--muted, #8693a3); }
+.kv-leg { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; margin: 6px 0 10px; }
+.kv-leg span { display: inline-flex; align-items: center; gap: 6px; }
+/* riwayat revisi RAB */
+tr.rev-baru td { background: rgba(46, 158, 91, .08); }
+tr.rev-dihapus td { background: rgba(232, 80, 58, .08); text-decoration: line-through; }
+tr.rev-ubah td { background: rgba(227, 146, 32, .08); }
+.crumb .sp { flex: 1; }

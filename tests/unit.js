@@ -180,6 +180,10 @@ describe('repo.js — skema tabel master & modul terpisah', () => {
       'project_costs',
       'progress_reports',
       'approvals',
+      'variation_orders',
+      'termins',
+      'subcontracts',
+      'subcontract_opnames',
     ]);
   });
 
@@ -216,5 +220,46 @@ describe('repo.js — skema tabel master & modul terpisah', () => {
   it('masterCounts mendukung object client dengan query() tanpa error', async () => {
     const fakeClient = { query: async () => ({ rows: [{ j: 'barang', n: 3 }, { j: 'gudang', n: 0 }] }) };
     assert.deepEqual(await repo.masterCounts(fakeClient), { barang: 3 });
+  });
+});
+
+describe('fitur baru — perhitungan murni', () => {
+  const IMP = require('../impor'); const F = require('../fitur'); const { kirimGalat } = require('../server');
+  it('angka format Indonesia & internasional', () => {
+    assert.equal(IMP.angka('1.250.000,50'), 1250000.5); assert.equal(IMP.angka('1,250,000.50'), 1250000.5); assert.equal(IMP.angka('Rp 15.000'), 15000);
+    assert.equal(IMP.angka('2,5'), 2.5); assert.equal(IMP.angka(7), 7); assert.ok(Number.isNaN(IMP.angka('')));
+  });
+  it('baris RAB dari tabel: judul kelompok jadi WBS, subtotal dilewati, jasa dari kolom akun', () => {
+    const r = IMP.barisRab([['No', 'Uraian', 'Vol', 'Sat', 'Harga Satuan', 'Akun'], ['', 'PEKERJAAN TANAH', '', '', '', ''], ['1', 'Galian', '10', 'M3', '50.000', '611000'], ['2', 'Pasir', '4', 'M3', '250.000', ''], ['', 'Subtotal', '', '', '', '']]);
+    assert.equal(r.items.length, 2); assert.equal(r.items[0].type, 'Jasa'); assert.equal(r.items[0].wbs, 'PEKERJAAN TANAH'); assert.equal(r.items[1].type, 'Barang'); assert.equal(r.items[1].unitPrice, 250000);
+    assert.throws(() => IMP.barisRab([['a', 'b']]), /Judul kolom/);
+  });
+  it('xlsx minimal terbaca', () => {
+    const t = IMP.bacaTabel(require('./xlsx-uji').buatXlsx([['Uraian', 'Vol'], ['Bata & mortar', 3]]));
+    assert.deepEqual(t, [['Uraian', 'Vol'], ['Bata & mortar', 3]]);
+  });
+  it('termin progress: potongan uang muka, retensi, PPN', () => {
+    assert.deepEqual(F.hitungTermin({ jenis: 'Progress', progressPct: 50, retensiPct: 5, ppnPct: 11 }, { kontrak: 1e9, pctSebelum: 30, umPct: 20, retensiDitahan: 0 }), { bruto: 2e8, potDp: 4e7, retensi: 1e7, dpp: 1.5e8, ppn: 1.65e7, tagihan: 1.665e8 });
+    assert.equal(F.hitungTermin({ jenis: 'Retensi', ppnPct: 0 }, { kontrak: 1e9, pctSebelum: 0, umPct: 0, retensiDitahan: 5e7 }).tagihan, 5e7);
+  });
+  it('kurva S berbobot nilai RAB per WBS', () => {
+    const k = F.hitungKurvaS([{ workPackage: 'A', planPct: 100, actualPct: 50, date: '2026-01-01' }, { workPackage: 'B', planPct: 0, actualPct: 0, date: '2026-01-01' }],
+      [{ wbs: 'A', budgetQty: 1, unitPrice: 300 }, { wbs: 'B', budgetQty: 1, unitPrice: 100 }], [], { budget: 400 });
+    assert.deepEqual(k.titik, [{ tanggal: '2026-01-01', rencana: 75, aktual: 37.5 }]);
+  });
+  it('tingkat approval menurut nilai', () => {
+    assert.equal(L.tingkatPerlu(5, { tingkat2: 10, tingkat3: 100 }), 1); assert.equal(L.tingkatPerlu(10, { tingkat2: 10, tingkat3: 100 }), 2); assert.equal(L.tingkatPerlu(500, { tingkat2: 10, tingkat3: 100 }), 3); assert.equal(L.tingkatPerlu(500, {}), 1);
+  });
+  it('indeks PR menjumlah qty tertahan per (proyek, jenis, material)', () => {
+    const prs = [{ projectCode: 'P', status: 'Approved', rabDoc: '', items: [{ material: 'Semen', requestQty: 3 }] }, { projectCode: 'P', status: 'Ditolak', items: [{ material: 'Semen', requestQty: 9 }] }];
+    assert.equal(L.metrik({ projectCode: 'P', material: 'Semen', budgetQty: 10 }, prs).available, 7);
+  });
+  it('galat tak terduga disamarkan, galat aplikasi diteruskan', () => {
+    const res = () => ({ headersSent: false, s: 0, j: null, status(x) { this.s = x; return this; }, json(x) { this.j = x; } });
+    const err = console.error; console.error = () => {};
+    try {
+      const a = res(); kirimGalat({ method: 'GET', originalUrl: '/x' }, a, new Error('relation "x" does not exist')); assert.equal(a.s, 500); assert.doesNotMatch(a.j.error, /relation/);
+      const b = res(); kirimGalat({ method: 'GET', originalUrl: '/x' }, b, Object.assign(new Error('Qty wajib'), { status: 400 })); assert.equal(b.s, 400); assert.equal(b.j.error, 'Qty wajib');
+    } finally { console.error = err; }
   });
 });
