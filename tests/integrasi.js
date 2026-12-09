@@ -50,6 +50,25 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     const ap = await A.api('/api/m/approval?hal=1&per=50&status=Disetujui'); assert.ok(ap.total >= 1);
   });
 
+  it('hak akses per modul dan approval bertingkat', async () => {
+    await A.api('/api/tim', { body: { username: 'staf', nama: 'Staf Lapangan', password_enc: await A.enc('rahasia123'), approval: { jenis: ['Purchase Request'], batas: 0, tingkat: 1 }, akses: { cost: 'baca', tender: 'tidak' } } });
+    const B = klien(E.base, E.zahir); await B.masuk('staf');
+    const rid = (await B.api('/api/ruang')).ruang.find(r => r.nama === 'PT Uji Konstruksi').id; await B.api('/api/ruang/pilih', { body: { id: rid } });
+    const boot = await B.api('/api/boot'); assert.strictEqual(boot.pengguna.akses.tender, 'tidak'); assert.strictEqual(boot.pengguna.akses.cost, 'baca');
+    await assert.rejects(B.api('/api/m/tender'), e => e.status === 403);
+    await B.api('/api/m/cost?hal=1');   // lihat boleh
+    await assert.rejects(B.api('/api/m/cost', { body: { projectCode: PRJ, costCode: 'X', description: 'x', costType: 'Actual', amount: 1, date: '2026-03-01', status: 'Posted' } }), e => e.status === 403);
+    // approval bertingkat: nilai ≥ batas tingkat 2 perlu dua orang
+    await A.api('/api/pengaturan', { method: 'PUT', body: { tingkat2: 1000000 } });
+    const pr = await B.api('/api/m/procurement', { body: { projectCode: PRJ, vendor: 'CV Bahan Bangunan', warehouse: 'Gudang Proyek A', requestDate: '2026-03-05', items: [{ type: 'Barang', material: 'Semen Portland 50kg', requestQty: 50, unitPrice: 65000 }] } });
+    const apr = (await A.api('/api/m/approval')).find(a => a.referenceId === pr.row.kode); assert.strictEqual(apr.levels, 2);
+    const t1 = await B.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } }); assert.strictEqual(t1.status, 'Menunggu');
+    await assert.rejects(B.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } }), e => e.status === 403);
+    const t2 = await A.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } }); assert.strictEqual(t2.status, 'Disetujui');
+    assert.strictEqual((await ambil('procurement', p => p.kode === pr.row.kode)).status, 'Approved');
+    await A.api('/api/pengaturan', { method: 'PUT', body: { tingkat2: 0 } });
+  });
+
   it('galat tak terduga tidak membocorkan detail', async () => {
     await assert.rejects(A.api('/api/m/project', { method: 'POST', raw: true, body: '{rusak', headers: { 'Content-Type': 'application/json' } }), e => e.status === 400 && /Format data tidak valid/.test(e.message));
   });

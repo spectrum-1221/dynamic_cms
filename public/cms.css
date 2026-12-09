@@ -549,3 +549,9 @@ input.in-angka{text-align:right;font-variant-numeric:tabular-nums}
 .tbl-foot #tInfo,.tbl-foot .lap-pg{margin:0}
 .plist .pi .pi-link{color:var(--ink);text-decoration:none}
 .plist .pi .pi-link:hover b{color:var(--blue);text-decoration:underline}
+
+/* hak akses "Lihat saja": tombol ubah/tambah/hapus disembunyikan (server tetap menolak) */
+.baca-saja [data-aksi=tambah], .baca-saja [data-r=ubah], .baca-saja [data-r=hapus], .baca-saja [data-r=hapusRab], .baca-saja [data-r=hapusPO], .baca-saja [data-r=setuju], .baca-saja [data-r=tolak],
+.baca-saja [data-r=jadikanProyek], .baca-saja [data-r=kirimProyek], .baca-saja [data-aksi=gerak], .baca-saja [data-aksi=tarikBiaya], .baca-saja [data-aksi=sinkronBarang], .baca-saja [data-aksi=simpanSet], .baca-saja .trx-simpan { display: none !important; }
+.aksesgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 12px; }
+.aksesgrid .aks { margin: 0; }

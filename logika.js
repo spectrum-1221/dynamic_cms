@@ -9,7 +9,7 @@ const repo = require('./repo');
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const N = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const hariIni = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const PENGATURAN_AWAL = { companyName: '', currency: 'IDR', warningAt: 80, criticalAt: 90, strictBudget: false, defaultApprover: 'Project Director', poStatus: 'draft', poGudang: '', nomorPR: 'PR-{####}', nomorPO: 'PO-{####}', akunBiaya: '5,6' };
+const PENGATURAN_AWAL = { tingkat2: 0, tingkat3: 0, companyName: '', currency: 'IDR', warningAt: 80, criticalAt: 90, strictBudget: false, defaultApprover: 'Project Director', poStatus: 'draft', poGudang: '', nomorPR: 'PR-{####}', nomorPO: 'PO-{####}', akunBiaya: '5,6' };
 
 async function ambil(c, modul) { return repo.fetchModul(c, modul); }
 const cx = c => (c && c.query) ? c : { query: (t, p) => db.q(t, p) };
@@ -41,7 +41,10 @@ async function nomorBaru(c, modul, prefix) {
   const n = r.reduce((m, x) => Math.max(m, Number(x.kode.split('-').pop()) || 0), 0) + 1;
   return `${prefix}-${String(n).padStart(4, '0')}`;
 }
+// jumlah tingkat approval menurut nilai (Pengaturan: tingkat2 / tingkat3, 0 = tidak dipakai)
+const tingkatPerlu = (nilai, set) => N(set.tingkat3) > 0 && N(nilai) >= N(set.tingkat3) ? 3 : N(set.tingkat2) > 0 && N(nilai) >= N(set.tingkat2) ? 2 : 1;
 async function tambah(c, modul, data, oleh, kode) {
+  if (modul === 'approval' && !data.levels) { data.levels = tingkatPerlu(data.amount, await pengaturan(c)); data.level = 1; data.riwayat = []; }
   const def = MODUL[modul] || { prefix: modul === 'rabdoc' ? 'RAB' : modul.toUpperCase().slice(0, 3) };
   kode = String(kode || '').trim() || await nomorBaru(c, modul, def.prefix);
   if (def.kode) data[def.kode] = kode;
@@ -346,18 +349,31 @@ async function putuskan(id, setuju, user, catatan) {
     await c.query('BEGIN'); const a = await satu(c, 'approval', id, true);
     if (a.data.status !== 'Menunggu') throw bad('Pengajuan ini sudah diproses.');
     // hak approval per pengguna (menu Pengguna): pemilik data boleh semua; anggota sesuai jenis & batas nilai yang dicentang
-    const h = user.hak; if (h && !h.semua) {
+    const h = user.hak; const lvl = N(a.data.level) || 1, perlu = N(a.data.levels) || 1;
+    if (h && !h.semua) {
       if (!h.jenis.includes(a.data.docType)) throw bad(`Anda tidak punya hak approval untuk ${a.data.docType}. Minta pemilik data CMS mengaturnya di menu Pengguna.`, 403);
       if (h.batas > 0 && N(a.data.amount) > h.batas) throw bad(`Nilai pengajuan ${rpTeks(a.data.amount)} melebihi batas approval Anda ${rpTeks(h.batas)}.`, 403);
+      if ((N(h.tingkat) || 1) < lvl) throw bad(`Pengajuan ini menunggu approval tingkat ${lvl}; hak Anda sampai tingkat ${N(h.tingkat) || 1}.`, 403);
+      if (setuju && (a.data.riwayat || []).some(r => r.setuju && r.olehId === user.id)) throw bad('Anda sudah menyetujui tingkat sebelumnya. Tingkat berikutnya harus disetujui pengguna lain.', 403);
     }
-    const data = { ...a.data, status: setuju ? 'Disetujui' : 'Ditolak', decidedAt: hariIni(), decidedBy: user.nama, decisionNote: String(catatan || '').slice(0, 500) };
+    const riwayat = [...(a.data.riwayat || []), { tingkat: lvl, setuju, oleh: user.nama, olehId: user.id ?? null, tanggal: hariIni(), catatan: String(catatan || '').slice(0, 500) }];
+    if (setuju && lvl < perlu) {   // bertingkat: lanjut ke tingkat berikutnya, status tetap Menunggu
+      await ubahData(c, 'approval', a.id, { ...a.data, level: lvl + 1, riwayat });
+      await catat(c, user.nama, `setujui tingkat ${lvl}`, 'approval', a.kode, a.data.referenceId);
+      await c.query('COMMIT'); return { status: 'Menunggu', tingkat: lvl + 1, pesan: `Disetujui tingkat ${lvl} dari ${perlu}. Menunggu approval tingkat ${lvl + 1}.` };
+    }
+    const data = { ...a.data, riwayat, status: setuju ? 'Disetujui' : 'Ditolak', decidedAt: hariIni(), decidedBy: user.nama, decisionNote: String(catatan || '').slice(0, 500) };
     await ubahData(c, 'approval', a.id, data);
+    await setelahPutusan(c, data, setuju, user);
     const pr = await cariKode(c, 'procurement', a.data.referenceId, true);
     if (pr && /Menunggu Approval/.test(pr.data.status)) await ubahData(c, 'procurement', pr.id, { ...pr.data, status: setuju ? 'Approved' : 'Ditolak' });
     await catat(c, user.nama, setuju ? 'setujui' : 'tolak', 'approval', a.kode, a.data.referenceId);
-    await c.query('COMMIT'); return { status: data.status };
+    await c.query('COMMIT'); return { status: data.status, pesan: `${a.kode} ${setuju ? 'disetujui' : 'ditolak'}.` };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
+// efek keputusan approval akhir pada dokumen asalnya (VO, termin, SPK, opname). PR ditangani di putuskan().
+const PUTUSAN = {};
+async function setelahPutusan(c, a, setuju, user) { for (const f of Object.values(PUTUSAN)) await f(c, a, setuju, user); }
 
 // baris PO: dari form PO (barang/jasa, qty, satuan, harga, diskon boleh diubah, baris boleh ditambah/dihapus), tiap baris wajib ada di RAB proyek.
 // Bila form hanya mengirim harga & diskon (format lama), baris PR dipakai dengan harga/diskon itu.
@@ -687,4 +703,4 @@ async function hapusRabDoc(kode, user) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-module.exports = { daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+module.exports = { tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };

@@ -268,6 +268,10 @@ const DATA = [
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS approvals_status_ref ON approvals (status, reference_id)`,
   `CREATE INDEX IF NOT EXISTS approvals_proyek ON approvals (project_code)`,
+  // approval bertingkat: level = tingkat yang sedang ditunggu, levels = jumlah tingkat yang diperlukan, riwayat = keputusan per tingkat
+  `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS level int NOT NULL DEFAULT 1`,
+  `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS levels int NOT NULL DEFAULT 1`,
+  `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS riwayat jsonb NOT NULL DEFAULT '[]'::jsonb`,
 
   `CREATE TABLE IF NOT EXISTS pengaturan (k text PRIMARY KEY, v jsonb NOT NULL)`,
   // jejak aktivitas: siapa mengubah apa, sinkron & kiriman ke Zahir

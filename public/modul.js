@@ -72,7 +72,11 @@
     ['cost', 'Project Cost Summary', 'Keuangan', 'Biaya actual, komitmen, dan accrual per proyek.'],
     ['profit', 'Project Profitability', 'Keuangan', 'Nilai kontrak dibanding biaya proyek.'],
   ];
+  // hak akses per modul untuk anggota data CMS (menu Pengguna): 'tulis' = lihat & ubah, 'baca' = lihat saja, 'tidak' = menu disembunyikan & ditolak server
+  const AKSES = [['tender', 'Tender & Bidding'], ['project', 'Project Management'], ['rab', 'RAB & Budget'], ['vo', 'Variation Order'], ['procurement', 'Purchase Request'], ['po', 'Purchase Order'],
+    ['inventory', 'Inventory & Material'], ['subkon', 'Subkontraktor'], ['site', 'Site Management'], ['cost', 'Project Costing'], ['progress', 'Progress Report'], ['termin', 'Termin & Penagihan'],
+    ['approval', 'Approval Center'], ['reports', 'Reports & Analytics'], ['integrasi', 'Integrasi Zahir'], ['settings', 'Pengaturan']];
   const STATUS_PROYEK = ['Not Started', 'In Progress', 'Pending', 'Finished'];   // cadangan bila status Zahir belum disinkronkan
-  const api = { MODUL: M, LAPORAN, JENIS_KONTRAKTOR, STATUS_PROYEK, STATUS_TENDER };
+  const api = { MODUL: M, AKSES, LAPORAN, JENIS_KONTRAKTOR, STATUS_PROYEK, STATUS_TENDER };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.CMS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -311,8 +311,9 @@ function chipZahir() {
   else if (!z) { el.className = 'zchip half'; el.textContent = b.zahir.nama + ' · belum masuk'; }
   else { el.className = 'zchip on'; el.textContent = b.zahir.nama; }
 }
+const aksesKu = k => S.boot?.pengguna?.akses?.[k] || 'tulis';
 function gambarNav() {
-  $('#nav').innerHTML = NAV.map(([k, l]) => k === 'sec' ? `<span class="sec">${l}</span>` : `<a href="#/${k}" data-nav="${k}">${ik(k)}<span>${esc(l)}</span>${k === 'approval' ? `<b class="cnt">${S.boot?.menunggu || ''}</b>` : ''}</a>`).join('');
+  $('#nav').innerHTML = NAV.filter(([k]) => k === 'sec' || aksesKu(k) !== 'tidak').filter((x, i, a) => !(x[0] === 'sec' && (!a[i + 1] || a[i + 1][0] === 'sec'))).map(([k, l]) => k === 'sec' ? `<span class="sec">${l}</span>` : `<a href="#/${k}" data-nav="${k}">${ik(k)}<span>${esc(l)}</span>${k === 'approval' ? `<b class="cnt">${S.boot?.menunggu || ''}</b>` : ''}</a>`).join('');
 }
 $('#btnSide').addEventListener('click', () => { $('#app').classList.toggle('mini'); keep.set('mini', $('#app').classList.contains('mini')); });
 if (keep.get('mini')) $('#app').classList.add('mini');
@@ -329,6 +330,8 @@ async function rute() {
   HAL = JUDUL[k] ? k : 'dashboard';
   for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === HAL);
   $('#pageTitle').textContent = JUDUL[HAL]; const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD(); pg.innerHTML = '<div class="empty">Memuat…</div>';
+  pg.classList.toggle('baca-saja', aksesKu(HAL) === 'baca');
+  if (aksesKu(HAL) === 'tidak') { pg.innerHTML = `<div class="hint bad">Anda tidak punya akses ke ${esc(JUDUL[HAL])}. Minta pemilik data CMS mengaturnya di menu Pengguna.</div>`; return; }
   try {
     if (HAL === 'procurement' && seg[1] && seg[2] === 'po') { location.hash = `#/po/${seg[1]}`; return; }
     if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings') await pgSetelan();
@@ -356,6 +359,7 @@ function sel(m, k, r) {
   if (m === 'tender' && k === 'status' && r.projectCode) return pill(v) + `<span class="sub">terkunci: sudah proyek</span>`;
   if (m === 'procurement' && k === 'status' && v === 'PO Issued') return `<span class="pill info">Sudah ditarik PO</span><span class="sub">${esc(r.poNumber || '')}</span>`;
   if (m === 'procurement' && k === 'status' && v === 'Approved') return `<span class="pill ok">Approved</span><span class="sub">siap ditarik ke PO</span>`;
+  if (m === 'approval' && k === 'status' && N(r.levels) > 1) return pill(v) + `<span class="sub">${v === 'Menunggu' ? `tingkat ${N(r.level)} dari ${N(r.levels)}` : `${N(r.levels)} tingkat`}${(r.riwayat || []).filter(x => x.setuju).length ? ' · ' + esc(r.riwayat.filter(x => x.setuju).map(x => x.oleh).join(', ')) : ''}</span>`;
   if (m === 'po' && k === 'poStatus') return pill(v) + (r.zahirPoNumber ? `<span class="sub">Zahir: ${esc(r.zahirPoNumber)}</span>` : '');
   if (m === 'po' && k === 'docNo') return `<a href="#/procurement/${esc(r.id)}">${esc(v || r.kode || '')}</a>`;
   if (m === 'procurement' && k === 'status' && /^Overbudget/.test(v || '')) return `<span class="pill bad">Overbudget</span><span class="sub">menunggu approval</span>`;
@@ -528,7 +532,7 @@ function aksiBaris(m, r) {
 }
 const def0 = m => MODUL[m]?.kode || '';
 // hak approval pengguna yang sedang masuk (diatur pemilik data di menu Pengguna); '' = boleh
-function tanpaHak(r) { const h = S.boot?.pengguna?.hak; if (!h || h.semua) return ''; if (!(h.jenis || []).includes(r.docType)) return `tidak punya hak ${r.docType}`; if (N(h.batas) > 0 && N(r.amount) > N(h.batas)) return `di atas batas ${rp(h.batas)}`; return ''; }
+function tanpaHak(r) { const h = S.boot?.pengguna?.hak; if (!h || h.semua) return ''; if (!(h.jenis || []).includes(r.docType)) return `tidak punya hak ${r.docType}`; if (N(h.batas) > 0 && N(r.amount) > N(h.batas)) return `di atas batas ${rp(h.batas)}`; if ((N(h.tingkat) || 1) < (N(r.level) || 1)) return `menunggu tingkat ${N(r.level)}`; return ''; }
 function urutBaris(rows, k, dir) {
   if (!k) return rows;
   const num = numKol(k);
@@ -620,7 +624,7 @@ $('#page').addEventListener('click', async e => {
     if (r === 'ubah') { if (m === 'procurement') { location.hash = `#/procurement/${row.id}`; return; } return formModul(m, row); }
     if (r === 'lihat') { location.hash = `#/procurement/${row.id}`; return; }
     if (r === 'hapus') { if (!(await ask(`Hapus ${row.kode}? Tindakan ini tidak bisa dibatalkan.`, 'Hapus'))) return; await api(`/api/m/${m}/${row.id}`, { method: 'DELETE' }); toast(row.kode + ' dihapus.'); return segarkan(); }
-    if (r === 'setuju') { busy(t, true, '…'); await api(`/api/approval/${row.id}/putus`, { body: { setuju: true } }); toast(`${row.kode} disetujui.`); return segarkan(); }
+    if (r === 'setuju') { busy(t, true, '…'); const x = await api(`/api/approval/${row.id}/putus`, { body: { setuju: true } }); toast(x.pesan || `${row.kode} disetujui.`, 'sukses'); return segarkan(); }
     if (r === 'tolak') return dlgTolak(row);
     if (r === 'po') { location.hash = `#/po/${row.id}`; return; }
   } catch (x) { busy(t, false); toast(x.message, 'galat'); }
@@ -1595,14 +1599,15 @@ const LABEL_JENIS = { 'Material Budget Override': 'Overbudget (Material Budget O
 const batasTeks = b => N(b) > 0 ? 'maks. ' + rp(b) : 'tanpa batas';
 async function pgPengguna() {
   const t = await api('/api/tim'); TIM = t;
-  const hakTeks = h => h.jenis.length ? h.jenis.map(j => `<span class="pill info">${esc(LABEL_JENIS[j] || j)}</span>`).join(' ') + `<span class="sub">${batasTeks(h.batas)}</span>` : '<span class="muted">Tidak bisa approve</span>';
+  const hakTeks = h => h.jenis.length ? h.jenis.map(j => `<span class="pill info">${esc(LABEL_JENIS[j] || j)}</span>`).join(' ') + `<span class="sub">${batasTeks(h.batas)} · tingkat ${N(h.tingkat) || 1}</span>` : '<span class="muted">Tidak bisa approve</span>';
+  const aksesTeks = a => { const l = Object.entries(a || {}).filter(([, v]) => v !== 'tulis'); return l.length ? `<span class="sub">${l.map(([k, v]) => `${esc((t.modul.find(x => x[0] === k) || [k, k])[1])}: ${v === 'baca' ? 'lihat' : 'tidak'}`).join(' · ')}</span>` : '<span class="sub">akses semua menu</span>'; };
   $('#page').innerHTML = `
     <div class="phead"><div><h2>Pengguna</h2><p>Pengguna yang bisa membuka data CMS <b>${esc(S.boot.ruang?.nama || '')}</b> dan hak approval masing-masing. Semua pengguna bisa membuat PR, RAB, dan dokumen lain; persetujuan di Approval Center hanya oleh pengguna yang punya hak.</p></div>
       <div class="row">${t.kelola ? `<button class="btn primary" type="button" id="uTambah">${ik('plus')}Tambah pengguna</button>` : ''}</div></div>
     ${t.kelola ? '' : '<div class="hint">Hanya pemilik data CMS ini yang bisa menambah pengguna dan mengatur hak approval.</div>'}
     <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama</th><th>Username</th><th>Peran</th><th>Hak approval</th><th></th></tr></thead><tbody>
       ${t.pemilik ? `<tr><td><b>${esc(t.pemilik.nama)}</b>${t.pemilik.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}</td><td>@${esc(t.pemilik.username)}</td><td><span class="pill ok">Pemilik</span></td><td><span class="pill ok">Semua jenis</span><span class="sub">tanpa batas · kelola pengguna</span></td><td></td></tr>` : ''}
-      ${t.anggota.map(a => `<tr><td><b>${esc(a.nama)}</b>${a.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}${a.aktif ? '' : ' <span class="pill bad">Nonaktif</span>'}</td><td>@${esc(a.username)}</td><td><span class="pill">${a.approval.jenis.length ? 'Approver' : 'Pengguna'}</span></td><td>${hakTeks(a.approval)}</td>
+      ${t.anggota.map(a => `<tr><td><b>${esc(a.nama)}</b>${a.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}${a.aktif ? '' : ' <span class="pill bad">Nonaktif</span>'}</td><td>@${esc(a.username)}</td><td><span class="pill">${a.approval.jenis.length ? 'Approver' : 'Pengguna'}</span></td><td>${hakTeks(a.approval)}${aksesTeks(a.akses)}</td>
         <td class="act">${t.kelola ? `<button class="btn small" type="button" data-uubah="${a.id}">Atur</button><button class="btn small danger ikon" type="button" data-uhapus="${a.id}" title="Keluarkan ${esc(a.nama)}" aria-label="Keluarkan ${esc(a.nama)}">${TONG}</button>` : ''}</td></tr>`).join('')}
       ${t.anggota.length ? '' : `<tr><td colspan="5"><div class="empty">Belum ada pengguna lain. ${t.kelola ? 'Klik "Tambah pengguna" untuk memberi akses ke rekan kerja.' : ''}</div></td></tr>`}
     </tbody></table></div></div>`;
@@ -1626,16 +1631,21 @@ function dlgPengguna(a) {
       ${bisaAkun ? `<label class="f"><span>${baru ? 'Password' : 'Password baru'}</span><input id="uPw" type="password" autocomplete="new-password" placeholder="${baru ? 'Minimal 8 karakter' : 'Kosongkan bila tidak diganti'}"></label>` : ''}
       ${!baru && a.dibuat_di_sini ? `<label class="f chk"><input type="checkbox" id="uAktif"${a.aktif ? ' checked' : ''}><span>Akun aktif (bisa masuk)</span></label>` : ''}
     </div>
+    <h4 style="margin:16px 0 6px">Akses menu</h4>
+    <p class="muted small" style="margin:0 0 8px"><b>Ubah</b> = lihat & ubah, <b>Lihat</b> = hanya melihat, <b>Tidak</b> = menu disembunyikan.</p>
+    <div class="aksesgrid">${TIM.modul.map(([k, l]) => `<label class="f aks"><span>${esc(l)}</span><select data-akses="${k}">${[['tulis', 'Ubah'], ['baca', 'Lihat'], ['tidak', 'Tidak']].map(([v, t]) => `<option value="${v}"${(a?.akses?.[k] || 'tulis') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
     <h4 style="margin:16px 0 6px">Hak approval</h4>
     <p class="muted small" style="margin:0 0 8px">Centang jenis pengajuan yang boleh disetujui atau ditolak pengguna ini di Approval Center.</p>
     <div class="cekgrid">${TIM.jenis.map(j => `<label class="chk"><input type="checkbox" data-jenis="${esc(j)}"${h.jenis.includes(j) ? ' checked' : ''}><span>${esc(LABEL_JENIS[j] || j)}</span></label>`).join('')}</div>
     <label class="f" style="margin-top:12px;max-width:320px"><span>Batas nilai approval (Rp)</span><input id="uBatas" type="number" min="0" step="any" value="${N(h.batas) || ''}" placeholder="Kosongkan = tanpa batas"><small>Pengajuan di atas nilai ini tidak bisa disetujui pengguna ini.</small></label>
+    <label class="f" style="max-width:320px"><span>Tingkat approval</span><select id="uTingkat">${[1, 2, 3].map(t => `<option value="${t}"${N(h.tingkat || 1) === t ? ' selected' : ''}>Tingkat ${t}${t === 1 ? ' (mis. Site/Project Manager)' : t === 2 ? ' (mis. Manajer Proyek senior)' : ' (mis. Direktur)'}</option>`).join('')}</select><small>Pengajuan bernilai besar perlu persetujuan bertingkat (batas di Pengaturan). Pengguna hanya bisa menyetujui sampai tingkatnya.</small></label>
     <p class="err" id="uErr"></p>`,
     `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="uOk">${baru ? 'Tambah pengguna' : 'Simpan'}</button>`);
   $('#uOk').onclick = async () => {
     const btn = $('#uOk'); $('#uErr').textContent = '';
-    const approval = { jenis: [...document.querySelectorAll('#dlgBody [data-jenis]:checked')].map(x => x.dataset.jenis), batas: N($('#uBatas').value) };
-    const body = { approval }; const pw = $('#uPw')?.value || '';
+    const approval = { jenis: [...document.querySelectorAll('#dlgBody [data-jenis]:checked')].map(x => x.dataset.jenis), batas: N($('#uBatas').value), tingkat: N($('#uTingkat').value) || 1 };
+    const akses = Object.fromEntries([...document.querySelectorAll('#dlgBody [data-akses]')].map(x => [x.dataset.akses, x.value]));
+    const body = { approval, akses }; const pw = $('#uPw')?.value || '';
     if (baru) { body.username = $('#uUser').value.trim().toLowerCase(); body.nama = $('#uNama').value.trim(); if (!body.username) return void ($('#uErr').textContent = 'Username wajib diisi.'); }
     else if (a.dibuat_di_sini) { body.nama = $('#uNama').value.trim(); body.aktif = $('#uAktif').checked; }
     if (pw) { if (pw.length < 8) return void ($('#uErr').textContent = 'Password minimal 8 karakter.'); }
@@ -1657,6 +1667,8 @@ async function pgSetelan() {
       <label class="f"><span>Ambang peringatan (%)</span><input id="sWarn" type="number" min="1" max="200" value="${N(s.warningAt)}"></label>
       <label class="f"><span>Ambang kritis (%)</span><input id="sCrit" type="number" min="1" max="200" value="${N(s.criticalAt)}"></label>
       <label class="f full"><span>Akun biaya proyek (awalan kode akun Zahir)</span><input id="sAkun" value="${esc(s.akunBiaya || '5,6')}" placeholder="5,6" autocomplete="off"><small>Baris buku besar proyek dengan akun berawalan ini (pisahkan dengan koma) dihitung sebagai Actual di Project Costing. Akun jasa di RAB selalu ikut.</small></label></div>
+      <div class="fgrid" style="margin-top:8px"><label class="f"><span>Approval tingkat 2 mulai (Rp)</span><input id="sT2" type="number" min="0" step="any" value="${N(s.tingkat2) || ''}" placeholder="0 = tidak dipakai"></label><label class="f"><span>Approval tingkat 3 mulai (Rp)</span><input id="sT3" type="number" min="0" step="any" value="${N(s.tingkat3) || ''}" placeholder="0 = tidak dipakai"></label></div>
+      <p class="muted small" style="margin:0">Pengajuan senilai batas ini atau lebih perlu disetujui berurutan oleh pengguna dengan tingkat approval yang cukup (menu Pengguna), dan tiap tingkat oleh orang berbeda.</p>
       <div class="set-row" style="margin-top:8px"><div><b>Kontrol budget ketat</b><small>Blokir PR dan pemakaian material yang melebihi sisa budget. Bila mati, transaksi overbudget diteruskan lewat approval khusus.</small></div><input id="sStrict" class="switch" type="checkbox"${s.strictBudget ? ' checked' : ''}></div></div>
   </div>
   <div class="panel"><h3 style="margin-bottom:4px">Penomoran dokumen</h3><p class="muted small" style="margin:0 0 12px">Nomor PR dan PO terisi otomatis di form dengan pola ini, dan masih bisa diganti manual. Token: <code>{YYYY}</code> tahun, <code>{YY}</code> 2 digit tahun, <code>{MM}</code> bulan, <code>{DD}</code> tanggal, <code>{####}</code> nomor urut (jumlah # = jumlah digit). Bila pola memuat tahun/bulan, nomor urut mulai lagi dari 1 tiap periode.</p>
@@ -1707,7 +1719,7 @@ function dlgPulihkan(sumber) {
 function contohNomor(p) { const [Y, M, D] = hariIni().split('-'); return p.replace(/\{YYYY\}/g, Y).replace(/\{YY\}/g, Y.slice(2)).replace(/\{MM\}/g, M).replace(/\{DD\}/g, D).replace(/\{(#+)\}/, (_, h) => '1'.padStart(h.length, '0')); }
 async function simpanSetelan(btn) {
   busy(btn, true, 'Menyimpan…');
-  try { await api('/api/pengaturan', { method: 'PUT', body: { companyName: $('#sNama').value, currency: $('#sCur').value, defaultApprover: $('#sAppr').value, poGudang: $('#sGud').value, nomorPR: $('#sNoPR').value, nomorPO: $('#sNoPO').value, akunBiaya: $('#sAkun').value, warningAt: $('#sWarn').value, criticalAt: $('#sCrit').value, strictBudget: $('#sStrict').checked } }); await muatBoot(); toast('Pengaturan disimpan.'); }
+  try { await api('/api/pengaturan', { method: 'PUT', body: { companyName: $('#sNama').value, currency: $('#sCur').value, defaultApprover: $('#sAppr').value, poGudang: $('#sGud').value, nomorPR: $('#sNoPR').value, nomorPO: $('#sNoPO').value, akunBiaya: $('#sAkun').value, warningAt: $('#sWarn').value, criticalAt: $('#sCrit').value, strictBudget: $('#sStrict').checked, tingkat2: N($('#sT2').value), tingkat3: N($('#sT3').value) } }); await muatBoot(); toast('Pengaturan disimpan.'); }
   catch (x) { toast(x.message, 'galat'); } finally { busy(btn, false); }
 }
 async function gantiPassword(btn) {

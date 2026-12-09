@@ -157,6 +157,37 @@ app.use(async (req, res, next) => {
     next();
   } catch (e) { kirimGalat(req, res, e); }
 });
+// ---- hak akses per modul (anggota data CMS): dicek sebelum semua rute data ----
+app.use('/api', async (req, res, next) => {
+  try {
+    if (!req.sesi || !req.sesi.schema_name || /^\/(auth|ruang|pengguna|reset|tim|cadangan|boot)(\/|$)/.test(req.path)) return next();
+    const perlu = modulRute(req.method, req.path, req.body); if (!perlu) return next();
+    const akses = await aksesModul(req); const lvl = akses[perlu.modul] || 'tulis';
+    if (lvl === 'tidak' || (perlu.tulis && lvl !== 'tulis')) return res.status(403).json({ error: `Anda tidak punya hak ${perlu.tulis ? 'mengubah' : 'membuka'} ${NAMA_AKSES[perlu.modul] || perlu.modul}. Minta pemilik data CMS mengaturnya di menu Pengguna.` });
+    next();
+  } catch (e) { kirimGalat(req, res, e); }
+});
+// rute → { modul, tulis }. null = tidak dibatasi (mis. master Zahir untuk isian form, dashboard, nomor dokumen)
+function modulRute(method, p, body) {
+  const tulis = !['GET', 'HEAD'].includes(method); let m;
+  if ((m = /^\/m\/procurement\/[^/]+\/po$/.exec(p))) return { modul: 'po', tulis };
+  if ((m = /^\/m\/([a-z]+)/.exec(p))) { const k = m[1] === 'movement' ? 'inventory' : m[1]; return { modul: k, tulis }; }
+  if (/^\/rabdoc/.test(p)) return { modul: 'rab', tulis };
+  if (/^\/(approval)\//.test(p)) return { modul: 'approval', tulis: true };
+  if (/^\/(stok|grn)/.test(p)) return { modul: 'inventory', tulis };
+  if (/^\/(costing)/.test(p)) return { modul: 'cost', tulis };
+  if (/^\/zahir\/biaya/.test(p)) return { modul: 'cost', tulis: true };
+  if (/^\/laporan/.test(p)) return { modul: 'reports', tulis: false };
+  if (/^\/jejak/.test(p)) return { modul: 'integrasi', tulis: false };
+  if (/^\/zahir\/sinkron$/.test(p) && Array.isArray(body?.jenis) && body.jenis.length && body.jenis.every(j => ['gudang', 'satuan', 'barang'].includes(j))) return { modul: 'inventory', tulis: true };
+  if (/^\/zahir\/(sinkron|hubungkan|cek|impor)/.test(p)) return { modul: 'integrasi', tulis: true };
+  if (/^\/pengaturan$/.test(p) && tulis) return { modul: 'settings', tulis: true };
+  if (/^\/termin/.test(p)) return { modul: 'termin', tulis };
+  if (/^\/(spk|opname)/.test(p)) return { modul: 'subkon', tulis };
+  if (/^\/vo/.test(p)) return { modul: 'vo', tulis };
+  if (/^\/kurva-s/.test(p)) return { modul: 'progress', tulis: false };
+  return null;
+}
 
 // ---- tujuan yang diizinkan (cegah SSRF): kredensial hanya dikirim ke server Zahir ----
 function normServer(s) {
@@ -481,19 +512,29 @@ const JENIS_APPROVAL = MODUL.approval.fields.find(f => f[0] === 'docType')[4];
 const pemilikData = req => req.sesi.ruang_pemilik === req.sesi.pengguna_id || (req.sesi.ruang_pemilik == null && req.sesi.peran === 'admin');
 async function aturApproval() { const r = (await db.q(`SELECT v FROM pengaturan WHERE k = 'approver'`)).rows[0]; return r ? r.v : {}; }
 async function hakApproval(req) {
-  if (pemilikData(req)) return { semua: true, jenis: JENIS_APPROVAL, batas: 0 };
+  if (pemilikData(req)) return { semua: true, jenis: JENIS_APPROVAL, batas: 0, tingkat: 3 };
   const h = (await aturApproval())[req.sesi.pengguna_id] || {};
-  return { semua: false, jenis: (h.jenis || []).filter(j => JENIS_APPROVAL.includes(j)), batas: N(h.batas) };
+  return { semua: false, jenis: (h.jenis || []).filter(j => JENIS_APPROVAL.includes(j)), batas: N(h.batas), tingkat: Math.min(3, Math.max(1, Math.trunc(N(h.tingkat) || 1))) };
+}
+const NAMA_AKSES = Object.fromEntries(require('./public/modul').AKSES);
+const LEVEL_AKSES = ['tulis', 'baca', 'tidak'];
+// akses modul pengguna yang sedang masuk: pemilik semua 'tulis'; anggota menurut pengaturan (yang belum diatur = 'tulis', seperti sebelum fitur ini ada)
+async function aksesModul(req) {
+  const semua = Object.fromEntries(Object.keys(NAMA_AKSES).map(k => [k, 'tulis'])); if (pemilikData(req)) return semua;
+  if (req._akses) return req._akses; const h = (await aturApproval())[req.sesi.pengguna_id] || {};
+  for (const [k, v] of Object.entries(h.akses || {})) if (semua[k] && LEVEL_AKSES.includes(v)) semua[k] = v;
+  return (req._akses = semua);
 }
 const needPemilik = req => { if (!pemilikData(req)) throw bad('Hanya pemilik data CMS ini yang boleh mengelola pengguna.', 403); };
 app.get('/api/tim', wrap(async (req, res) => {
   const rid = req.sesi.ruang_id, atur = await aturApproval();
   const pem = (await db.pool.query(`SELECT p.id, p.username, p.nama FROM ruang r JOIN pengguna p ON p.id = r.dibuat_oleh WHERE r.id = $1`, [rid])).rows[0] || null;
   const ang = (await db.pool.query(`SELECT p.id, p.username, p.nama, p.aktif, a.dibuat_di_sini, a.ditambah FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 ORDER BY a.ditambah, p.id`, [rid])).rows
-    .map(x => ({ ...x, approval: { jenis: ((atur[x.id] || {}).jenis || []).filter(j => JENIS_APPROVAL.includes(j)), batas: N((atur[x.id] || {}).batas) } }));
-  res.json({ pemilik: pem, anggota: ang, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL });
+    .map(x => { const h = bersihHak(atur[x.id] || {}, (atur[x.id] || {}).akses); return { ...x, approval: { jenis: h.jenis, batas: h.batas, tingkat: h.tingkat }, akses: h.akses }; });
+  res.json({ pemilik: pem, anggota: ang, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL, modul: require('./public/modul').AKSES });
 }));
-const bersihHak = b => ({ jenis: (Array.isArray(b?.jenis) ? b.jenis : []).filter(j => JENIS_APPROVAL.includes(j)), batas: Math.max(0, Number(b?.batas) || 0) });
+const bersihHak = (b, akses) => ({ jenis: (Array.isArray(b?.jenis) ? b.jenis : []).filter(j => JENIS_APPROVAL.includes(j)), batas: Math.max(0, Number(b?.batas) || 0), tingkat: Math.min(3, Math.max(1, Math.trunc(Number(b?.tingkat) || 1))),
+  akses: Object.fromEntries(Object.keys(NAMA_AKSES).map(k => [k, LEVEL_AKSES.includes(akses?.[k]) ? akses[k] : 'tulis'])) });
 async function simpanHak(id, hak) { const atur = await aturApproval(); atur[id] = hak; await db.q(`INSERT INTO pengaturan (k, v) VALUES ('approver', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [atur]); }
 app.post('/api/tim', wrap(async (req, res) => {
   needPemilik(req); const b = req.body || {}, rid = req.sesi.ruang_id;
@@ -507,13 +548,13 @@ app.post('/api/tim', wrap(async (req, res) => {
   } else if (b.password_enc) throw bad(`Username ${u} sudah terdaftar. Kosongkan password untuk menambahkan akun yang sudah ada ini ke data CMS.`, 409);
   const ada = (await db.pool.query(`INSERT INTO ruang_anggota (ruang_id, pengguna_id, dibuat_di_sini) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1`, [rid, x.id, baru])).rowCount;
   if (!ada) throw bad(`${x.nama} sudah menjadi pengguna data CMS ini.`, 409);
-  await simpanHak(x.id, bersihHak(b.approval)); await L.catat(db, siapa(req).nama, 'tambah pengguna', 'pengguna', u, baru ? 'akun baru' : 'akun yang sudah ada');
+  await simpanHak(x.id, bersihHak(b.approval, b.akses)); await L.catat(db, siapa(req).nama, 'tambah pengguna', 'pengguna', u, baru ? 'akun baru' : 'akun yang sudah ada');
   res.json({ ok: true, pesan: baru ? `Akun ${u} dibuat dan bisa membuka data CMS ini.` : `${x.nama} (${u}) sekarang bisa membuka data CMS ini.` });
 }));
 app.put('/api/tim/:id', wrap(async (req, res) => {
   needPemilik(req); const id = Number(req.params.id), b = req.body || {}, rid = req.sesi.ruang_id;
   const a = (await db.pool.query(`SELECT a.*, p.username, p.nama FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 AND a.pengguna_id = $2`, [rid, id])).rows[0]; if (!a) throw bad('Pengguna tidak ditemukan di data CMS ini.', 404);
-  if (b.approval) await simpanHak(id, bersihHak(b.approval));
+  if (b.approval || b.akses) { const lama = (await aturApproval())[id] || {}; await simpanHak(id, bersihHak(b.approval || lama, b.akses || lama.akses)); }
   if (a.dibuat_di_sini) {   // akun yang dibuat dari data ini: nama & password boleh diatur pemilik
     if (b.nama != null && String(b.nama).trim()) await db.pool.query(`UPDATE pengguna SET nama = $1 WHERE id = $2`, [String(b.nama).trim().slice(0, 80), id]);
     if (typeof b.aktif === 'boolean') { await db.pool.query(`UPDATE pengguna SET aktif = $1 WHERE id = $2`, [b.aktif, id]); if (!b.aktif) await db.pool.query(`DELETE FROM sesi WHERE pengguna_id = $1`, [id]); }
@@ -573,7 +614,7 @@ app.get('/api/boot', wrap(async (req, res) => {
   const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
   const master = await repo.masterCounts(db);
   const menunggu = (await db.q(`SELECT count(*)::int AS n FROM approvals WHERE status = 'Menunggu'`)).rows[0].n;
-  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
+  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req), akses: await aksesModul(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
 }));
 app.get('/api/pengaturan', wrap(async (req, res) => res.json(await L.pengaturan(db))));
 app.put('/api/pengaturan', wrap(async (req, res) => {
@@ -584,6 +625,8 @@ app.put('/api/pengaturan', wrap(async (req, res) => {
   for (const k of ['warningAt', 'criticalAt']) if (b[k] != null) { const x = Number(b[k]); if (!(x >= 1 && x <= 200)) throw bad('Ambang peringatan harus 1–200%.'); v[k] = x; }
   if (v.warningAt > v.criticalAt) throw bad('Ambang peringatan harus lebih kecil dari ambang kritis.');
   if (b.strictBudget != null) v.strictBudget = !!b.strictBudget;
+  for (const k of ['tingkat2', 'tingkat3']) if (b[k] != null) { const x = Number(b[k]) || 0; if (x < 0) throw bad('Batas approval bertingkat tidak boleh negatif.'); v[k] = x; }
+  if (v.tingkat2 > 0 && v.tingkat3 > 0 && v.tingkat3 <= v.tingkat2) throw bad('Batas approval tingkat 3 harus lebih besar dari batas tingkat 2.');
   if (b.akunBiaya != null) v.akunBiaya = String(b.akunBiaya).replace(/[^\d,\s]/g, '').slice(0, 60) || '5,6';
   if (b.poGudang != null) { v.poGudang = String(b.poGudang).trim().slice(0, 120); const gz = (await db.q(`SELECT nama FROM master_warehouses`)).rows.map(x => x.nama); if (v.poGudang && gz.length && !gz.includes(v.poGudang)) throw bad(`Gudang "${v.poGudang}" tidak ada di Zahir.`); }
   for (const k of ['nomorPR', 'nomorPO']) if (b[k] != null) v[k] = L.cekPola(b[k]) || (k === 'nomorPR' ? 'PR-{####}' : 'PO-{####}');
