@@ -135,6 +135,12 @@ function perBaris(rows) {
     gudang_asal: r.gudang_asal, warehouse_id: r.gudang_tujuan, nama_gudang: r.gudang_tujuan, project_id: r.nama_area, nama_area: r.nama_area,
     product_id: r.product_id || r.kode_produk || r.nama_produk, kode_produk: r.kode_produk, nama_produk: r.nama_produk, kelompok: r.kelompok, satuan: r.satuan, qty: r.qty, nilai: r.nilai }));
 }
-const listOf = j => { const a = Array.isArray(j) ? j : (j && (j.results ?? j.data ?? j.items ?? j.rows)); if (Array.isArray(a)) return a; if (a && typeof a === 'object') { for (const v of Object.values(a)) if (Array.isArray(v)) return v; } return []; };
+const listOf = j => {
+  const a = Array.isArray(j) ? j : (j && (j.results ?? j.data ?? j.items ?? j.rows ?? j.contacts ?? j.records ?? j.list));
+  if (Array.isArray(a)) return a;
+  if (a && typeof a === 'object') { for (const v of Object.values(a)) if (Array.isArray(v)) return v; }
+  if (j && typeof j === 'object') { for (const v of Object.values(j)) if (Array.isArray(v) && (!v.length || typeof v[0] === 'object')) return v; }
+  return [];
+};
 
 module.exports = { LAPORAN, pecah, seragam, perDokumen, perBaris, penawaranBaris, listOf, angka, K };

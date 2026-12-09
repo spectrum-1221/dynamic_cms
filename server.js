@@ -579,21 +579,22 @@ const zwrap = fn => wrap(async (req, res) => { try { await fn(req, res); } catch
 const sqOf = ctx => ctx.slug ? 'slug=' + encodeURIComponent(ctx.slug) : '';
 async function zList(ctx, ep, maxPage = 60, extra = {}) {
   if (Array.isArray(ep)) { let err; for (const e of ep) { try { return await zList(ctx, e, maxPage, extra); } catch (x) { err = x; if (!/HTTP 404|not found|tidak ditemukan/i.test(x.message)) throw x; } } throw err; }
-  const out = []; let first = null;
+  const out = []; let first = null; const per = Number(extra.per_page) || 200;
   for (let page = 1; page <= maxPage; page++) {
-    const qs = new URLSearchParams({ ...extra, page, per_page: 200 }); if (ctx.slug) qs.set('slug', ctx.slug);
+    const qs = new URLSearchParams({ ...extra, page, per_page: per }); if (ctx.slug) qs.set('slug', ctx.slug);
     const r = await zfetch(`${ctx.base}${ep}?${qs}`, ctx.headers);
     if (r.status >= 300) throw bad(`${ep}: ${errText(r)}`, r.status === 401 ? 401 : 502);
     const rows = LAP.listOf(r.json); const sig = rows.length ? JSON.stringify(rows[0]).slice(0, 200) : '';
     if (page > 1 && sig && sig === first) break; if (page === 1) first = sig;
     out.push(...rows); const pc = r.json?.page_context || r.json?.meta || {}; const tp = Number(pc.total_pages || pc.last_page) || 0;
-    if (rows.length < 200 || (tp && page >= tp)) break;
+    if (!rows.length || (tp ? page >= tp : rows.length < per)) break;
   }
   return out;
 }
 const teks = v => v == null ? '' : typeof v === 'object' ? String(v.name ?? v.code ?? '') : String(v);
 const angkaPertama = (...v) => { for (const x of v) if (x != null && x !== '' && Number.isFinite(Number(x))) return Number(x); return null; };
-const bendera = (x, re) => { for (const [k, v] of Object.entries(x || {})) if (re.test(k) && typeof v === 'boolean') return v; const t = [x?.type, x?.types, x?.contact_type, x?.classification].flat().filter(Boolean).map(v => typeof v === 'object' ? (v.name || v.code || '') : v).join(' '); return t ? re.test(t.toLowerCase()) : null; };
+const boolPertama = (...v) => v.find(x => typeof x === 'boolean');
+const bendera = (x, re) => { for (const [k, v] of Object.entries(x || {})) if (!/portal/i.test(k) && re.test(k) && typeof v === 'boolean') return v; const t = [x?.type, x?.types, x?.contact_type, x?.classification].flat().filter(Boolean).map(v => typeof v === 'object' ? (v.name || v.code || '') : v).join(' '); return t ? re.test(t.toLowerCase()) : null; };
 const MASTER = {
   // proyek TIDAK diambil dari Zahir: proyek dibuat di CMS lalu dikirim ke Zahir. Status proyek Zahir hanya dibaca sebagai pilihan.
   status: { ep: '/api/v2/project_statuses', query: { is_active: 'true', 'isort[name]': '1' }, map: x => ({ data: { ket: x.description || '', aktif: x.is_active !== false } }) },
@@ -604,7 +605,10 @@ const MASTER = {
   barang: { ep: '/api/v2/products', map: x => ({ data: { unit: teks(x.unit || x.default_unit) || x.unit_name || '', unit_id: x.unit?.id || x.default_unit?.id || null,
     harga: angkaPertama(x.purchase_price, x.buy_price, N(x.unit_cost) > 0 ? x.unit_cost : null, x.cost, x.price?.purchase), stok: angkaPertama(x.quantity, x.stock, x.qty_on_hand, x.quantity_on_hand, x.stock_quantity, x.inventory?.quantity),
     kategori: teks(x.category || x.product_category), minStok: angkaPertama(x.minimum_stock, x.min_stock) ?? 0, persediaan: x.is_tracked_as_inventory !== false && x.is_service !== true, aktif: x.is_active !== false } }) },
-  kontak: { ep: '/api/v2/contacts', map: x => ({ data: { vendor: bendera(x, /(vendor|supplier|pemasok)/), pelanggan: bendera(x, /(customer|pelanggan)/), karyawan: bendera(x, /(employee|karyawan|pegawai)/) } }) },
+  kontak: { ep: '/api/v2/contacts', maxPage: 250, query: { is_active: 'true', 'code[$ne]': 'N/A', 'isort[name]': '1', per_page: '20' }, map: x => ({ data: {
+    vendor: boolPertama(x.is_supplier, x.is_vendor, x.supplier, x.vendor) ?? bendera(x, /(vendor|supplier|pemasok)/),
+    pelanggan: boolPertama(x.is_customer, x.customer) ?? bendera(x, /(customer|pelanggan)/),
+    karyawan: boolPertama(x.is_employee, x.employee, x.is_salesman) ?? bendera(x, /(employee|karyawan|pegawai|salesman)/) } }) },
 };
 // Inventory & Material = barang Zahir yang dilacak sebagai persediaan (bukan jasa, aktif). Item baru masuk ke gudang bawaan dengan stok 0;
 // item yang sudah ada diperbarui kode, satuan, kategori, dan stok minimum dari Zahir. Nama material tidak diganti karena dipakai sebagai kunci RAB.
@@ -686,7 +690,7 @@ async function tarikStokZahir(ctx, oleh) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 async function sinkronMaster(ctx, jenis, oleh) {
-  const d = MASTER[jenis]; const rows = await zList(ctx, d.ep, 60, d.query || {});
+  const d = MASTER[jenis]; const rows = await zList(ctx, d.ep, d.maxPage || 60, d.query || {});
   const c = await db.connect();
   try {
     await c.query('BEGIN');
@@ -1012,4 +1016,4 @@ function start() {
     .catch(e => { if (e && Array.isArray(e.errors) && e.errors.length) { const x = e.errors[0]; e = Object.assign(new Error(`${x.code || ''} ${x.message || ''}`.trim() + (e.errors.length > 1 ? ` (dan ${e.errors.length - 1} alamat lain)` : '')), { code: x.code }); } const m = String(e.message || e) + ' ' + (e.code || ''); const tip = /password must be a string|SASL/.test(m) ? 'Password PostgreSQL belum diisi. Isi DATABASE_URL (atau file .env), contoh: postgres://postgres:SANDI_ANDA@localhost:5432/zahir_cms' : /password authentication failed/.test(m) ? 'Password PostgreSQL salah. Periksa sandi pada DATABASE_URL / .env.' : /ECONNREFUSED|ETIMEDOUT/.test(m) ? `PostgreSQL tidak bisa dihubungi di ${process.env.DATABASE_URL ? 'alamat DATABASE_URL' : 'localhost:5432 (DATABASE_URL belum diisi)'}. Pastikan PostgreSQL terpasang dan service-nya berjalan (Windows: services.msc → postgresql-x64-NN → Start), dan port di DATABASE_URL sama dengan port PostgreSQL Anda.` : /EADDRINUSE/.test(m) ? `Port ${PORT} sudah dipakai program lain. Ganti dengan variabel PORT.` : 'Atur DATABASE_URL (contoh: postgres://user:sandi@localhost:5432/zahir_cms).'; e.tip = tip; throw e; });
 }
 if (require.main === module) start().catch(e => { console.error('\nGagal memulai: ' + (e.message || e) + '\n→ ' + e.tip + '\n'); process.exit(1); });
-module.exports = { app, start, plainLan, isPrivateAddr, isLoopbackAddr };
+module.exports = { app, start, plainLan, isPrivateAddr, isLoopbackAddr, MASTER };

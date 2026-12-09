@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const L = require('../logika');
 const LAP = require('../laporan');
 const repo = require('../repo');
-const { plainLan, isPrivateAddr, isLoopbackAddr } = require('../server');
+const { plainLan, isPrivateAddr, isLoopbackAddr, MASTER } = require('../server');
 
 describe('logika.js — penomoran dokumen', () => {
   it('cekPola menerima pola valid dan menolak pola tidak valid', () => {
@@ -143,6 +143,18 @@ describe('server.js — helper jaringan', () => {
     assert.equal(plainLan({ host: '0.0.0.0', tls: false, trust: false }), true);
     assert.equal(plainLan({ host: '127.0.0.1', tls: false, trust: false }), false);
     assert.equal(plainLan({ host: '0.0.0.0', tls: true, trust: false }), false);
+  });
+
+  it('MASTER.kontak.map memprioritaskan is_supplier/is_customer/is_employee di atas bendera portal', () => {
+    const r = MASTER.kontak.map({
+      is_connected_vendor_portal_as_customer: false,
+      is_connected_vendor_portal_as_vendor: false,
+      is_customer: null,
+      is_employee: true,
+      is_salesman: true,
+      is_supplier: true,
+    });
+    assert.deepEqual(r.data, { vendor: true, pelanggan: null, karyawan: true });
   });
 });
 
