@@ -173,9 +173,10 @@ const DATA = [
      project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
      rab_doc text NOT NULL DEFAULT '', vendor text NOT NULL DEFAULT '', warehouse text NOT NULL DEFAULT '',
      request_date date, needed_date date, requester text NOT NULL DEFAULT '', requested_by text NOT NULL DEFAULT '',
-     notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval',
+     notes text NOT NULL DEFAULT '', over_reason text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval',
      zahir_vendor_id text NOT NULL DEFAULT '', zahir_warehouse_id text NOT NULL DEFAULT '', zahir_requester_id text NOT NULL DEFAULT '',
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `ALTER TABLE purchase_requests ADD COLUMN IF NOT EXISTS over_reason text NOT NULL DEFAULT ''`,
   `CREATE INDEX IF NOT EXISTS purchase_requests_proyek ON purchase_requests (project_code, status)`,
 
   `CREATE TABLE IF NOT EXISTS purchase_request_items (
@@ -194,11 +195,12 @@ const DATA = [
      po_number text NOT NULL UNIQUE, po_date date,
      project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
      rab_doc text NOT NULL DEFAULT '', vendor text NOT NULL DEFAULT '', warehouse text NOT NULL DEFAULT '',
-     requester text NOT NULL DEFAULT '', po_notes text NOT NULL DEFAULT '',
+     requester text NOT NULL DEFAULT '', po_notes text NOT NULL DEFAULT '', over_reason text NOT NULL DEFAULT '',
      po_by text NOT NULL DEFAULT '', po_cost_kode text NOT NULL DEFAULT '',
      zahir_vendor_id text NOT NULL DEFAULT '', zahir_warehouse_id text NOT NULL DEFAULT '', zahir_requester_id text NOT NULL DEFAULT '',
      zahir_po_number text NOT NULL DEFAULT '', zahir_po_id text NOT NULL DEFAULT '', zahir_po_ep text NOT NULL DEFAULT '',
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now())`,
+  `ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS over_reason text NOT NULL DEFAULT ''`,
   `CREATE INDEX IF NOT EXISTS purchase_orders_proyek ON purchase_orders (project_code)`,
   `CREATE INDEX IF NOT EXISTS purchase_orders_zahir_no ON purchase_orders (zahir_po_number) WHERE zahir_po_number <> ''`,
 
@@ -268,6 +270,17 @@ const DATA = [
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS approvals_status_ref ON approvals (status, reference_id)`,
   `CREATE INDEX IF NOT EXISTS approvals_proyek ON approvals (project_code)`,
+
+  `CREATE TABLE IF NOT EXISTS zahir_purchase_receipts (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+     receipt_number text NOT NULL DEFAULT '', receipt_date date,
+     project_code text NOT NULL DEFAULT '', vendor text NOT NULL DEFAULT '', warehouse text NOT NULL DEFAULT '',
+     item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '',
+     qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '',
+     unit_price numeric(18,2) NOT NULL DEFAULT 0, amount numeric(18,2) NOT NULL DEFAULT 0,
+     zahir_product_id text NOT NULL DEFAULT '', zahir_id text NOT NULL DEFAULT '',
+     status text NOT NULL DEFAULT 'Posted', diambil timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS zahir_pr_rec_proyek ON zahir_purchase_receipts (project_code, receipt_date DESC)`,
 
   `CREATE TABLE IF NOT EXISTS pengaturan (k text PRIMARY KEY, v jsonb NOT NULL)`,
   // jejak aktivitas: siapa mengubah apa, sinkron & kiriman ke Zahir
@@ -410,7 +423,7 @@ async function ensureData(t) {
 async function dropData(t) {
   const { schema, db } = norm(t);
   if (db) return dropDatabase(db);   // data CMS punya database sendiri → hapus databasenya
-  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE master_project_statuses, master_accounts, master_warehouses, master_units, master_products, master_contacts, tenders, projects, rab_docs, rab_items, purchase_requests, purchase_request_items, purchase_orders, purchase_order_items, inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
+  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE master_project_statuses, master_accounts, master_warehouses, master_units, master_products, master_contacts, tenders, projects, rab_docs, rab_items, purchase_requests, purchase_request_items, purchase_orders, purchase_order_items, inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, zahir_purchase_receipts, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
   await legacyPool.query(`DROP SCHEMA IF EXISTS ${ident(schema)} CASCADE`);
 }
 // Buat database aplikasi otomatis bila belum ada (butuh hak CREATE DATABASE; akun postgres punya).

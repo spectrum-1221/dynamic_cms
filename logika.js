@@ -115,18 +115,20 @@ async function cekBudget(c, { projectCode, rabDoc, items, kecuali, sudahCommitte
     const harga = N(rab.unitPrice), nv = nilaiBaris(it), sn = Math.max(0, sisa) * harga;
     if (N(it.requestQty) > sisa + 1e-9) out.push({ jenis: 'qty', material: it.material, teks: `${it.material}: kuantitas ${N(it.requestQty).toLocaleString('id-ID')} melebihi sisa budget ${Math.max(0, sisa).toLocaleString('id-ID')} ${rab.unit || ''}`.trim(), lebih: Math.max(0, nv - sn) });
     else if (nv > sn + 0.5) out.push({ jenis: 'nilai', material: it.material, teks: `${it.material}: nilai ${rpS(nv)} melebihi sisa nilai budget ${rpS(sn)} (harga di atas harga RAB ${rpS(harga)})`, lebih: nv - sn });
+    else if (harga > 0 && N(it.unitPrice) > harga + 0.5) out.push({ jenis: 'harga', material: it.material, teks: `${it.material}: harga satuan ${rpS(N(it.unitPrice))} di atas harga RAB ${rpS(harga)}`, lebih: (N(it.unitPrice) - harga) * N(it.requestQty) });
   }
   const r = ringkasBudget({ ...all, procurement: prs }, projectCode); const total = items.reduce((s, i) => s + nilaiBaris(i), 0);
   if (r.budget > 0 && r.komitmen + total > r.budget + 0.5) out.push({ jenis: 'proyek', teks: `Total PR/PO proyek ${projectCode} menjadi ${rpS(r.komitmen + total)}, melebihi estimasi biaya ${rpS(r.budget)} (lebih ${rpS(r.komitmen + total - r.budget)})`, lebih: r.komitmen + total - r.budget });
   return out;
 }
 const nilaiLebih = over => Math.max(over.filter(o => o.jenis !== 'proyek').reduce((s, o) => s + o.lebih, 0), ...over.filter(o => o.jenis === 'proyek').map(o => o.lebih), 0);
-// PO melebihi budget: kontrol ketat → blokir; selain itu perlu konfirmasi pengguna (lewatiBudget) dan dicatat
+// PO melebihi budget / harga di atas RAB: harga di atas RAB selalu cukup warning + alasan; kontrol ketat hanya memblokir qty/total proyek
 function tanganiLebihPO(over, set, po) {
   if (!over.length) return '';
   const teks = over.map(o => o.teks).join('; ');
-  if (set.strictBudget) throw bad('PO diblokir, melebihi budget: ' + teks + '. Turunkan harga/qty atau ajukan revisi budget.', 422);
-  if (po.lewatiBudget !== true) throw Object.assign(bad('PO melebihi budget: ' + teks + '.', 409), { lebihBudget: over.map(o => o.teks) });
+  const blokir = over.filter(o => o.jenis === 'qty' || o.jenis === 'proyek');
+  if (set.strictBudget && blokir.length) throw bad('PO diblokir, melebihi budget: ' + blokir.map(o => o.teks).join('; ') + '. Turunkan qty atau ajukan revisi budget.', 422);
+  if (po.lewatiBudget !== true && !String(po.overReason || '').trim()) throw Object.assign(bad('Melebihi RAB: ' + teks + '. Isi alasan agar bisa disimpan.', 409), { lebihBudget: over.map(o => o.teks) });
   return teks;
 }
 // kolom hitungan untuk tabel
@@ -210,14 +212,35 @@ async function simpan(modul, body, user, id) {
     }
     if (modul === 'procurement') {
       data.items = bersihkanItems(body.items);
+      data.overReason = String(body.overReason ?? lama?.overReason ?? '').trim().slice(0, 500);
       if (data.warehouse) { const gz = (await c.query(`SELECT nama FROM master_warehouses`)).rows.map(x => x.nama); if (gz.length && !gz.includes(data.warehouse)) throw bad(`Gudang penerimaan "${data.warehouse}" tidak ada di Zahir. Pilih gudang Zahir.`); }
-      if (lama && lama.status === 'PO Issued') throw bad(`PR ${lamaR.kode} sudah ditarik menjadi PO ${lama.poNumber || ''}. Perubahan dilakukan lewat menu Purchase Order.`);
       for (const k of ['material', 'requestQty', 'unit', 'unitPrice']) delete data[k];
     }
     if (modul === 'approval') { data.status = 'Menunggu'; data.requester = user.nama; }
+    const kodeBaru = modul === 'procurement' && lamaR ? String(body.docNo || '').trim().slice(0, 60) : '';
+    const gantiKode = kodeBaru && kodeBaru !== lamaR?.kode ? kodeBaru : '';
+    const sinkronRefPR = async () => {
+      if (!gantiKode) return;
+      await c.query(`UPDATE approvals SET reference_id = $1, diubah = now() WHERE reference_id = $2`, [gantiKode, lamaR.kode]);
+    };
+    const updatePR = async d => {
+      try { const pr = await repo.updateModul(c, modul, lamaR.id, d, gantiKode); await sinkronRefPR(); return pr; }
+      catch (e) { if (e.code === '23505') throw bad(`Nomor ${gantiKode} sudah dipakai di Purchase Request.`, 409); throw e; }
+    };
+    // PR yang sudah ditarik menjadi PO tetap bisa diedit data PR & baris PR-nya tanpa mengubah PO yang sudah terbit.
+    if (modul === 'procurement' && lama && lama.status === 'PO Issued') {
+      const over = await cekBudget(c, { projectCode: data.projectCode, rabDoc: data.rabDoc, items: data.items, kecuali: lamaR.id });
+      const overHarga = over.filter(o => o.jenis === 'harga' || o.jenis === 'nilai');
+      if (overHarga.length && !data.overReason) throw bad('Harga material melebihi RAB. Isi kotak alasan mengapa harga melebihi RAB.');
+      const pr = await updatePR({ ...data, status: 'PO Issued' });
+      const ket = over.length ? `Peringatan: ${over.map(o => o.teks).join('; ')}${data.overReason ? ' · Alasan: ' + data.overReason : ''}` : (data.overReason ? 'Alasan: ' + data.overReason : 'PR diperbarui');
+      await catat(c, user.nama, 'ubah PR', modul, pr.kode, ket); await c.query('COMMIT');
+      return { row: pr, warning: overHarga.map(o => o.teks), pesan: overHarga.length ? `PR ${pr.kode} diperbarui (Peringatan: harga di atas RAB).` : `PR ${pr.kode} diperbarui.` };
+    }
     // PR baru, PR ditolak yang diubah, atau PR (menunggu / disetujui, belum PO) yang isinya berubah → ajukan (ulang): tiap baris dicek terhadap sisa RAB.
-    // Perubahan yang tidak menyentuh isi (pemasok, gudang, peminta, tanggal dibutuhkan, keterangan) tidak perlu approval ulang.
-    const isiBerubah = modul === 'procurement' && lama && (sidikIsi(data) !== sidikIsi(lama) || (data.rabDoc || '') !== (lama.rabDoc || '') || data.projectCode !== lama.projectCode);
+    // Perubahan yang tidak menyentuh isi (nomor PR, pemasok, gudang, peminta, tanggal dibutuhkan, keterangan) tidak perlu approval ulang.
+    const lamaIsi = lama && lama.status === 'PO Issued' ? (lama.prItems || itemsPR(lama)) : itemsPR(lama || {});
+    const isiBerubah = modul === 'procurement' && lama && (sidikIsi(data) !== sidikIsi({ items: lamaIsi }) || (data.rabDoc || '') !== (lama.rabDoc || '') || data.projectCode !== lama.projectCode);
     if (modul === 'procurement' && (!lama || ['Ditolak', 'Draft'].includes(lama.status) || isiBerubah)) {
       // pengajuan lama yang masih menunggu dibatalkan (riwayatnya tetap ada di Approval Center)
       if (lamaR) await c.query(`UPDATE approvals SET status = 'Dibatalkan', decided_at = $2, decided_by = $3, decision_note = 'PR diubah dan diajukan ulang', diubah = now() WHERE reference_id = $1 AND status = 'Menunggu'`, [lamaR.kode, hariIni(), user.nama]);
@@ -228,18 +251,32 @@ async function simpan(modul, body, user, id) {
         if (!it.unit) it.unit = rab.data.unit; if (!it.itemCode && rab.data.itemCode) it.itemCode = rab.data.itemCode; if (it.type === 'Jasa') { it.accountCode = rab.data.accountCode || it.accountCode; it.zahirAccountId = rab.data.zahirAccountId || it.zahirAccountId; } if (!it.zahirProductId && rab.data.zahirProductId) it.zahirProductId = rab.data.zahirProductId;
       }
       let over = await cekBudget(c, { projectCode: data.projectCode, rabDoc: data.rabDoc, items: data.items, kecuali: lamaR?.id });
-      // PR yang sedang menunggu / sudah disetujui lalu diubah: hanya kenaikan qty/nilai yang dihitung melebihi (mengurangi tidak pernah dianggap lebih)
-      if (lamaR && !['Ditolak', 'Draft'].includes(lama.status) && lama.projectCode === data.projectCode) over = naikSaja(over, data.items, itemsPR(lama));
-      if (over.length && set.strictBudget) throw bad('Permintaan diblokir, melebihi budget: ' + over.map(o => o.teks).join('; ') + '. Ajukan revisi budget dulu.');
-      const status = over.length ? 'Overbudget - Menunggu Approval' : 'Menunggu Approval';
+      // PR yang sedang menunggu / sudah disetujui lalu diubah: hanya kenaikan qty/nilai/harga yang dihitung melebihi (mengurangi tidak pernah dianggap lebih)
+      if (lamaR && !['Ditolak', 'Draft'].includes(lama.status) && lama.projectCode === data.projectCode) over = naikSaja(over, data.items, lamaIsi);
+      const overBlok = over.filter(o => o.jenis === 'qty' || o.jenis === 'proyek');
+      if (overBlok.length && set.strictBudget) throw bad('Permintaan diblokir, melebihi budget: ' + overBlok.map(o => o.teks).join('; ') + '. Ajukan revisi budget dulu.');
+      const overHarga = over.filter(o => o.jenis === 'harga' || o.jenis === 'nilai');
+      if ((overHarga.length || over.length) && overHarga.length && !data.overReason) throw bad('Harga material melebihi RAB. Isi kotak alasan mengapa harga melebihi RAB.');
+      const overNilaiOrQty = over.some(o => o.jenis !== 'harga');
+      const status = overNilaiOrQty ? 'Overbudget - Menunggu Approval' : 'Menunggu Approval';
       let pr;
-      if (lamaR) { pr = await ubahData(c, modul, lamaR.id, { ...data, status }); }
+      if (lamaR) { pr = await updatePR({ ...data, status }); }
       else { const ketik = String(body.docNo || '').trim(); const kode = !ketik || ketik === String(body.nomorSaran || '') ? await nomorBerikut(c, 'pr', data.requestDate) : ketik; pr = await tambah(c, 'procurement', { ...data, status, requestedBy: user.nama }, user.nama, kode); }
-      await tambah(c, 'approval', { docType: over.length ? 'Material Budget Override' : 'Purchase Request', referenceId: pr.kode, projectCode: data.projectCode, requester: user.nama,
-        amount: over.length ? nilaiLebih(over) : totalPR(data),
-        reason: over.length ? 'Melebihi budget: ' + over.map(o => o.teks).join('; ') + '. ' + (data.notes || '') : (data.notes || 'Purchase request ' + data.items.length + ' barang'), createdAt: hariIni(), status: 'Menunggu' }, user.nama);
-      pesan = over.length ? 'Overbudget (' + over.map(o => o.teks).join('; ') + '): pengajuan approval khusus dibuat.' : lamaR ? (isiBerubah && lama.status !== 'Ditolak' ? 'Isi PR berubah, jadi PR diajukan ulang untuk approval.' : 'Purchase request diajukan ulang untuk approval.') : 'Purchase request diajukan untuk approval.';
-      await catat(c, user.nama, lamaR ? (isiBerubah ? 'ubah & ajukan ulang' : 'ajukan ulang') : 'tambah', modul, pr.kode, pesan); await c.query('COMMIT'); return { row: pr, pesan };
+      const alasanAppr = [
+        over.length ? 'Peringatan RAB: ' + over.map(o => o.teks).join('; ') : '',
+        data.overReason ? 'Alasan: ' + data.overReason : '',
+        data.notes || '',
+      ].filter(Boolean).join(' · ') || ('Purchase request ' + data.items.length + ' barang');
+      await tambah(c, 'approval', { docType: overNilaiOrQty ? 'Material Budget Override' : 'Purchase Request', referenceId: pr.kode, projectCode: data.projectCode, requester: user.nama,
+        amount: overNilaiOrQty ? nilaiLebih(over) : totalPR(data),
+        reason: alasanAppr, createdAt: hariIni(), status: 'Menunggu' }, user.nama);
+      pesan = overNilaiOrQty
+        ? 'Peringatan overbudget (' + over.map(o => o.teks).join('; ') + '): pengajuan approval khusus dibuat.'
+        : overHarga.length
+          ? 'Peringatan harga di atas RAB dicatat dengan alasan. PR diajukan untuk approval.'
+          : lamaR ? (isiBerubah && lama.status !== 'Ditolak' ? 'Isi PR berubah, jadi PR diajukan ulang untuk approval.' : 'Purchase request diajukan ulang untuk approval.') : 'Purchase request diajukan untuk approval.';
+      await catat(c, user.nama, lamaR ? (isiBerubah ? 'ubah & ajukan ulang' : 'ajukan ulang') : 'tambah', modul, pr.kode, pesan + (data.overReason ? ' · Alasan: ' + data.overReason : ''));
+      await c.query('COMMIT'); return { row: pr, warning: overHarga.map(o => o.teks), pesan };
     }
     // proyek dari tender: satu tender hanya untuk satu proyek; tender ikut ditandai Won + kode proyeknya
     let tenderR = null;
@@ -254,8 +291,10 @@ async function simpan(modul, body, user, id) {
     if (lamaR) {
       if (modul === 'project' && lama.projectCode !== data.projectCode) data.projectCode = lama.projectCode;
       if (modul === 'project' && !String(body.alasan || '').trim()) throw bad('Alasan perubahan proyek wajib diisi.');
-      row = await ubahData(c, modul, lamaR.id, data); pesan = 'Data diperbarui.';
-      await catat(c, user.nama, 'ubah', modul, lamaR.kode, body.alasan ? 'Alasan: ' + String(body.alasan).slice(0, 500) : '');
+      if (modul === 'procurement') { row = await updatePR(data); }
+      else row = await ubahData(c, modul, lamaR.id, data);
+      pesan = 'Data diperbarui.';
+      await catat(c, user.nama, 'ubah', modul, row.kode, body.alasan ? 'Alasan: ' + String(body.alasan).slice(0, 500) : '');
     } else {
       if (modul === 'site' && !data.author) data.author = user.nama;
       row = await tambah(c, modul, data, user.nama, body[def.kode]); pesan = 'Data ditambahkan.';
@@ -335,8 +374,10 @@ const sidikBaris = items => JSON.stringify(items.map(i => [i.type === 'Jasa' ? '
 function naikSaja(over, items, lama) {
   const kunci = i => (i.type === 'Jasa' ? 'Jasa|' : 'Barang|') + i.material; const jml = (arr, f) => arr.reduce((m, i) => (m[kunci(i)] = (m[kunci(i)] || 0) + f(i), m), {});
   const qBaru = jml(items, i => N(i.requestQty)), qLama = jml(lama, i => N(i.requestQty)), vBaru = jml(items, nilaiBaris), vLama = jml(lama, nilaiBaris);
+  const pMax = arr => arr.reduce((m, i) => { const k = kunci(i); m[k] = Math.max(m[k] || 0, N(i.unitPrice)); return m; }, {});
+  const pBaru = pMax(items), pLama = pMax(lama);
   const tBaru = items.reduce((t, i) => t + nilaiBaris(i), 0), tLama = lama.reduce((t, i) => t + nilaiBaris(i), 0);
-  return over.filter(o => o.jenis === 'proyek' ? tBaru > tLama + 0.5 : Object.keys(qBaru).some(k => k.endsWith('|' + o.material) && (qBaru[k] > (qLama[k] || 0) + 1e-9 || vBaru[k] > (vLama[k] || 0) + 0.5)));
+  return over.filter(o => o.jenis === 'proyek' ? tBaru > tLama + 0.5 : Object.keys(qBaru).some(k => k.endsWith('|' + o.material) && (qBaru[k] > (qLama[k] || 0) + 1e-9 || vBaru[k] > (vLama[k] || 0) + 0.5 || (o.jenis === 'harga' && pBaru[k] > (pLama[k] || 0) + 0.5))));
 }
 const committed = async (c, prData, items, tanda) => { for (const it of items) { const rab = await rabUntuk(c, prData.projectCode, it, prData.rabDoc); if (rab) await ubahData(c, 'rab', rab.id, { ...rab.data, committedQty: Math.max(0, N(rab.data.committedQty) + tanda * N(it.requestQty)) }); } };
 // PO terbit: committed qty RAB bertambah per baris PO. Baris PR asli tetap di purchase_request_items (dipulihkan bila PO dihapus).
@@ -350,26 +391,32 @@ async function terbitkanPO(id, user, kirim, po = {}) {
     if (pr.data.status !== 'Approved') throw bad('PO hanya bisa diterbitkan untuk PR yang sudah disetujui.');
     const items = await susunItemsPO(c, pr.data, po);
     const tglPO = /^\d{4}-\d{2}-\d{2}$/.test(po.poDate || '') ? po.poDate : hariIni();
-    const dataPO = { ...pr.data, items, prItems: pr.data.prItems || itemsPR(pr.data), poDate: tglPO, vendor: String(po.vendor || pr.data.vendor).trim().slice(0, 300), warehouse: String(po.warehouse ?? pr.data.warehouse ?? '').trim().slice(0, 120), poNotes: String(po.notes || '').slice(0, 2000),
+    const dataPO = { ...pr.data, items, prItems: pr.data.prItems || itemsPR(pr.data), poDate: tglPO, vendor: String(po.vendor || pr.data.vendor).trim().slice(0, 300), warehouse: String(po.warehouse ?? pr.data.warehouse ?? '').trim().slice(0, 120), poNotes: String(po.notes || '').slice(0, 2000), overReason: String(po.overReason || pr.data.overReason || '').trim().slice(0, 500),
       zahirVendorId: po.zahirVendorId != null ? String(po.zahirVendorId) : pr.data.zahirVendorId, zahirWarehouseId: po.zahirWarehouseId != null ? String(po.zahirWarehouseId) : pr.data.zahirWarehouseId, ...peminta(po, pr.data) };
     if (!dataPO.vendor) throw bad('Pemasok wajib diisi.');
     const ketik = String(po.poNumber || '').trim().slice(0, 60); const nomor = !ketik || ketik === String(po.nomorSaran || '') ? await nomorBerikut(c, 'po', po.poDate) : ketik;
     if ((await c.query(`SELECT 1 FROM purchase_orders WHERE pr_id <> $1 AND (po_number = $2 OR zahir_po_number = $2)`, [pr.id, nomor])).rowCount) throw bad(`Nomor PO ${nomor} sudah dipakai. Isi nomor lain.`, 409);
-    // kunci budget: cek ulang bila baris/qty PO berbeda dari PR yang disetujui, atau nilainya naik
+    // kunci budget: cek ulang bila baris/qty/harga PO berbeda dari PR yang disetujui, atau nilainya naik
     let lebihTeks = '';
-    if (sidikBaris(items) !== sidikBaris(itemsPR(pr.data)) || totalPR(dataPO) > totalPR(pr.data) + 0.5) lebihTeks = tanganiLebihPO(naikSaja(await cekBudget(c, { projectCode: pr.data.projectCode, rabDoc: pr.data.rabDoc, items, kecuali: pr.id }), items, itemsPR(pr.data)), await pengaturan(c), po);
+    const cekOverPO = await cekBudget(c, { projectCode: pr.data.projectCode, rabDoc: pr.data.rabDoc, items, kecuali: pr.id });
+    if (cekOverPO.length) {
+      const overPO = sidikBaris(items) !== sidikBaris(itemsPR(pr.data)) || totalPR(dataPO) > totalPR(pr.data) + 0.5
+        ? naikSaja(cekOverPO, items, itemsPR(pr.data))
+        : cekOverPO.filter(o => o.jenis === 'harga');
+      if (overPO.length) lebihTeks = tanganiLebihPO(overPO, await pengaturan(c), dataPO);
+    }
     let z = null;
     if (kirim) { z = await kirim(dataPO, pr.kode, nomor); }   // gagal → lempar error, PR tetap Approved (tidak ada yang berubah)
     await committed(c, pr.data, items, +1);
     const data = { ...dataPO, status: 'PO Issued', poNumber: z?.number || nomor, zahirPoNumber: z?.number || '', zahirPoId: z?.id || '', poBy: user.nama };
     const biaya = await tambah(c, 'cost', { projectCode: pr.data.projectCode, costCode: 'MAT', description: `Komitmen PO ${data.poNumber} — ${items.map(i => i.material).join(', ').slice(0, 200)}`, costType: 'Commitment', amount: Math.round(totalPR(data) * 100) / 100, date: tglPO, status: 'Posted', source: z ? 'PO Zahir' : 'CMS' }, user.nama);
     await repo.upsertPO(c, pr.id, { ...data, poCostKode: biaya.kode, zahirPoEp: z?.ep || '' }, items, true);
-    await catat(c, user.nama, z ? 'kirim PO ke Zahir' : 'terbitkan PO', 'procurement', pr.kode, (z ? `Zahir: ${z.number || z.id || ''}` : 'PO lokal ' + data.poNumber) + (lebihTeks ? ' · DISETUJUI MELEBIHI BUDGET: ' + lebihTeks : ''));
-    await c.query('COMMIT'); return { poNumber: data.poNumber, zahir: z };
+    await catat(c, user.nama, z ? 'kirim PO ke Zahir' : 'terbitkan PO', 'procurement', pr.kode, (z ? `Zahir: ${z.number || z.id || ''}` : 'PO lokal ' + data.poNumber) + (lebihTeks ? ' · PERINGATAN RAB: ' + lebihTeks : '') + (dataPO.overReason ? ' · Alasan: ' + dataPO.overReason : ''));
+    await c.query('COMMIT'); return { poNumber: data.poNumber, zahir: z, warning: lebihTeks || '' };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-// ubah PO yang sudah terbit: pemasok, gudang, tanggal, nomor, keterangan, harga & diskon per baris (qty tetap). kirim() = PUT ke Zahir bila PO ada di Zahir.
+// ubah PO yang sudah terbit: pemasok, gudang, tanggal, nomor, keterangan, baris, qty, harga & diskon. kirim() = PUT ke Zahir bila PO ada di Zahir.
 async function ubahPO(id, user, kirim, po = {}, alasan = '') {
   const c = await db.connect();
   try {
@@ -379,18 +426,25 @@ async function ubahPO(id, user, kirim, po = {}, alasan = '') {
     const nomor = String(po.poNumber || '').trim().slice(0, 60) || pr.data.poNumber;
     if ((await c.query(`SELECT 1 FROM purchase_orders WHERE pr_id <> $1 AND (po_number = $2 OR zahir_po_number = $2)`, [pr.id, nomor])).rowCount) throw bad(`Nomor PO ${nomor} sudah dipakai. Isi nomor lain.`, 409);
     const data = { ...pr.data, items, poNumber: nomor, poDate: /^\d{4}-\d{2}-\d{2}$/.test(po.poDate || '') ? po.poDate : pr.data.poDate, vendor: String(po.vendor || pr.data.vendor).trim().slice(0, 300), warehouse: String(po.warehouse ?? pr.data.warehouse ?? '').trim().slice(0, 120), poNotes: String(po.notes ?? pr.data.poNotes ?? '').slice(0, 2000),
+      overReason: String(po.overReason ?? pr.data.poOverReason ?? '').trim().slice(0, 500),
       zahirVendorId: po.zahirVendorId != null ? String(po.zahirVendorId) : pr.data.zahirVendorId, zahirWarehouseId: po.zahirWarehouseId != null ? String(po.zahirWarehouseId) : pr.data.zahirWarehouseId, ...peminta(po, pr.data) };
     if (!data.vendor) throw bad('Pemasok wajib diisi.');
     // committed baris lama dilepas dulu, baris baru dicek terhadap sisa RAB, lalu dipasang lagi
     await committed(c, pr.data, itemsPR(pr.data), -1);
     let lebihTeks = '';
-    if (sidikBaris(items) !== sidikBaris(itemsPR(pr.data)) || totalPR(data) > totalPR(pr.data) + 0.5) lebihTeks = tanganiLebihPO(naikSaja(await cekBudget(c, { projectCode: pr.data.projectCode, rabDoc: pr.data.rabDoc, items, kecuali: pr.id }), items, itemsPR(pr.data)), await pengaturan(c), po);
+    const cekOverPO = await cekBudget(c, { projectCode: pr.data.projectCode, rabDoc: pr.data.rabDoc, items, kecuali: pr.id });
+    if (cekOverPO.length) {
+      const overPO = sidikBaris(items) !== sidikBaris(itemsPR(pr.data)) || totalPR(data) > totalPR(pr.data) + 0.5
+        ? naikSaja(cekOverPO, items, itemsPR(pr.data))
+        : cekOverPO.filter(o => o.jenis === 'harga');
+      if (overPO.length) lebihTeks = tanganiLebihPO(overPO, await pengaturan(c), data);
+    }
     await committed(c, pr.data, items, +1);
     if (kirim) { const z = await kirim(data, pr.kode, nomor); if (z?.number) { data.zahirPoNumber = z.number; data.poNumber = z.number; } }
     await repo.upsertPO(c, pr.id, data, items, false);
     if (data.poCostKode) { const cr = await cariKode(c, 'cost', data.poCostKode, true); if (cr) await ubahData(c, 'cost', cr.id, { ...cr.data, amount: Math.round(totalPR(data) * 100) / 100, date: data.poDate, description: `Komitmen PO ${data.poNumber} — ${items.map(i => i.material).join(', ').slice(0, 200)}` }); }
-    await catat(c, user.nama, kirim ? 'perbarui PO di Zahir' : 'ubah PO', 'procurement', pr.kode, `${data.poNumber} · alasan: ${alasan}` + (lebihTeks ? ' · DISETUJUI MELEBIHI BUDGET: ' + lebihTeks : ''));
-    await c.query('COMMIT'); return { poNumber: data.poNumber, pesan: `PO ${data.poNumber} diperbarui${kirim ? ' di CMS dan Zahir' : ''}.` };
+    await catat(c, user.nama, kirim ? 'perbarui PO di Zahir' : 'ubah PO', 'procurement', pr.kode, `${data.poNumber} · alasan: ${alasan}` + (lebihTeks ? ' · PERINGATAN RAB: ' + lebihTeks : '') + (data.overReason ? ' · Alasan harga > RAB: ' + data.overReason : ''));
+    await c.query('COMMIT'); return { poNumber: data.poNumber, warning: lebihTeks || '', pesan: `PO ${data.poNumber} diperbarui${kirim ? ' di CMS dan Zahir' : ''}.` };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
@@ -528,6 +582,7 @@ const DEPS_LAPORAN = {
   budget: ['project', 'rab', 'procurement'],
   cost: ['project', 'cost'],
   profit: ['project', 'cost'],
+  receipt: ['project'],
   procurement: ['project', 'procurement'],
   tender: ['tender'],
   rab: ['project', 'rab', 'procurement'],
@@ -539,11 +594,38 @@ async function laporan(jenis) {
     if (!DEPS_LAPORAN[jenis] && !def) throw bad('Laporan tidak dikenal.', 404);
     const mods = DEPS_LAPORAN[jenis] || ['project', jenis, ...(jenis === 'project' ? ['progress'] : [])];
     const all = await ambilModul(c, mods), set = await pengaturan(c);
+    const receipts = ['cost', 'budget', 'receipt', 'profit'].includes(jenis) ? await repo.listPurchaseReceipts(c) : [];
     const nama = kode => (all.project.find(p => p.projectCode === kode) || {}).projectName || '';
-    if (jenis === 'budget') return hitung('rab', all.rab, all, set).map(r => { const m = metrik(r, all.procurement); return { Proyek: `${r.projectCode}${nama(r.projectCode) ? ' — ' + nama(r.projectCode) : ''}`, Material: r.material, Satuan: r.unit, 'Budget qty': r.budgetQty, Actual: m.actual, Committed: m.committed, Reserved: m.reserved, 'PR tertahan': m.requested, Sisa: m.available, 'Terpakai %': Math.round(m.utilized * 10) / 10, 'Nilai budget': m.budgetAmount, Status: r.status }; });
-    if (jenis === 'cost') return all.project.map(p => { const b = all.cost.filter(x => x.projectCode === p.projectCode && x.status !== 'Cancelled'); const s = t => b.filter(x => x.costType === t).reduce((a, x) => a + N(x.amount), 0); return { Proyek: `${p.projectCode} — ${p.projectName}`, Budget: N(p.budget), Actual: s('Actual'), Commitment: s('Commitment'), Accrual: s('Accrual'), Total: s('Actual') + s('Commitment') + s('Accrual'), 'Sisa budget': N(p.budget) - s('Actual') - s('Commitment') - s('Accrual') }; });
-    if (jenis === 'profit') return all.project.map(p => { const biaya = all.cost.filter(x => x.projectCode === p.projectCode && x.status !== 'Cancelled' && x.costType !== 'Commitment').reduce((a, x) => a + N(x.amount), 0); const kontrak = N(p.contractValue); return { Proyek: `${p.projectCode} — ${p.projectName}`, Pelanggan: p.customer, 'Nilai kontrak': kontrak, 'Biaya (actual + accrual)': biaya, 'Laba kotor': kontrak - biaya, 'Margin %': kontrak ? Math.round((kontrak - biaya) / kontrak * 1000) / 10 : 0 }; });
     const label = kode => kode ? `${kode}${nama(kode) ? ' — ' + nama(kode) : ''}` : '';
+    if (jenis === 'receipt') return receipts.map(r => ({
+      Tanggal: r.receiptDate || '', 'No. Receipt': r.receiptNumber || r.kode, Proyek: label(r.projectCode), Pemasok: r.vendor || '',
+      Gudang: r.warehouse || '', 'Kode barang': r.itemCode || '', Material: r.material || '', Qty: r.qty, Satuan: r.unit || '', Harga: r.unitPrice, Nilai: r.amount, Status: r.status || 'Posted',
+    }));
+    const cocokRec = (r, rab) => (!rab.projectCode || r.projectCode === rab.projectCode) && (
+      (rab.zahirProductId && r.zahirProductId === rab.zahirProductId) ||
+      (rab.itemCode && r.itemCode && r.itemCode.toLowerCase() === rab.itemCode.toLowerCase()) ||
+      String(r.material || '').toLowerCase() === String(rab.material || '').toLowerCase()
+    );
+    if (jenis === 'budget') return hitung('rab', all.rab, all, set).map(r => {
+      const m = metrik(r, all.procurement);
+      const recs = receipts.filter(x => cocokRec(x, r));
+      const recQty = recs.reduce((a, x) => a + N(x.qty), 0), recNilai = Math.round(recs.reduce((a, x) => a + N(x.amount), 0) * 100) / 100;
+      return { Proyek: `${r.projectCode}${nama(r.projectCode) ? ' — ' + nama(r.projectCode) : ''}`, Material: r.material, Satuan: r.unit, 'Budget qty': r.budgetQty, Actual: m.actual, 'Receipt qty': recQty, 'Actual Receipt': recNilai, Committed: m.committed, Reserved: m.reserved, 'PR tertahan': m.requested, Sisa: m.available, 'Terpakai %': Math.round(m.utilized * 10) / 10, 'Nilai budget': m.budgetAmount, Status: r.status };
+    });
+    if (jenis === 'cost') return all.project.map(p => {
+      const b = all.cost.filter(x => x.projectCode === p.projectCode && x.status !== 'Cancelled');
+      const s = t => b.filter(x => x.costType === t).reduce((a, x) => a + N(x.amount), 0);
+      const rec = Math.round(receipts.filter(x => x.projectCode === p.projectCode).reduce((a, x) => a + N(x.amount), 0) * 100) / 100;
+      const actual = s('Actual') || rec;
+      return { Proyek: `${p.projectCode} — ${p.projectName}`, Budget: N(p.budget), Actual: s('Actual'), 'Actual Receipt': rec, Commitment: s('Commitment'), Accrual: s('Accrual'), Total: actual + s('Commitment') + s('Accrual'), 'Sisa budget': N(p.budget) - actual - s('Commitment') - s('Accrual') };
+    });
+    if (jenis === 'profit') return all.project.map(p => {
+      const biayaCost = all.cost.filter(x => x.projectCode === p.projectCode && x.status !== 'Cancelled' && x.costType !== 'Commitment').reduce((a, x) => a + N(x.amount), 0);
+      const rec = Math.round(receipts.filter(x => x.projectCode === p.projectCode).reduce((a, x) => a + N(x.amount), 0) * 100) / 100;
+      const biaya = biayaCost || rec;
+      const kontrak = N(p.contractValue);
+      return { Proyek: `${p.projectCode} — ${p.projectName}`, Pelanggan: p.customer, 'Nilai kontrak': kontrak, 'Actual Receipt': rec, 'Biaya (actual + accrual)': biaya, 'Laba kotor': kontrak - biaya, 'Margin %': kontrak ? Math.round((kontrak - biaya) / kontrak * 1000) / 10 : 0 };
+    });
     if (jenis === 'procurement') return hitung('procurement', all.procurement, all, set).map(r => ({ Tanggal: r.requestDate || '', 'No. PR': r.kode, RAB: r.rabDoc || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '', Barang: r.material || '', Baris: r.itemCount, Total: Math.round(totalPR(r) * 100) / 100, 'No. PO': r.poNumber || '', 'Tanggal PO': r.poDate || '', 'PO di Zahir': r.zahirPoNumber ? 'Ya' : r.poNumber ? 'Tidak' : '', Status: r.status || '' }));
     if (jenis === 'tender') return all.tender.map(r => ({ 'No. tender': r.kode, 'Nama proyek': r.projectName || '', Pelanggan: r.customer || '', Jenis: r.projectType || '', 'Anggaran pendapatan': N(r.estimatedValue), 'Estimasi biaya': N(r.estimatedCost), 'Estimasi margin': N(r.estimatedValue) - N(r.estimatedCost), Deadline: r.deadline || '', Status: r.status || '', Proyek: r.projectCode || '' }));
     return hitung(jenis, all[jenis] || [], all, set).map(r => { const o = {}; for (const k of def.columns) o[def.labels[k] || k] = k === 'projectCode' && r[k] ? `${r[k]}${nama(r[k]) ? ' — ' + nama(r[k]) : ''}` : r[k] ?? ''; return o; });
@@ -554,7 +636,7 @@ async function laporan(jenis) {
 const pakai = (r, prs) => { const m = metrik(r, prs); return m.actual + m.committed + m.reserved + m.requested; };
 function bersihkanBarisRab(raw, set) {
   const arr = (Array.isArray(raw) ? raw : []).filter(i => i && String(i.material || '').trim());
-  if (!arr.length) throw bad('Isi minimal satu baris RAB.'); if (arr.length > 300) throw bad('Maksimal 300 baris per dokumen RAB.');
+  if (!arr.length) throw bad('Isi minimal satu baris RAB.'); if (arr.length > 2000) throw bad('Maksimal 2000 baris per dokumen RAB.');
   const kunci = new Set();
   return arr.map((i, n) => {
     const type = i.type === 'Jasa' ? 'Jasa' : 'Barang';

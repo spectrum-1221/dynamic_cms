@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const L = require('../logika');
 const LAP = require('../laporan');
 const repo = require('../repo');
+const RULES = require('../public/rules');
 const { plainLan, isPrivateAddr, isLoopbackAddr, MASTER } = require('../server');
 
 describe('logika.js — penomoran dokumen', () => {
@@ -216,5 +217,49 @@ describe('repo.js — skema tabel master & modul terpisah', () => {
   it('masterCounts mendukung object client dengan query() tanpa error', async () => {
     const fakeClient = { query: async () => ({ rows: [{ j: 'barang', n: 3 }, { j: 'gudang', n: 0 }] }) };
     assert.deepEqual(await repo.masterCounts(fakeClient), { barang: 3 });
+  });
+});
+
+describe('rules.js — hak akses Zahir Online & laporan Purchase Receipt', () => {
+  it('normAturan dan punya menegakkan role Purchasing, Finance, Viewer, serta Pemilik', () => {
+    const pemilik = RULES.normAturan(null, true);
+    assert.equal(RULES.punya(pemilik, 'settings', 'ubah'), true);
+
+    const pur = RULES.normAturan({ role: 'Purchasing', modul: RULES.roleMod('Purchasing'), jenis: [] }, false);
+    assert.equal(RULES.punya(pur, 'procurement', 'ubah'), true);
+    assert.equal(RULES.punya(pur, 'po', 'proses'), true);
+    assert.equal(RULES.punya(pur, 'settings', 'ubah'), false);
+
+    const vw = RULES.normAturan({ role: 'Viewer', modul: RULES.roleMod('Viewer'), jenis: [] }, false);
+    assert.equal(RULES.punya(vw, 'reports', 'lihat'), true);
+    assert.equal(RULES.punya(vw, 'procurement', 'tambah'), false);
+
+    const custom = RULES.bersihAturan({ role: 'Custom', modul: { cost: { lihat: true, proses: true } }, jenis: ['Purchase Request'], batas: 5000000 });
+    assert.equal(custom.modul.cost.proses, true);
+    assert.equal(custom.modul.approval.proses, true);
+    assert.equal(custom.batas, 5000000);
+  });
+
+  it('laporan.js menormalkan payload Purchase Receipt beserta gudang dan nilai actual', () => {
+    const rows = LAP.seragam(LAP.pecah({
+      number: 'GR-001',
+      date: '2026-12-10',
+      supplier: { name: 'PT Bahan Jaya' },
+      warehouse: { name: 'Gudang Proyek' },
+      project: { id: 'zp1', code: 'PRJ-01', name: 'Gedung A' },
+      line_items: [{ product: { id: 'pr1', code: 'SMN-50', name: 'Semen' }, quantity: 10, unit_price: 70000, subtotal: 700000 }],
+    }), {});
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].nomor, 'GR-001');
+    assert.equal(rows[0].gudang, 'Gudang Proyek');
+    assert.equal(rows[0].nilai, 700000);
+  });
+
+  it('naikSaja tetap mempertahankan peringatan harga saat harga satuan naik', () => {
+    const over = [{ jenis: 'harga', material: 'Semen', teks: 'harga naik' }];
+    const kept = L.naikSaja(over, [{ type: 'Barang', material: 'Semen', requestQty: 5, unitPrice: 75000 }], [{ type: 'Barang', material: 'Semen', requestQty: 5, unitPrice: 65000 }]);
+    assert.equal(kept.length, 1);
+    const same = L.naikSaja(over, [{ type: 'Barang', material: 'Semen', requestQty: 5, unitPrice: 65000 }], [{ type: 'Barang', material: 'Semen', requestQty: 5, unitPrice: 65000 }]);
+    assert.equal(same.length, 0);
   });
 });

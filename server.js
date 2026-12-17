@@ -462,29 +462,38 @@ app.delete('/api/pengguna/:id', wrap(async (req, res) => {
 const L = require('./logika');
 const repo = require('./repo');
 const LAP = require('./laporan');
+const RULES = require('./public/rules');
+const ExcelJS = require('exceljs');
 const { MODUL, LAPORAN } = require('./public/modul');
 const siapa = req => ({ nama: req.sesi.nama || req.sesi.username, username: req.sesi.username, id: req.sesi.pengguna_id });
 
-// ---- pengguna data CMS & hak approval per pengguna ----
-// Pemilik data CMS (pembuatnya) bisa menyetujui semua jenis tanpa batas dan mengelola pengguna.
-// Anggota: hanya jenis approval yang dicentang pemilik, dengan batas nilai opsional (0 = tanpa batas). Disimpan di pengaturan data: k = 'approver'.
+// ---- pengguna data CMS & rules hak akses per modul ala Zahir Online ----
+// Pemilik data CMS (pembuatnya) punya hak Administrator penuh. Anggota mengikuti role preset & matriks modul dari pengaturan k = 'approver'.
 const JENIS_APPROVAL = MODUL.approval.fields.find(f => f[0] === 'docType')[4];
 const pemilikData = req => req.sesi.ruang_pemilik === req.sesi.pengguna_id || (req.sesi.ruang_pemilik == null && req.sesi.peran === 'admin');
 async function aturApproval() { const r = (await db.q(`SELECT v FROM pengaturan WHERE k = 'approver'`)).rows[0]; return r ? r.v : {}; }
 async function hakApproval(req) {
-  if (pemilikData(req)) return { semua: true, jenis: JENIS_APPROVAL, batas: 0 };
-  const h = (await aturApproval())[req.sesi.pengguna_id] || {};
-  return { semua: false, jenis: (h.jenis || []).filter(j => JENIS_APPROVAL.includes(j)), batas: N(h.batas) };
+  if (pemilikData(req)) return RULES.normAturan(null, true, JENIS_APPROVAL);
+  return RULES.normAturan((await aturApproval())[req.sesi.pengguna_id], false, JENIS_APPROVAL);
+}
+async function cekAkses(req, modul, aksi = 'lihat') {
+  const h = await hakApproval(req);
+  if (!RULES.punya(h, modul, aksi)) {
+    const mNama = (RULES.ATURAN_MODUL.find(x => x[0] === modul) || [])[1] || modul;
+    const aNama = RULES.AKSI_LABEL[aksi] || aksi;
+    throw bad(`Akses ditolak: peran "${h.role}" tidak punya izin "${aNama}" pada modul ${mNama}.`, 403);
+  }
+  return h;
 }
 const needPemilik = req => { if (!pemilikData(req)) throw bad('Hanya pemilik data CMS ini yang boleh mengelola pengguna.', 403); };
 app.get('/api/tim', wrap(async (req, res) => {
   const rid = req.sesi.ruang_id, atur = await aturApproval();
   const pem = (await db.pool.query(`SELECT p.id, p.username, p.nama FROM ruang r JOIN pengguna p ON p.id = r.dibuat_oleh WHERE r.id = $1`, [rid])).rows[0] || null;
   const ang = (await db.pool.query(`SELECT p.id, p.username, p.nama, p.aktif, a.dibuat_di_sini, a.ditambah FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 ORDER BY a.ditambah, p.id`, [rid])).rows
-    .map(x => ({ ...x, approval: { jenis: ((atur[x.id] || {}).jenis || []).filter(j => JENIS_APPROVAL.includes(j)), batas: N((atur[x.id] || {}).batas) } }));
-  res.json({ pemilik: pem, anggota: ang, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL });
+    .map(x => ({ ...x, approval: RULES.normAturan(atur[x.id], false, JENIS_APPROVAL) }));
+  res.json({ pemilik: pem, anggota: ang, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL, modulMeta: RULES.ATURAN_MODUL, aksiLabel: RULES.AKSI_LABEL, presets: RULES.PRESET_ROLE });
 }));
-const bersihHak = b => ({ jenis: (Array.isArray(b?.jenis) ? b.jenis : []).filter(j => JENIS_APPROVAL.includes(j)), batas: Math.max(0, Number(b?.batas) || 0) });
+const bersihHak = b => RULES.bersihAturan(b, JENIS_APPROVAL);
 async function simpanHak(id, hak) { const atur = await aturApproval(); atur[id] = hak; await db.q(`INSERT INTO pengaturan (k, v) VALUES ('approver', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [atur]); }
 app.post('/api/tim', wrap(async (req, res) => {
   needPemilik(req); const b = req.body || {}, rid = req.sesi.ruang_id;
@@ -526,13 +535,14 @@ const N = L.N;
 
 app.get('/api/boot', wrap(async (req, res) => {
   const set = await L.pengaturan(db);
-  const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
+  const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
   const master = await repo.masterCounts(db);
   const menunggu = (await db.q(`SELECT count(*)::int AS n FROM approvals WHERE status = 'Menunggu'`)).rows[0].n;
-  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
+  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
 }));
-app.get('/api/pengaturan', wrap(async (req, res) => res.json(await L.pengaturan(db))));
+app.get('/api/pengaturan', wrap(async (req, res) => { await cekAkses(req, 'settings', 'lihat'); res.json(await L.pengaturan(db)); }));
 app.put('/api/pengaturan', wrap(async (req, res) => {
+  await cekAkses(req, 'settings', 'ubah');
   const b = req.body || {}, cur = await L.pengaturan(db); const v = { ...cur };
   if (b.companyName != null) v.companyName = String(b.companyName).trim().slice(0, 120);
   if (b.currency != null) v.currency = ['IDR', 'USD'].includes(b.currency) ? b.currency : 'IDR';
@@ -548,16 +558,16 @@ app.put('/api/pengaturan', wrap(async (req, res) => {
 }));
 // nomor PR / PO berikutnya menurut pola di Pengaturan (diisi otomatis di form, bisa diganti)
 app.get('/api/nomor/:jenis', wrap(async (req, res) => { if (!['pr', 'po'].includes(req.params.jenis)) throw bad('Jenis nomor tidak dikenal.', 404); const tgl = /^\d{4}-\d{2}-\d{2}$/.test(req.query.tgl || '') ? req.query.tgl : undefined; res.json({ nomor: await L.nomorBerikut(db, req.params.jenis, tgl) }); }));
-app.get('/api/m/:modul', wrap(async (req, res) => res.json(await cachedRead(req, `m:${req.params.modul}`, () => L.daftar(req.params.modul)))));
-app.post('/api/m/:modul', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req)))));
-app.put('/api/m/:modul/:id', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req), req.params.id))));
-app.delete('/api/m/:modul/:id', wrap(async (req, res) => { if (!MODUL[req.params.modul]) throw bad('Modul tidak dikenal.', 404); await L.hapus(req.params.modul, req.params.id, siapa(req)); res.json({ ok: true }); }));
-app.post('/api/approval/:id/putus', wrap(async (req, res) => res.json(await L.putuskan(req.params.id, req.body?.setuju === true, { ...siapa(req), hak: await hakApproval(req) }, req.body?.catatan))));
-app.post('/api/stok', wrap(async (req, res) => res.json(await L.gerakStok(req.body || {}, siapa(req)))));
-app.get('/api/dasbor', wrap(async (req, res) => { const p = String(req.query.proyek || '').slice(0, 60); res.json(await cachedRead(req, `dasbor:${p}`, () => L.dasbor(p))); }));
+app.get('/api/m/:modul', wrap(async (req, res) => { const m = req.params.modul === 'movement' ? 'inventory' : req.params.modul; await cekAkses(req, m, 'lihat'); res.json(await cachedRead(req, `m:${req.params.modul}`, () => L.daftar(req.params.modul))); }));
+app.post('/api/m/:modul', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => { await cekAkses(req, req.params.modul, 'tambah'); res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req))); }));
+app.put('/api/m/:modul/:id', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => { await cekAkses(req, req.params.modul, 'ubah'); res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req), req.params.id)); }));
+app.delete('/api/m/:modul/:id', wrap(async (req, res) => { if (!MODUL[req.params.modul]) throw bad('Modul tidak dikenal.', 404); await cekAkses(req, req.params.modul, 'hapus'); await L.hapus(req.params.modul, req.params.id, siapa(req)); res.json({ ok: true }); }));
+app.post('/api/approval/:id/putus', wrap(async (req, res) => { const hak = await cekAkses(req, 'approval', 'proses'); res.json(await L.putuskan(req.params.id, req.body?.setuju === true, { ...siapa(req), hak }, req.body?.catatan)); }));
+app.post('/api/stok', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'tambah'); res.json(await L.gerakStok(req.body || {}, siapa(req))); }));
+app.get('/api/dasbor', wrap(async (req, res) => { await cekAkses(req, 'dashboard', 'lihat'); const p = String(req.query.proyek || '').slice(0, 60); res.json(await cachedRead(req, `dasbor:${p}`, () => L.dasbor(p))); }));
 // ringkasan nilai budget proyek untuk form RAB / PR / PO (estimasi biaya, total RAB, komitmen PR + PO)
 app.get('/api/budget/:proyek', wrap(async (req, res) => res.json(await L.infoBudget(req.params.proyek, { kecualiPR: String(req.query.kecualiPR || ''), kecualiRab: String(req.query.kecualiRab || '') }))));
-app.get('/api/laporan/:jenis', wrap(async (req, res) => { if (!LAPORAN.some(x => x[0] === req.params.jenis)) throw bad('Laporan tidak dikenal.', 404); res.json(await cachedRead(req, `lap:${req.params.jenis}`, () => L.laporan(req.params.jenis))); }));
+app.get('/api/laporan/:jenis', wrap(async (req, res) => { await cekAkses(req, 'reports', 'lihat'); if (!LAPORAN.some(x => x[0] === req.params.jenis)) throw bad('Laporan tidak dikenal.', 404); res.json(await cachedRead(req, `lap:${req.params.jenis}`, () => L.laporan(req.params.jenis))); }));
 app.get('/api/jejak', wrap(async (req, res) => res.json((await db.q(`SELECT * FROM jejak ORDER BY waktu DESC, id DESC LIMIT $1`, [Math.min(500, Number(req.query.n) || 150)])).rows)));
 
 // ================= Integrasi Zahir =================
@@ -705,8 +715,13 @@ async function sinkronMaster(ctx, jenis, oleh) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-app.get('/api/zahir', wrap(async (req, res) => res.json({ ikatan: await ikatan(), sinkron: (await db.q(`SELECT v FROM pengaturan WHERE k = 'zahir_sinkron'`)).rows[0]?.v || {} })));
+app.get('/api/zahir', wrap(async (req, res) => {
+  const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron')`)).rows;
+  const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
+  res.json({ ikatan: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null });
+}));
 app.post('/api/zahir/hubungkan', zwrap(async (req, res) => {
+  await cekAkses(req, 'integrasi', 'proses');
   const b = req.body || {}; const nama = String(b.nama || '').trim().slice(0, 200); if (!b.company_id && !b.slug) throw bad('Pilih perusahaan Zahir.');
   const ik = { server: normServer(zsess(req).server), company_id: b.company_id ? String(b.company_id) : '', endpoint: b.endpoint && /^\/api\/v\d+\/[\w\/-]+$/.test(b.endpoint) ? b.endpoint : '', slug: String(b.slug || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').slice(0, 200), nama: nama || 'Perusahaan Zahir' };
   await bukaZahir(req, ik);   // pastikan perusahaan benar-benar bisa dibuka
@@ -715,8 +730,9 @@ app.post('/api/zahir/hubungkan', zwrap(async (req, res) => {
   await db.q(`INSERT INTO pengaturan (k, v) VALUES ('zahir', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [ik]);
   await L.catat(db, ik.oleh, 'hubungkan Zahir', 'zahir', null, ik.nama); res.json({ ok: true, ikatan: ik });
 }));
-app.delete('/api/zahir/hubungkan', wrap(async (req, res) => { await db.q(`DELETE FROM pengaturan WHERE k IN ('zahir','zahir_sinkron')`); await repo.clearAllMasters(db); await L.catat(db, siapa(req).nama, 'putuskan Zahir', 'zahir'); res.json({ ok: true }); }));
+app.delete('/api/zahir/hubungkan', wrap(async (req, res) => { await cekAkses(req, 'integrasi', 'proses'); await db.q(`DELETE FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron')`); await repo.clearAllMasters(db); await L.catat(db, siapa(req).nama, 'putuskan Zahir', 'zahir'); res.json({ ok: true }); }));
 app.post('/api/zahir/sinkron', zwrap(async (req, res) => {
+  await cekAkses(req, 'integrasi', 'proses');
   const minta = Array.isArray(req.body?.jenis) ? req.body.jenis : Object.keys(MASTER); const daftar = Object.keys(MASTER).filter(j => minta.includes(j));   // urutan MASTER: gudang & satuan sebelum barang if (!daftar.length) throw bad('Pilih data yang mau disinkronkan.');
   const ctx = await bukaZahir(req); const hasil = {}, galat = {};
   for (const j of daftar) { try { hasil[j] = await sinkronMaster(ctx, j, siapa(req).nama); } catch (e) { if (e.status === 401) throw Object.assign(e, { zahirLogin: true }); if (MASTER[j].opsional && /HTTP 404|not found/i.test(e.message)) { hasil[j] = 0; continue; } galat[j] = e.message; await L.catat(db, siapa(req).nama, 'sinkron ' + j, 'zahir', null, e.message, false); } }
@@ -731,6 +747,7 @@ app.post('/api/zahir/sinkron', zwrap(async (req, res) => {
 }));
 app.get('/api/zahir/master/:jenis', wrap(async (req, res) => { if (!MASTER[req.params.jenis]) throw bad('Jenis tidak dikenal.', 404); res.json(await repo.listMaster(db, req.params.jenis)); }));
 app.post('/api/zahir/cek', zwrap(async (req, res) => {
+  await cekAkses(req, 'integrasi', 'proses');
   const jenis = String(req.body?.jenis || ''); const d = MASTER[jenis];
   if (!d) throw bad('Jenis master tidak dikenal.', 404);
   const ctx = await bukaZahir(req); const eps = Array.isArray(d.ep) ? d.ep : [d.ep];
@@ -751,6 +768,7 @@ app.post('/api/zahir/cek', zwrap(async (req, res) => {
 }));
 // tambahkan proyek / barang Zahir terpilih ke CMS (yang sudah ada dilewati)
 app.post('/api/zahir/impor/:jenis', wrap(async (req, res) => {
+  await cekAkses(req, req.params.jenis === 'barang' ? 'inventory' : 'integrasi', 'proses');
   const jenis = req.params.jenis; if (jenis !== 'barang') throw bad('Jenis tidak dikenal.', 404);
   const zids = (Array.isArray(req.body?.zids) ? req.body.zids : []).map(String).slice(0, 2000); if (!zids.length) throw bad('Pilih minimal satu data.');
   const rows = (await db.q(`SELECT * FROM master_products WHERE zid = ANY($1)`, [zids])).rows.map(r => repo.mapMasterRow('barang', r)); const u = siapa(req); let n = 0, ada = 0;
@@ -832,26 +850,161 @@ async function kirimProyekZahir(ctx, kode, oleh, alasan = '') {
   return { zahirId: zid, baru, peringatan };
 }
 async function proyekSimpan(req, res) {
-  const keZ = req.body?.keZahir === true; const ctx = keZ ? await bukaZahir(req) : null;   // minta masuk Zahir dulu bila belum
+  await cekAkses(req, 'project', req.params.id ? 'ubah' : 'tambah');
+  const keZ = req.body?.keZahir === true;
+  if (keZ) await cekAkses(req, 'project', 'proses');
+  const ctx = keZ ? await bukaZahir(req) : null;   // minta masuk Zahir dulu bila belum
   if (keZ) await bodyProyek({ ...req.body, projectCode: req.body.projectCode || 'X' });     // cek pelanggan/manajer cocok sebelum menyimpan
   if (req.params.id && !String(req.body?.alasan || '').trim()) throw bad('Alasan perubahan proyek wajib diisi.');
   const out = await L.simpan('project', req.body || {}, siapa(req), req.params.id);
   if (keZ) { try { out.zahir = await kirimProyekZahir(ctx, out.row.kode, siapa(req).nama, String(req.body?.alasan || '').trim().slice(0, 500)); out.pesan = `Proyek disimpan dan ${out.zahir.baru ? 'dibuat' : 'diperbarui'} di Zahir.` + (out.zahir.peringatan ? ' ' + out.zahir.peringatan : ''); } catch (e) { if (e.zahirLogin) throw e; out.zahirGagal = e.message; out.pesan = 'Proyek disimpan di CMS, tetapi gagal dikirim ke Zahir: ' + e.message; } }
   res.json(out);
 }
-app.post('/api/m/tender/:id/status', wrap(async (req, res) => res.json(await L.statusTender(req.params.id, String(req.body?.status || ''), siapa(req)))));
+app.post('/api/m/tender/:id/status', wrap(async (req, res) => { await cekAkses(req, 'tender', 'ubah'); res.json(await L.statusTender(req.params.id, String(req.body?.status || ''), siapa(req))); }));
 app.post('/api/m/project', zwrap(proyekSimpan));
 app.put('/api/m/project/:id', zwrap(proyekSimpan));
 app.post('/api/m/project/:id/zahir', zwrap(async (req, res) => {
+  await cekAkses(req, 'project', 'proses');
   const ctx = await bukaZahir(req); const k = (await db.q(`SELECT kode FROM projects WHERE id = $1`, [Number(req.params.id) || 0])).rows[0]?.kode; if (!k) throw bad('Proyek tidak ditemukan.', 404);
   const z = await kirimProyekZahir(ctx, k, siapa(req).nama, String(req.body?.alasan || '').trim().slice(0, 500)); res.json({ ...z, pesan: `Proyek ${k} ${z.baru ? 'dibuat' : 'diperbarui'} di Zahir.` + (z.peringatan ? ' ' + z.peringatan : '') });
 }));
-// ---- dokumen RAB ----
-app.get('/api/rabdoc', wrap(async (req, res) => res.json(await cachedRead(req, 'rabdocs', () => L.rabDocs()))));
-app.get('/api/rabdoc/:kode', wrap(async (req, res) => res.json(await L.rabDoc(req.params.kode))));
-app.post('/api/rabdoc', wrap(async (req, res) => res.json(await L.simpanRabDoc(req.body || {}, siapa(req)))));
-app.put('/api/rabdoc/:kode', wrap(async (req, res) => res.json(await L.simpanRabDoc(req.body || {}, siapa(req), req.params.kode))));
-app.delete('/api/rabdoc/:kode', wrap(async (req, res) => { await L.hapusRabDoc(req.params.kode, siapa(req)); res.json({ ok: true }); }));
+// ---- dokumen RAB & Import Excel/CSV ----
+function parseCsvText(text) {
+  const s = String(text || '').replace(/^\uFEFF/, '');
+  const first = (s.split(/\r?\n/).find(l => l.trim()) || '');
+  const sep = (first.split(';').length > first.split(',').length) ? ';' : (first.split('\t').length > first.split(',').length ? '\t' : ',');
+  const rows = []; let row = [], val = '', q = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) { if (ch === '"' && s[i + 1] === '"') { val += '"'; i++; } else if (ch === '"') q = false; else val += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(val); val = ''; }
+    else if (ch === '\r' || ch === '\n') { if (ch === '\r' && s[i + 1] === '\n') i++; row.push(val); if (row.some(x => String(x).trim() !== '')) rows.push(row); row = []; val = ''; }
+    else val += ch;
+  }
+  row.push(val); if (row.some(x => String(x).trim() !== '')) rows.push(row);
+  return rows;
+}
+function cellVal(v) {
+  if (v == null) return '';
+  if (typeof v === 'object') {
+    if ('result' in v) return cellVal(v.result);
+    if (Array.isArray(v.richText)) return v.richText.map(x => x.text || '').join('');
+    if ('text' in v) return String(v.text || '');
+  }
+  return v;
+}
+app.get('/api/rabdoc', wrap(async (req, res) => { await cekAkses(req, 'rab', 'lihat'); res.json(await cachedRead(req, 'rabdocs', () => L.rabDocs())); }));
+app.get('/api/rabdoc/:kode', wrap(async (req, res) => { await cekAkses(req, 'rab', 'lihat'); res.json(await L.rabDoc(req.params.kode)); }));
+app.post('/api/rabdoc', wrap(async (req, res) => { await cekAkses(req, 'rab', 'tambah'); res.json(await L.simpanRabDoc(req.body || {}, siapa(req))); }));
+app.put('/api/rabdoc/:kode', wrap(async (req, res) => { await cekAkses(req, 'rab', 'ubah'); res.json(await L.simpanRabDoc(req.body || {}, siapa(req), req.params.kode)); }));
+app.delete('/api/rabdoc/:kode', wrap(async (req, res) => { await cekAkses(req, 'rab', 'hapus'); await L.hapusRabDoc(req.params.kode, siapa(req)); res.json({ ok: true }); }));
+app.get('/api/rab/template', wrap(async (req, res) => {
+  await cekAkses(req, 'rab', 'lihat');
+  const fmt = String(req.query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+  const headers = ['Jenis', 'Kode Barang / Akun', 'Nama Barang / Uraian Jasa', 'WBS / Pekerjaan', 'Qty', 'Satuan', 'Harga Satuan', 'Peringatan (%)'];
+  const contoh = [
+    ['Barang', 'MAT-001', 'Semen Portland 50kg', 'A.01 Struktur', 100, 'Zak', 65000, 80],
+    ['Jasa', '51010', 'Upah Pekerjaan Struktur', 'A.02 Struktur', 1, 'Pcs', 15000000, 80],
+  ];
+  if (fmt === 'csv') {
+    const csv = '\uFEFF' + [headers, ...contoh].map(r => r.map(v => /[;"\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v)).join(';')).join('\r\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="template-rab.csv"');
+    return res.send(csv);
+  }
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('RAB');
+  ws.addRow(headers);
+  ws.getRow(1).font = { bold: true };
+  for (const r of contoh) ws.addRow(r);
+  ws.columns = [{ width: 12 }, { width: 20 }, { width: 34 }, { width: 22 }, { width: 12 }, { width: 12 }, { width: 16 }, { width: 15 }];
+  const buf = await wb.xlsx.writeBuffer();
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="template-rab.xlsx"');
+  res.send(Buffer.from(buf));
+}));
+app.post('/api/rab/import', wrap(async (req, res) => {
+  await cekAkses(req, 'rab', 'proses');
+  const b = req.body || {}; const fname = String(b.filename || '').toLowerCase();
+  let grid = [];
+  if (b.contentBase64 && fname.endsWith('.xlsx')) {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(String(b.contentBase64), 'base64'));
+    const ws = wb.worksheets[0];
+    if (!ws) throw bad('File Excel tidak memiliki sheet data.');
+    ws.eachRow(r => {
+      const vals = r.values.slice(1).map(cellVal);
+      if (vals.some(v => String(v ?? '').trim() !== '')) grid.push(vals);
+    });
+  } else if (b.contentBase64 || b.text) {
+    const txt = b.text ? String(b.text) : Buffer.from(String(b.contentBase64), 'base64').toString('utf8');
+    grid = parseCsvText(txt);
+  } else throw bad('Unggah file .xlsx atau .csv terlebih dahulu.');
+  if (grid.length < 2) throw bad('File tidak berisi baris data di bawah judul kolom.');
+  const normH = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hIdx = grid.findIndex(r => r.some(c => /(nama|material|uraian|kode|qty|kuantitas|harga)/.test(normH(c))));
+  if (hIdx < 0 || hIdx + 1 >= grid.length) throw bad('Header kolom RAB tidak dikenali. Gunakan template Excel/CSV RAB.');
+  const hdr = grid[hIdx].map(normH);
+  const col = (...pats) => hdr.findIndex(h => pats.some(p => p.test(h)));
+  const iJenis = col(/^jenis$/, /^type$/);
+  const iKode = col(/^kode/, /^itemcode$/, /^accountcode$/, /^akun$/);
+  const iNama = col(/^nama/, /^material/, /^uraian/, /^deskrip/, /^itemname$/);
+  const iWbs = col(/^wbs/, /^pekerjaan/);
+  const iQty = col(/^qty/, /^kuantitas/, /^budgetqty/, /^volume/, /^jumlahqty/);
+  const iSat = col(/^satuan/, /^unit$/);
+  const iHarga = col(/^harga/, /^unitprice/, /^price/);
+  const iWarn = col(/^peringatan/, /^warning/);
+  if (iNama < 0 && iKode < 0) throw bad('Kolom "Nama Barang / Uraian Jasa" wajib ada.');
+  if (iQty < 0) throw bad('Kolom "Qty" wajib ada.');
+  const brg = await repo.listMaster(db, 'barang');
+  const akun = await repo.listMaster(db, 'akun');
+  const byBrgKode = new Map(brg.filter(x => x.kode).map(x => [x.kode.toLowerCase(), x]));
+  const byBrgNama = new Map(brg.map(x => [x.nama.toLowerCase(), x]));
+  const byAkunKode = new Map(akun.filter(x => !x.data.induk && x.kode).map(x => [x.kode.toLowerCase(), x]));
+  const byAkunNama = new Map(akun.filter(x => !x.data.induk).map(x => [x.nama.toLowerCase(), x]));
+  const rows = [], warnings = [];
+  for (let r = hIdx + 1; r < grid.length; r++) {
+    const row = grid[r]; const get = i => i >= 0 ? String(row[i] ?? '').trim() : '';
+    const rawJenis = get(iJenis), rawKode = get(iKode), rawNama = get(iNama);
+    if (!rawKode && !rawNama) continue;
+    const qty = LAP.angka(iQty >= 0 ? row[iQty] : 0);
+    if (!(qty > 0)) { warnings.push(`Baris ${r + 1}: qty "${get(iQty)}" tidak valid (> 0), dilewati.`); continue; }
+    const type = /^jasa|service/i.test(rawJenis) || (!rawJenis && byAkunKode.has(rawKode.toLowerCase())) ? 'Jasa' : 'Barang';
+    let itemCode = '', accountCode = '', accountName = '', zahirProductId = '', zahirAccountId = '';
+    let material = rawNama || rawKode;
+    let unit = get(iSat);
+    let unitPrice = LAP.angka(iHarga >= 0 ? row[iHarga] : 0);
+    const warnAt = LAP.angka(iWarn >= 0 ? row[iWarn] : 0);
+    if (type === 'Jasa') {
+      const a = byAkunKode.get(rawKode.toLowerCase()) || byAkunNama.get(rawNama.toLowerCase());
+      accountCode = a ? a.kode : rawKode;
+      accountName = a ? a.nama : '';
+      zahirAccountId = a ? a.zid : '';
+      if (!material && a) material = a.nama;
+      if (!unit) unit = 'Pcs';
+      if (!accountCode) warnings.push(`Baris ${r + 1} (${material}): kode akun jasa belum terisi/cocok.`);
+    } else {
+      const p = byBrgKode.get(rawKode.toLowerCase()) || byBrgNama.get(rawNama.toLowerCase());
+      itemCode = p ? p.kode : rawKode;
+      if (p) {
+        if (!rawNama) material = p.nama;
+        zahirProductId = p.zid;
+        if (!unit) unit = p.data.unit || '';
+        if (!(unitPrice > 0) && p.data.harga > 0) unitPrice = N(p.data.harga);
+      }
+      if (!unit) unit = 'Pcs';
+    }
+    rows.push({
+      type, itemCode, material: material.slice(0, 200), accountCode, accountName,
+      wbs: get(iWbs).slice(0, 120), budgetQty: qty, unit: unit.slice(0, 40),
+      unitPrice: Math.max(0, unitPrice), ...(warnAt > 0 ? { warningAt: warnAt } : {}),
+      zahirProductId, zahirAccountId,
+    });
+  }
+  if (!rows.length) throw bad(warnings[0] || 'Tidak ada baris RAB valid yang bisa diimpor.');
+  res.json({ rows, warnings: warnings.slice(0, 20), totalBaris: rows.length });
+}));
 // ---- kirim PO ke Zahir (pesanan pembelian) ----
 // BELUM TERVERIFIKASI: nama endpoint & bentuk body pesanan pembelian. Dicoba /api/v2/purchases_orders lalu /api/v2/purchase_orders; body mengikuti pola faktur pembelian (supplier, warehouse, project, line_items).
 const PO_EP = ['/api/v2/purchases_orders', '/api/v2/purchase_orders'];
@@ -901,16 +1054,22 @@ async function kirimPOZahir(ctx, pr, kode, nomor, ubah = false, alasan = '') {
   throw bad('Endpoint pesanan pembelian Zahir tidak ditemukan: ' + last, 502);
 }
 app.put('/api/m/procurement/:id/po', zwrap(async (req, res) => {
+  await cekAkses(req, 'po', 'ubah');
   const r0 = await repo.findById(db, 'procurement', req.params.id); if (!r0) throw bad('Dokumen tidak ditemukan.', 404);
   const alasan = String(req.body?.alasan || '').trim().slice(0, 500); if (!alasan) throw bad('Alasan perubahan wajib diisi.');
-  const diZahir = !!r0.data.zahirPoId; const ctx = diZahir ? await bukaZahir(req) : null;
+  const diZahir = !!r0.data.zahirPoId && req.body?.zahir !== false;
+  if (diZahir) await cekAkses(req, 'po', 'proses');
+  const ctx = diZahir ? await bukaZahir(req) : null;
   try { res.json(await L.ubahPO(req.params.id, siapa(req), diZahir ? (pr, kode, nomor) => kirimPOZahir(ctx, pr, kode, nomor, true, alasan) : null, req.body?.po || {}, alasan)); }
   catch (e) { if (diZahir && !e.zahirLogin) await L.catat(db, siapa(req).nama, 'perbarui PO di Zahir', 'procurement', r0.kode, e.message, false); throw e; }
 }));
 app.delete('/api/m/procurement/:id/po', zwrap(async (req, res) => {
+  await cekAkses(req, 'po', 'hapus');
   const r0 = await repo.findById(db, 'procurement', req.params.id); if (!r0) throw bad('Dokumen tidak ditemukan.', 404);
   const alasan = String(req.body?.alasan || '').trim().slice(0, 500); if (!alasan) throw bad('Alasan penghapusan wajib diisi.');
-  const diZahir = !!r0.data.zahirPoId && req.body?.keZahir !== false; const ctx = diZahir ? await bukaZahir(req) : null;
+  const diZahir = !!r0.data.zahirPoId && req.body?.keZahir !== false;
+  if (diZahir) await cekAkses(req, 'po', 'proses');
+  const ctx = diZahir ? await bukaZahir(req) : null;
   const hapus = diZahir ? async d => {
     const eps = d.zahirPoEp ? [d.zahirPoEp, ...PO_EP.filter(e => e !== d.zahirPoEp)] : PO_EP; let last = '';
     for (const ep of eps) {
@@ -928,8 +1087,9 @@ app.delete('/api/m/procurement/:id/po', zwrap(async (req, res) => {
   res.json(out);
 }));
 app.post('/api/m/procurement/:id/po', zwrap(async (req, res) => {
+  await cekAkses(req, 'po', 'tambah');
   const keZahir = req.body?.zahir !== false; let ctx = null;
-  if (keZahir) ctx = await bukaZahir(req);
+  if (keZahir) { await cekAkses(req, 'po', 'proses'); ctx = await bukaZahir(req); }
   try { res.json(await L.terbitkanPO(req.params.id, siapa(req), keZahir ? (pr, kode, nomor) => kirimPOZahir(ctx, pr, kode, nomor) : null, req.body?.po || {})); }
   catch (e) { if (keZahir && !e.zahirLogin && !e.lebihBudget && e.status !== 404) { const k = (await db.q(`SELECT kode FROM purchase_requests WHERE id = $1`, [Number(req.params.id) || 0])).rows[0]?.kode; await L.catat(db, siapa(req).nama, 'kirim PO ke Zahir', 'procurement', k, e.message, false); } throw e; }
 }));
@@ -957,7 +1117,7 @@ async function lapZahir(ctx, def, d1, d2) {
   return { mentah: out, ep, period };
 }
 // ---- Project Costing ----
-app.get('/api/costing/:proyek', wrap(async (req, res) => res.json(await cachedRead(req, `costing:${req.params.proyek}`, () => L.costing(req.params.proyek)))));
+app.get('/api/costing/:proyek', wrap(async (req, res) => { await cekAkses(req, 'cost', 'lihat'); res.json(await cachedRead(req, `costing:${req.params.proyek}`, () => L.costing(req.params.proyek))); }));
 // Actual dari buku besar Zahir: /api/v2/reports/general_ledger difilter project[code] = kode proyek CMS (= kode proyek di Zahir).
 // BELUM TERVERIFIKASI bentuk baris; dibaca longgar (akun, debit/kredit atau amount+sign, transaksi, barang). Yang diambil: akun biaya
 // (kode berawalan sesuai Pengaturan "akunBiaya", bawaan 5 dan 6) dan akun jasa yang dipakai di RAB. Nilai = debit − kredit.
@@ -974,6 +1134,7 @@ function normGL(x) {
     ket: x.description ?? x.transaction?.description ?? x.memo ?? x.note ?? '', produk: x.product?.code ?? x.item?.code ?? '', awal: x.is_beginning_balance === true || /saldo awal|beginning/i.test(String(x.description ?? x.type ?? '')) };
 }
 app.post('/api/costing/:proyek/tarik', zwrap(async (req, res) => {
+  await cekAkses(req, 'cost', 'proses');
   const kode = req.params.proyek; const pRow = await repo.findByKode(db, 'project', kode); if (!pRow) throw bad('Proyek tidak ditemukan.', 404);
   const p = pRow.data;
   // bawaan: dari 1 Januari tahun sebelum proyek mulai (uang muka/biaya awal sering sebelum tanggal mulai) s.d. hari ini; seluruh baris buku besar proyek diganti
@@ -1004,6 +1165,7 @@ app.post('/api/costing/:proyek/tarik', zwrap(async (req, res) => {
   res.json({ baris: n, total, dari: d1, sampai: d2, pesan: `Buku besar Zahir ditarik: ${n} baris biaya (${d1} s.d. ${d2}).` });
 }));
 app.post('/api/zahir/biaya', zwrap(async (req, res) => {
+  await cekAkses(req, 'cost', 'proses');
   const d1 = String(req.body?.dari || ''), d2 = String(req.body?.sampai || ''); if (!isDate(d1) || !isDate(d2) || d1 > d2) throw bad('Periode tidak valid.');
   const ctx = await bukaZahir(req); const { mentah, ep } = await lapZahir(ctx, LAP.LAPORAN.pembelian, d1, d2);
   const peta = {}; const rows = LAP.seragam(mentah.flatMap(r => LAP.pecah(r)), peta);
@@ -1022,6 +1184,69 @@ app.post('/api/zahir/biaya', zwrap(async (req, res) => {
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
   res.json({ baru, ubah, tanpaProyek: tanpa, faktur: new Set(rows.map(r => r.nomor)).size, ep, peta, contoh: req.body?.cek ? mentah.slice(0, 2) : undefined });
+}));
+app.post('/api/zahir/receipt', zwrap(async (req, res) => {
+  await cekAkses(req, 'reports', 'proses');
+  const ctx = await bukaZahir(req);
+  const d2 = isDate(req.body?.sampai) ? req.body.sampai : L.hariIni();
+  const d1 = isDate(req.body?.dari) ? req.body.dari : `${Number(d2.slice(0, 4)) - 1}-01-01`;
+  let mentah = [], ep = '';
+  try {
+    const rep = await lapZahir(ctx, LAP.LAPORAN.penerimaan, d1, d2);
+    mentah = rep.mentah; ep = rep.ep;
+  } catch (e) {
+    if (e.zahirLogin) throw e;
+    if (!/404|not found|tidak ditemukan/i.test(e.message)) throw e;
+    let lastErr = e.message;
+    for (const de of LAP.LAPORAN.penerimaan.directEp) {
+      try {
+        mentah = await zList(ctx, de, 60, { per_page: 200 });
+        ep = de; break;
+      } catch (e2) { if (e2.status === 401) throw Object.assign(e2, { zahirLogin: true }); lastErr = e2.message; }
+    }
+    if (!ep) throw bad('Endpoint Purchase Receipt Zahir tidak ditemukan: ' + lastErr, 502);
+  }
+  const peta = {};
+  const rows = LAP.seragam(mentah.flatMap(r => LAP.pecah(r)), peta).filter(r => !r.tanggal || (r.tanggal >= d1 && r.tanggal <= d2));
+  const proyek = (await db.q(`SELECT * FROM projects`)).rows.map(r => repo.toLegacyRow('project', repo.rowToDoc('project', r)));
+  const prod = await repo.listMaster(db, 'barang');
+  const cocokProyek = r => (proyek.find(p => r.zid_area && p.data.zahirId === r.zid_area) || proyek.find(p => r.kode_area && p.kode.toLowerCase() === r.kode_area.toLowerCase()) || proyek.find(p => r.nama_area && String(p.data.projectName || '').toLowerCase() === r.nama_area.toLowerCase()) || {}).kode || '';
+  const cocokBarang = r => prod.find(p => (r.product_id && p.zid === r.product_id) || (r.kode_produk && p.kode.toLowerCase() === r.kode_produk.toLowerCase()) || (r.nama_produk && p.nama.toLowerCase() === r.nama_produk.toLowerCase()));
+  const norm = rows.map((r, i) => {
+    const pk = cocokProyek(r), br = cocokBarang(r);
+    const no = r.nomor || r.tanggal || `PRCV-${i + 1}`;
+    const mat = r.nama_produk || r.keterangan || br?.nama || r.kode_produk || 'Penerimaan Pembelian';
+    return {
+      kode: `ZRC-${no}-${i + 1}`.slice(0, 120),
+      receiptNumber: no.slice(0, 120),
+      receiptDate: r.tanggal || d2,
+      projectCode: pk,
+      vendor: r.nama_pemasok.slice(0, 300),
+      warehouse: r.gudang.slice(0, 120),
+      itemCode: (r.kode_produk || br?.kode || '').slice(0, 80),
+      material: mat.slice(0, 200),
+      qty: N(r.qty),
+      unit: (r.satuan || br?.data?.unit || '').slice(0, 40),
+      unitPrice: N(r.harga),
+      amount: Math.round(N(r.nilai) * 100) / 100,
+      zahirProductId: (r.product_id || br?.zid || '').slice(0, 80),
+      zahirId: String(r.nomor || '').slice(0, 80),
+      status: r.status || 'Posted',
+    };
+  });
+  const totalNilai = Math.round(norm.reduce((s, r) => s + N(r.amount), 0) * 100) / 100;
+  const c = await db.connect(); let hasil = { baru: 0, ubah: 0 };
+  try {
+    await c.query('BEGIN');
+    if (!req.body?.dari) await c.query(`DELETE FROM zahir_purchase_receipts`);
+    else await c.query(`DELETE FROM zahir_purchase_receipts WHERE receipt_date BETWEEN $1 AND $2`, [d1, d2]);
+    hasil = await repo.upsertPurchaseReceipts(c, norm);
+    const sinkInfo = { waktu: new Date().toISOString(), dari: d1, sampai: d2, baris: norm.length, total: totalNilai, ep };
+    await c.query(`INSERT INTO pengaturan (k, v) VALUES ('receipt_sinkron', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [sinkInfo]);
+    await L.catat(c, siapa(req).nama, 'tarik purchase receipt Zahir', 'reports', null, `${d1} s.d. ${d2}: ${norm.length} baris, total ${Math.round(totalNilai)} (${ep})`);
+    await c.query('COMMIT');
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  res.json({ ...hasil, baris: norm.length, total: totalNilai, dari: d1, sampai: d2, ep, pesan: `Purchase Receipt Zahir ditarik: ${norm.length} baris (${d1} s.d. ${d2}).` });
 }));
 
 

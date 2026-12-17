@@ -9,6 +9,7 @@ const LAPORAN = {
   penjualan: { ep: '/api/v2/reports/sales_invoice_detail', query: { label_currency: 'Base Currency', display_currency: 'amount' }, period: ['daily', 'this-month', null] },
   pindah: { ep: '/api/v2/reports/inventory_transfer_detail', query: {}, period: ['daily', null] },
   pembelian: { ep: ['/api/v2/reports/purchases_invoice_detail', '/api/v2/reports/purchase_invoice_detail'], query: { label_currency: 'Base Currency', display_currency: 'amount' }, period: ['daily', 'this-month', null] },
+  penerimaan: { ep: ['/api/v2/reports/purchases_receipt_detail', '/api/v2/reports/purchase_receipt_detail', '/api/v2/reports/good_receipt_detail', '/api/v2/reports/goods_receipt_detail'], directEp: ['/api/v2/purchases_receipts', '/api/v2/purchase_receipts', '/api/v2/good_receipts', '/api/v2/goods_receipts'], query: { label_currency: 'Base Currency', display_currency: 'amount' }, period: ['daily', 'this-month', null] },
 };
 
 const normKunci = k => String(k).toLowerCase().replace(/__/g, '.');
@@ -70,7 +71,8 @@ const K = {
   qty: ['jumlah', 'jumlah.value', 'quantity', 'qty', 'quantity_origin', 'qty_origin', 'kuantitas'],
   harga: ['unit_price', 'price', 'harga', 'unit_price_origin'],
   diskon: ['discount.amount', 'discount_amount', 'diskon'],
-  nilai: ['amount', 'subtotal', 'sub_total', 'total', 'amount_origin', 'nilai', 'total_amount', 'line_total'],
+  nilai: ['amount', 'subtotal', 'sub_total', 'total', 'total_price', 'net_amount', 'amount_origin', 'nilai', 'total_amount', 'line_total'],
+  gudang: ['warehouse.name', 'warehouse_name', 'warehouse', 'induk.warehouse.name', 'induk.warehouse_name', 'induk.warehouse'],
   gudang_asal: ['origin_warehouse.name', 'from_warehouse.name', 'source_warehouse.name', 'warehouse_from.name', 'origin_warehouse_name', 'from_warehouse_name', 'origin_warehouse', 'from_warehouse', 'gudang_asal',
     'induk.origin_warehouse.name', 'induk.from_warehouse.name', 'induk.source_warehouse.name', 'induk.origin_warehouse_name', 'induk.from_warehouse_name'],
   gudang_tujuan: ['destination_warehouse.name', 'to_warehouse.name', 'target_warehouse.name', 'warehouse_to.name', 'destination_warehouse_name', 'to_warehouse_name', 'destination_warehouse', 'to_warehouse', 'gudang_tujuan',
@@ -107,7 +109,7 @@ function seragam(baris, peta) {
     for (const f of Object.keys(K)) { const x = cari(r, f); o[f] = x.v; if (x.k && !peta[f]) peta[f] = x.k; }
     o.tanggal = tgl10(o.tanggal); o.qty = angka(o.qty); o.harga = angka(o.harga); o.diskon = angka(o.diskon);
     o.nilai = isi(o.nilai) ? angka(o.nilai) : o.qty * o.harga - o.diskon;
-    for (const f of ['kode_area', 'zid_area', 'nama_pemasok', 'salesman_id', 'customer_id', 'product_id', 'nomor', 'status', 'kode_pelanggan', 'nama_pelanggan', 'nama_salesman', 'nama_area', 'nama_dept', 'kode_produk', 'nama_produk', 'kelompok', 'satuan', 'gudang_asal', 'gudang_tujuan', 'keterangan']) o[f] = String(o[f] ?? '').trim();
+    for (const f of ['kode_area', 'zid_area', 'nama_pemasok', 'salesman_id', 'customer_id', 'product_id', 'nomor', 'status', 'kode_pelanggan', 'nama_pelanggan', 'nama_salesman', 'nama_area', 'nama_dept', 'kode_produk', 'nama_produk', 'kelompok', 'satuan', 'gudang', 'gudang_asal', 'gudang_tujuan', 'keterangan']) o[f] = String(o[f] ?? '').trim();
     return o;
   }).filter(o => o.nomor || o.kode_produk || o.nama_produk);
 }

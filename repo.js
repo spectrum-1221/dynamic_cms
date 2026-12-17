@@ -161,7 +161,9 @@ async function attachProcurement(c, prs) {
       vendor: po ? po.vendor : r.vendor, warehouse: po ? po.warehouse : r.warehouse,
       requestDate: DSTR(r.request_date), neededDate: DSTR(r.needed_date),
       requester: po ? po.requester : r.requester, requestedBy: r.requested_by || '',
-      notes: r.notes || '', status: r.status,
+      notes: r.notes || '', overReason: po ? (po.over_reason || r.over_reason || '') : (r.over_reason || ''),
+      prVendor: r.vendor, prWarehouse: r.warehouse, prRequester: r.requester, prOverReason: r.over_reason || '',
+      status: r.status,
       zahirVendorId: po ? (po.zahir_vendor_id || '') : (r.zahir_vendor_id || ''),
       zahirWarehouseId: po ? (po.zahir_warehouse_id || '') : (r.zahir_warehouse_id || ''),
       zahirRequesterId: po ? (po.zahir_requester_id || '') : (r.zahir_requester_id || ''),
@@ -172,6 +174,7 @@ async function attachProcurement(c, prs) {
       base.poNumber = po.po_number;
       base.poDate = DSTR(po.po_date);
       base.poNotes = po.po_notes || '';
+      base.poOverReason = po.over_reason || '';
       base.poBy = po.po_by || '';
       base.poCostKode = po.po_cost_kode || '';
       base.zahirPoNumber = po.zahir_po_number || '';
@@ -231,7 +234,7 @@ function valsFor(modul, d) {
     case 'project': return ['projectCode', ['project_name', S(d.projectName)], ['customer', S(d.customer)], ['manager', S(d.manager)], ['contact_person', S(d.contactPerson)], ['project_type', S(d.projectType)], ['location', S(d.location)], ['start_date', D(d.startDate)], ['end_date', D(d.endDate)], ['est_finish_date', D(d.estFinishDate)], ['status', S(d.status || 'Not Started')], ['job_order', !!d.jobOrder], ['order_number', S(d.orderNumber)], ['contract_value', N(d.contractValue)], ['budget', N(d.budget)], ['is_active', d.isActive !== false], ['tender_no', S(d.tenderNo)], ['zahir_id', S(d.zahirId)], ['zahir_customer_id', S(d.zahirCustomerId)], ['zahir_manager_id', S(d.zahirManagerId)], ['zahir_status_id', S(d.zahirStatusId)], ['zahir_error', S(d.zahirError)], ['zahir_tried', TS(d.zahirTried)], ['zahir_sync', TS(d.zahirSync)]];
     case 'rabdoc': return [null, ['project_code', S(d.projectCode)], ['date', D(d.date)], ['description', S(d.description)]];
     case 'rab': return [null, ['rab_doc', S(d.rabDoc)], ['project_code', S(d.projectCode)], ['line', Math.trunc(N(d.line))], ['type', d.type === 'Jasa' ? 'Jasa' : 'Barang'], ['item_code', S(d.itemCode)], ['material', S(d.material)], ['account_code', S(d.accountCode)], ['account_name', S(d.accountName)], ['wbs', S(d.wbs)], ['budget_qty', N(d.budgetQty)], ['unit', S(d.unit)], ['unit_price', N(d.unitPrice)], ['actual_qty', N(d.actualQty)], ['committed_qty', N(d.committedQty)], ['reserved_qty', N(d.reservedQty)], ['warning_at', N(d.warningAt || 80)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_account_id', S(d.zahirAccountId)]];
-    case 'procurement': return ['docNo', ['project_code', S(d.projectCode)], ['rab_doc', S(d.rabDoc)], ['vendor', S(d.vendor)], ['warehouse', S(d.warehouse)], ['request_date', D(d.requestDate)], ['needed_date', D(d.neededDate)], ['requester', S(d.requester)], ['requested_by', S(d.requestedBy)], ['notes', S(d.notes)], ['status', S(d.status || 'Menunggu Approval')], ['zahir_vendor_id', S(d.zahirVendorId)], ['zahir_warehouse_id', S(d.zahirWarehouseId)], ['zahir_requester_id', S(d.zahirRequesterId)]];
+    case 'procurement': return ['docNo', ['project_code', S(d.projectCode)], ['rab_doc', S(d.rabDoc)], ['vendor', S(d.vendor)], ['warehouse', S(d.warehouse)], ['request_date', D(d.requestDate)], ['needed_date', D(d.neededDate)], ['requester', S(d.requester)], ['requested_by', S(d.requestedBy)], ['notes', S(d.notes)], ['over_reason', S(d.overReason)], ['status', S(d.status || 'Menunggu Approval')], ['zahir_vendor_id', S(d.zahirVendorId)], ['zahir_warehouse_id', S(d.zahirWarehouseId)], ['zahir_requester_id', S(d.zahirRequesterId)]];
     case 'inventory': return [null, ['item_code', S(d.itemCode)], ['material', S(d.material)], ['kategori', S(d.kategori)], ['warehouse', S(d.warehouse)], ['stock', N(d.stock)], ['unit', S(d.unit)], ['min_stock', N(d.minStock)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_code', S(d.zahirCode)], ['zahir_warehouse_id', S(d.zahirWarehouseId)], ['zahir_nonaktif', !!d.zahirNonaktif], ['stok_zahir', TS(d.stokZahir)]];
     case 'movement': return [null, ['type', S(d.type || 'Penerimaan')], ['project_code', S(d.projectCode)], ['material', S(d.material)], ['warehouse', S(d.warehouse)], ['qty', N(d.qty)], ['unit', S(d.unit)], ['date', D(d.date)], ['reference', S(d.reference)], ['notes', S(d.notes)]];
     case 'site': return ['reportNo', ['project_code', S(d.projectCode)], ['date', D(d.date)], ['author', S(d.author)], ['activity', S(d.activity)], ['worker_count', N(d.workerCount)], ['equipment', S(d.equipment)], ['status', S(d.status || 'Draft')]];
@@ -256,14 +259,15 @@ async function insertModul(c, modul, kode, data, oleh) {
   return rowToDoc(modul, r);
 }
 
-async function updateModul(c, modul, id, data) {
+async function updateModul(c, modul, id, data, newKode = '') {
   c = cx(c); const tbl = MODUL_TBL[modul];
   const [, ...pairs] = valsFor(modul, data);
-  const sets = pairs.map(([col], i) => `${col} = $${i + 2}`).join(', ');
-  const vals = [Number(id), ...pairs.map(p => p[1])];
+  const allPairs = newKode ? [['kode', S(newKode)], ...pairs] : pairs;
+  const sets = allPairs.map(([col], i) => `${col} = $${i + 2}`).join(', ');
+  const vals = [Number(id), ...allPairs.map(p => p[1])];
   const r = (await c.query(`UPDATE ${tbl} SET ${sets}, diubah = now() WHERE id = $1 RETURNING *`, vals)).rows[0];
   if (modul === 'procurement') {
-    if (data.status !== 'PO Issued' && Array.isArray(data.items)) {
+    if (Array.isArray(data.items) && !data._keepPrItems) {
       await c.query(`DELETE FROM purchase_request_items WHERE pr_id = $1`, [Number(id)]);
       await insertItems(c, 'purchase_request_items', 'pr_id', Number(id), data.items);
     }
@@ -281,19 +285,50 @@ async function upsertPO(c, prId, d, items, isNew) {
   c = cx(c);
   const vals = [
     Number(prId), S(d.poNumber), D(d.poDate), S(d.projectCode), S(d.rabDoc),
-    S(d.vendor), S(d.warehouse), S(d.requester), S(d.poNotes), S(d.poBy), S(d.poCostKode),
+    S(d.vendor), S(d.warehouse), S(d.requester), S(d.poNotes), S(d.overReason), S(d.poBy), S(d.poCostKode),
     S(d.zahirVendorId), S(d.zahirWarehouseId), S(d.zahirRequesterId),
     S(d.zahirPoNumber), S(d.zahirPoId), S(d.zahirPoEp),
   ];
   let poId;
   if (isNew) {
-    poId = (await c.query(`INSERT INTO purchase_orders (pr_id,po_number,po_date,project_code,rab_doc,vendor,warehouse,requester,po_notes,po_by,po_cost_kode,zahir_vendor_id,zahir_warehouse_id,zahir_requester_id,zahir_po_number,zahir_po_id,zahir_po_ep) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`, vals)).rows[0].id;
+    poId = (await c.query(`INSERT INTO purchase_orders (pr_id,po_number,po_date,project_code,rab_doc,vendor,warehouse,requester,po_notes,over_reason,po_by,po_cost_kode,zahir_vendor_id,zahir_warehouse_id,zahir_requester_id,zahir_po_number,zahir_po_id,zahir_po_ep) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`, vals)).rows[0].id;
     await c.query(`UPDATE purchase_requests SET status = 'PO Issued', diubah = now() WHERE id = $1`, [Number(prId)]);
   } else {
-    poId = (await c.query(`UPDATE purchase_orders SET po_number=$2,po_date=$3,project_code=$4,rab_doc=$5,vendor=$6,warehouse=$7,requester=$8,po_notes=$9,po_by=$10,po_cost_kode=$11,zahir_vendor_id=$12,zahir_warehouse_id=$13,zahir_requester_id=$14,zahir_po_number=$15,zahir_po_id=$16,zahir_po_ep=$17,diubah=now() WHERE pr_id=$1 RETURNING id`, vals)).rows[0].id;
+    poId = (await c.query(`UPDATE purchase_orders SET po_number=$2,po_date=$3,project_code=$4,rab_doc=$5,vendor=$6,warehouse=$7,requester=$8,po_notes=$9,over_reason=$10,po_by=$11,po_cost_kode=$12,zahir_vendor_id=$13,zahir_warehouse_id=$14,zahir_requester_id=$15,zahir_po_number=$16,zahir_po_id=$17,zahir_po_ep=$18,diubah=now() WHERE pr_id=$1 RETURNING id`, vals)).rows[0].id;
     await c.query(`DELETE FROM purchase_order_items WHERE po_id = $1`, [poId]);
   }
   await insertItems(c, 'purchase_order_items', 'po_id', poId, items);
+}
+
+async function listPurchaseReceipts(c, { projectCode = '' } = {}) {
+  c = cx(c);
+  const rows = (await c.query(
+    `SELECT * FROM zahir_purchase_receipts${projectCode ? ' WHERE project_code = $1' : ''} ORDER BY receipt_date DESC NULLS LAST, id DESC`,
+    projectCode ? [projectCode] : []
+  )).rows;
+  return rows.map(r => ({
+    id: String(r.id), kode: r.kode, receiptNumber: r.receipt_number, receiptDate: DSTR(r.receipt_date),
+    projectCode: r.project_code, vendor: r.vendor, warehouse: r.warehouse,
+    itemCode: r.item_code, material: r.material, qty: N(r.qty), unit: r.unit,
+    unitPrice: N(r.unit_price), amount: N(r.amount),
+    zahirProductId: r.zahir_product_id || '', zahirId: r.zahir_id || '', status: r.status || 'Posted',
+  }));
+}
+
+async function upsertPurchaseReceipts(c, rows) {
+  c = cx(c);
+  let baru = 0, ubah = 0;
+  for (const r of rows) {
+    const res = await c.query(
+      `INSERT INTO zahir_purchase_receipts (kode, receipt_number, receipt_date, project_code, vendor, warehouse, item_code, material, qty, unit, unit_price, amount, zahir_product_id, zahir_id, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       ON CONFLICT (kode) DO UPDATE SET receipt_number=EXCLUDED.receipt_number, receipt_date=EXCLUDED.receipt_date, project_code=EXCLUDED.project_code, vendor=EXCLUDED.vendor, warehouse=EXCLUDED.warehouse, item_code=EXCLUDED.item_code, material=EXCLUDED.material, qty=EXCLUDED.qty, unit=EXCLUDED.unit, unit_price=EXCLUDED.unit_price, amount=EXCLUDED.amount, zahir_product_id=EXCLUDED.zahir_product_id, zahir_id=EXCLUDED.zahir_id, status=EXCLUDED.status, diambil=now()
+       RETURNING (xmax = 0) AS inserted`,
+      [S(r.kode), S(r.receiptNumber), D(r.receiptDate), S(r.projectCode), S(r.vendor), S(r.warehouse), S(r.itemCode), S(r.material), N(r.qty), S(r.unit), N(r.unitPrice), N(r.amount), S(r.zahirProductId), S(r.zahirId), S(r.status || 'Posted')]
+    );
+    if (res.rows[0]?.inserted) baru++; else ubah++;
+  }
+  return { baru, ubah };
 }
 
 async function removePO(c, prId) {
@@ -305,4 +340,5 @@ async function removePO(c, prId) {
 module.exports = {
   MASTER_TBL, MODUL_TBL, mapMasterRow, listMaster, masterCounts, clearAllMasters, replaceMaster, cocokMaster,
   rowToDoc, fetchModul, findById, findByKode, insertModul, updateModul, deleteModul, upsertPO, removePO, toLegacyRow,
+  listPurchaseReceipts, upsertPurchaseReceipts,
 };

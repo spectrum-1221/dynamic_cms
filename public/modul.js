@@ -69,7 +69,8 @@
     ['inventory', 'Material Stock', 'Inventory', 'Saldo item, gudang, dan stok minimum.'],
     ['site', 'Daily Site Report', 'Operasional', 'Laporan harian dan aktivitas lapangan.'],
     ['progress', 'Project Progress', 'Proyek', 'Rencana dibanding progress aktual.'],
-    ['cost', 'Project Cost Summary', 'Keuangan', 'Biaya actual, komitmen, dan accrual per proyek.'],
+    ['cost', 'Project Cost Summary', 'Keuangan', 'Biaya actual, komitmen, accrual, dan actual Purchase Receipt Zahir per proyek.'],
+    ['receipt', 'Purchase Receipt (Actual Zahir)', 'Keuangan', 'Nilai actual penerimaan pembelian (Purchase Receipt) dari Zahir per proyek, pemasok, dan material.'],
     ['profit', 'Project Profitability', 'Keuangan', 'Nilai kontrak dibanding biaya proyek.'],
   ];
   const STATUS_PROYEK = ['Not Started', 'In Progress', 'Pending', 'Finished'];   // cadangan bila status Zahir belum disinkronkan
