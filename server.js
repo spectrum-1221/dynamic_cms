@@ -710,6 +710,9 @@ const MASTER = {
   akun: { ep: '/api/v2/accounts', map: x => ({ data: { tipe: teks(x.account_type || x.type || x.category || x.classification), induk: x.is_parent === true || x.is_header === true } }) },
   gudang: { ep: '/api/v2/warehouses', map: () => ({ data: {} }) },
   satuan: { ep: '/api/v2/units', map: () => ({ data: {} }) },   // satuan Zahir; jasa memakai satuan "Pcs" bawaan
+  // kelompok produk: saklar is_tracked_as_inventory / is_purchasable / is_salable + default_account{inventory, partial_deliveries, partial_receipts, cogs, purchases_return, sales, sales_return}
+  kelompok: { ep: '/api/v2/product_categories', opsional: true, query: { 'isort[name]': '1' }, map: x => ({ data: { stok: x.is_tracked_as_inventory !== false, beli: x.is_purchasable !== false, jual: x.is_salable !== false, aktif: x.is_active !== false,
+    akun: Object.fromEntries(Object.entries(x.default_account || {}).filter(([, v]) => v && v.id).map(([k, v]) => [k, { id: String(v.id), code: String(v.code_formatted || v.code || ''), name: String(v.name || '') }])) } }) },
   // bentuk /api/v2/products: code, name, unit{id,name}, unit_cost, minimum_stock, category{name}, is_tracked_as_inventory, is_service, is_active
   barang: { ep: '/api/v2/products', map: x => ({ data: { unit: teks(x.unit || x.default_unit) || x.unit_name || '', unit_id: x.unit?.id || x.default_unit?.id || null,
     harga: angkaPertama(x.purchase_price, x.buy_price, N(x.unit_cost) > 0 ? x.unit_cost : null, x.cost, x.price?.purchase), stok: angkaPertama(x.quantity, x.stock, x.qty_on_hand, x.quantity_on_hand, x.stock_quantity, x.inventory?.quantity),
@@ -857,6 +860,77 @@ app.post('/api/zahir/sinkron', zwrap(async (req, res) => {
   }
   res.json({ hasil, galat, ringkas, ...(daftar.includes('barang') && sinkronMaster.inv ? { inventori: sinkronMaster.inv } : {}), ...(stok ? { stok } : {}) });
 }));
+// ---- kelompok produk & produk baru dari CMS → Zahir (POST /api/v2/product_categories, /api/v2/products) ----
+// akun wajib per saklar, mengikuti form Kelompok Produk Zahir
+const AKUN_KELOMPOK = {
+  stok: [['inventory', 'Akun Persediaan'], ['partial_deliveries', 'Akun Pengiriman Barang'], ['partial_receipts', 'Akun Penerimaan Barang']],
+  beli: [['cogs', 'Akun COGS'], ['purchases_return', 'Akun Retur Pembelian']],
+  jual: [['sales', 'Akun Penjualan'], ['sales_return', 'Akun Retur Penjualan']],
+};
+const akunKurang = k => Object.entries(AKUN_KELOMPOK).filter(([s]) => k[s]).flatMap(([, l]) => l).filter(([key]) => !k.akun?.[key]?.id).map(([, label]) => label);
+const ambilHasil = r => { let x = r.json?.results ?? r.json?.data ?? r.json; if (Array.isArray(x)) x = x[0]; return x && typeof x === 'object' ? x : {}; };
+app.post('/api/zahir/kelompok', zwrap(async (req, res) => {
+  await cekAkses(req, 'inventory', 'tambah');
+  const b = req.body || {}; const nama = String(b.nama || '').trim().slice(0, 120);
+  const k = { stok: b.stok !== false, beli: b.beli !== false, jual: b.jual !== false, aktif: b.aktif !== false, akun: {} };
+  const galat = {};
+  if (!nama) galat.nama = 'Nama kelompok wajib diisi.';
+  else if ((await db.q(`SELECT 1 FROM master_product_categories WHERE lower(nama) = lower($1)`, [nama])).rowCount) galat.nama = `Kelompok "${nama}" sudah ada di Zahir.`;
+  if (!k.stok && !k.beli && !k.jual) galat.saklar = 'Nyalakan minimal satu: kontrol stok, membeli, atau menjual.';
+  for (const [s, list] of Object.entries(AKUN_KELOMPOK)) for (const [key, label] of list) {
+    if (!k[s]) continue; const v = String(b.akun?.[key] || '').trim(); if (!v) { galat[key] = `${label} wajib diisi.`; continue; }
+    const a = await cocokMaster('akun', [v]); if (!a) { galat[key] = `${label}: akun "${v}" tidak ditemukan di daftar akun Zahir.`; continue; }
+    if (a.data.induk) { galat[key] = `${label}: "${a.kode} ${a.nama}" adalah akun induk, pilih akun detail.`; continue; }
+    k.akun[key] = { id: a.zid, code: a.kode, name: a.nama };
+  }
+  if (Object.keys(galat).length) return res.status(400).json({ error: 'Data kelompok produk belum lengkap: ' + Object.values(galat).join(' '), galat });
+  const ctx = await bukaZahir(req);
+  const body = { name: nama, is_active: k.aktif, is_add_on: false, is_tracked_as_inventory: k.stok, is_purchasable: k.beli, is_salable: k.jual, default_account: k.akun };
+  const r = await zfetch(`${ctx.base}/api/v2/product_categories`, ctx.headers, 'POST', body);
+  if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
+  if (r.status >= 300) { const msg = `Zahir menolak kelompok produk (HTTP ${r.status}): ${errText(r)}`; await L.catat(db, siapa(req).nama, 'buat kelompok produk di Zahir', 'inventory', nama, msg, false); throw bad(msg); }
+  const x = ambilHasil(r); const zid = String(x.id || '');
+  if (zid) await repo.replaceMasterSatu(db, 'kelompok', { id: zid, name: x.name || nama }, { data: k });
+  await L.catat(db, siapa(req).nama, 'buat kelompok produk di Zahir', 'inventory', nama, zid);
+  res.json({ pesan: `Kelompok produk "${nama}" dibuat di Zahir.`, kelompok: { zid, nama, data: k } });
+}));
+app.post('/api/zahir/produk', zwrap(async (req, res) => {
+  await cekAkses(req, 'inventory', 'tambah');
+  const b = req.body || {}; const nama = String(b.nama || '').trim().slice(0, 200), kode = String(b.kode || '').trim().slice(0, 120);
+  const galat = {};
+  if (!nama) galat.nama = 'Nama produk wajib diisi.';
+  else if ((await db.q(`SELECT 1 FROM master_products WHERE lower(nama) = lower($1)`, [nama])).rowCount) galat.nama = `Produk "${nama}" sudah ada di Zahir.`;
+  if (kode && (await db.q(`SELECT 1 FROM master_products WHERE lower(kode) = lower($1)`, [kode])).rowCount) galat.kode = `Kode produk "${kode}" sudah dipakai.`;
+  const sat = b.satuan ? await cocokMaster('satuan', [b.satuan]) : null; if (!sat) galat.satuan = b.satuan ? `Satuan "${b.satuan}" tidak ada di Zahir.` : 'Satuan dasar wajib dipilih.';
+  const satL = b.satuanLaporan ? await cocokMaster('satuan', [b.satuanLaporan]) : sat; if (b.satuanLaporan && !satL) galat.satuanLaporan = `Satuan laporan "${b.satuanLaporan}" tidak ada di Zahir.`;
+  const kel = b.kelompok ? await cocokMaster('kelompok', [b.kelompok]) : null;
+  if (!kel) galat.kelompok = b.kelompok ? `Kelompok produk "${b.kelompok}" tidak ditemukan. Sinkronkan kelompok produk atau buat baru.` : 'Kelompok produk wajib dipilih.';
+  else { const kurang = akunKurang(kel.data); if (kurang.length) galat.kelompok = `Kelompok "${kel.nama}" belum lengkap: ${kurang.join(', ')} belum diisi. Lengkapi akunnya di Zahir (Data Lain → Kelompok Produk) lalu sinkronkan, atau pilih kelompok lain.`; }
+  const pem = b.pemasok ? await cocokMaster('kontak', [b.pemasok]) : null; if (b.pemasok && !pem) galat.pemasok = `Pemasok "${b.pemasok}" tidak ditemukan di kontak Zahir.`;
+  const angka = (v, l, f) => { if (v === '' || v == null) return 0; const n = Number(v); if (!Number.isFinite(n) || n < 0) { galat[f] = `${l} harus angka 0 atau lebih.`; return 0; } return n; };
+  const hJual = angka(b.hargaJual, 'Harga jual', 'hargaJual'), hBeli = angka(b.hargaBeli, 'Harga beli', 'hargaBeli'), minStok = angka(b.minStok, 'Stok minimum', 'minStok');
+  if (Object.keys(galat).length) return res.status(400).json({ error: 'Data produk belum lengkap: ' + Object.values(galat).join(' '), galat });
+  const ctx = await bukaZahir(req);
+  const unit = u => ({ id: u.zid, code: u.kode || u.nama, name: u.nama });
+  // saklar & akun produk mengikuti kelompoknya (seperti form Tambah Produk Zahir)
+  const akun = Object.fromEntries(Object.entries(AKUN_KELOMPOK).filter(([s]) => kel.data[s]).flatMap(([, l]) => l).map(([key]) => [key, kel.data.akun[key]]));
+  const body = { ...(kode ? { code: kode } : {}), name: nama, is_active: true, is_add_on: false, is_tracked_as_inventory: kel.data.stok, is_purchasable: kel.data.beli, is_salable: kel.data.jual,
+    category: { id: kel.zid, name: kel.nama }, unit: unit(sat), report: { unit: { ...unit(satL), conversion_value: 1 } },
+    unit_price: hJual, unit_cost: hBeli, minimum_stock: minStok, main_supplier: pem ? { id: pem.zid, code: pem.kode, name: pem.nama } : null, default_account: akun };
+  const r = await zfetch(`${ctx.base}/api/v2/products`, ctx.headers, 'POST', body);
+  if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
+  if (r.status >= 300) { const msg = `Zahir menolak produk (HTTP ${r.status}): ${errText(r)}`; await L.catat(db, siapa(req).nama, 'buat produk di Zahir', 'inventory', nama, msg, false); throw bad(msg); }
+  const x = ambilHasil(r); const zid = String(x.id || '');
+  const c = await db.connect(); let inv = null;
+  try {
+    await c.query('BEGIN');
+    if (zid) await repo.replaceMasterSatu(c, 'barang', { id: zid, code: x.code || kode, name: x.name || nama }, { data: { unit: sat.nama, unit_id: sat.zid, harga: hBeli || null, stok: 0, kategori: kel.nama, minStok, persediaan: kel.data.stok, aktif: true } });
+    if (kel.data.stok) inv = await sinkronInventori(c, true);   // barang persediaan langsung muncul di Inventory & Material (stok 0, gudang bawaan)
+    await c.query('COMMIT');
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+  await L.catat(db, siapa(req).nama, 'buat produk di Zahir', 'inventory', nama, `${zid} · kelompok ${kel.nama}`);
+  res.json({ pesan: `Produk "${nama}" dibuat di Zahir${kel.data.stok ? ' dan masuk Inventory' : ''}.`, produk: { zid, kode: x.code || kode, nama, kelompok: kel.nama }, inventori: inv });
+}));
 app.get('/api/zahir/master/:jenis', wrap(async (req, res) => { if (!MASTER[req.params.jenis]) throw bad('Jenis tidak dikenal.', 404); res.json(await repo.listMaster(db, req.params.jenis)); }));
 app.post('/api/zahir/cek', zwrap(async (req, res) => {
   await cekAkses(req, 'integrasi', 'proses');
@@ -911,15 +985,24 @@ async function bodyProyek(d) {
   if (punyaTipe && mgr && mgr.data.karyawan !== true) throw bad(`"${mgr.nama}" bukan kontak bertipe Karyawan di Zahir. Manajer proyek harus karyawan.`);
   if (d.customer && !kont) throw bad(`Pelanggan "${d.customer}" tidak ditemukan di kontak Zahir. Sinkronkan kontak (Integrasi Zahir) lalu pilih pelanggan dari daftar.`);
   if (d.manager && !mgr) throw bad(`Manajer "${d.manager}" tidak ditemukan di kontak/karyawan Zahir. Pilih dari daftar atau kosongkan.`);
+  // induk proyek: dikirim sebagai parent {id, code, name} memakai id Zahir proyek induk (induk dikirim lebih dulu oleh kirimProyekZahir)
+  const par = d.parentCode ? (await db.q(`SELECT kode, project_name, zahir_id FROM projects WHERE kode = $1`, [d.parentCode])).rows[0] : null;
   return { code: d.projectCode, name: d.projectName, is_active: d.isActive !== false, start_date: OPT(d.startDate), finish_date: OPT(d.endDate), estimated_finish_date: OPT(d.estFinishDate), contact_person: OPT(d.contactPerson),
     customer: kont ? { id: kont.zid, code: kont.kode, name: kont.nama } : null, manager: mgr ? { id: mgr.zid, code: mgr.kode, name: mgr.nama } : null, status: st ? { id: st.zid, name: st.nama } : d.status ? { name: d.status } : null,
-    is_selectable: true, is_parent: false,
+    is_selectable: true, is_parent: !!d.isParent, parent: par && par.zahir_id ? { id: par.zahir_id, code: par.kode, name: par.project_name } : null,
     // Zahir menyimpan nilai ini di other_fields: [{ key, type, value }] (value berupa teks, mis. "50000")
     other_fields: [['job_order', 'boolean', d.jobOrder ? 'true' : 'false'], ['order_number', 'string', d.orderNumber || ''], ['cost_estimation', 'integer', String(Math.round(N(d.budget)))], ['budget_revenue', 'integer', String(Math.round(N(d.contractValue)))]]
       .map(([key, type, value]) => ({ key, type, value, end_point: 'projects' })) };
 }
-async function kirimProyekZahir(ctx, kode, oleh, alasan = '') {
+async function kirimProyekZahir(ctx, kode, oleh, alasan = '', kedalaman = 0) {
   const r0 = await repo.findByKode(db, 'project', kode); if (!r0) throw bad('Proyek tidak ditemukan.', 404);
+  if (r0.data.parentCode && kedalaman < 10) {   // induk belum ada / belum mutakhir di Zahir → kirim induknya dulu
+    const par = (await db.q(`SELECT zahir_id, (zahir_sync IS NULL OR diubah > zahir_sync + interval '5 seconds') AS kotor FROM projects WHERE kode = $1`, [r0.data.parentCode])).rows[0];
+    if (par && (!par.zahir_id || par.kotor)) {
+      try { await kirimProyekZahir(ctx, r0.data.parentCode, oleh, alasan || `Induk dari ${kode}`, kedalaman + 1); }
+      catch (e) { if (e.zahirLogin) throw e; throw bad(`Proyek induk ${r0.data.parentCode} gagal dikirim ke Zahir, jadi ${kode} belum bisa dikirim: ${e.message}`); }
+    }
+  }
   const d = r0.data; const body = await bodyProyek({ ...d, projectCode: kode });
   let zid = d.zahirId || '', r;
   if (!zid) {   // sudah ada di Zahir dengan kode yang sama? → perbarui, jangan dobel
@@ -975,6 +1058,7 @@ async function proyekSimpan(req, res) {
 app.post('/api/m/tender/:id/status', wrap(async (req, res) => { await cekAkses(req, 'tender', 'ubah'); res.json(await L.statusTender(req.params.id, String(req.body?.status || ''), siapa(req))); }));
 app.post('/api/m/project', zwrap(proyekSimpan));
 app.put('/api/m/project/:id', zwrap(proyekSimpan));
+app.get('/api/project/:kode/rekap', wrap(async (req, res) => { await cekAkses(req, 'project', 'lihat'); res.json(await L.rekapInduk(String(req.params.kode))); }));
 app.post('/api/m/project/:id/zahir', zwrap(async (req, res) => {
   await cekAkses(req, 'project', 'proses');
   const ctx = await bukaZahir(req); const k = (await db.q(`SELECT kode FROM projects WHERE id = $1`, [Number(req.params.id) || 0])).rows[0]?.kode; if (!k) throw bad('Proyek tidak ditemukan.', 404);

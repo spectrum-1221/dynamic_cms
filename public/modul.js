@@ -20,9 +20,9 @@
         ['contactPerson', 'Contact person', 'text', 0], ['projectType', 'Jenis kontraktor', 'select', 0, JENIS_KONTRAKTOR], ['location', 'Lokasi', 'text', 0],
         ['startDate', 'Tanggal mulai', 'date', 1], ['endDate', 'Tanggal selesai', 'date', 0], ['estFinishDate', 'Estimasi selesai', 'date', 0], ['status', 'Status', 'select', 1, '@statusProyek'],
         ['jobOrder', 'Job order', 'bool', 0], ['orderNumber', 'Nomor order', 'text', 0], ['contractValue', 'Budget pendapatan / nilai kontrak (Rp)', 'number', 0], ['budget', 'Estimasi biaya / budget (Rp)', 'number', 0],
-        ['isActive', 'Aktif', 'bool', 0]],
-      columns: ['projectCode', 'projectName', 'customer', 'manager', 'startDate', 'contractValue', 'budget', 'progress', 'status', 'zahir'],
-      labels: { projectCode: 'Kode', projectName: 'Nama proyek', customer: 'Pelanggan', manager: 'Manajer', startDate: 'Mulai', contractValue: 'Nilai kontrak', budget: 'Estimasi biaya', progress: 'Progress', status: 'Status', zahir: 'Zahir' } },
+        ['isActive', 'Aktif', 'bool', 0], ['isParent', 'Proyek induk', 'bool', 0], ['parentCode', 'Induk proyek', 'text', 0]],
+      columns: ['projectCode', 'projectName', 'parentCode', 'customer', 'manager', 'startDate', 'contractValue', 'budget', 'progress', 'status', 'zahir'],
+      labels: { projectCode: 'Kode', projectName: 'Nama proyek', parentCode: 'Struktur', customer: 'Pelanggan', manager: 'Manajer', startDate: 'Mulai', contractValue: 'Nilai kontrak', budget: 'Estimasi biaya', progress: 'Progress', status: 'Status', zahir: 'Zahir' } },
     rab: { title: 'RAB & Budget Control', desc: 'RAB diinput seperti transaksi: satu dokumen berisi banyak baris barang dan jasa (akun). Kontrol budget per baris: actual, komitmen PO, reservasi, dan sisa.', action: 'Buat RAB', prefix: 'RAB', kode: 'rabNo',
       // baris RAB (kontrol budget). Dokumen RAB disimpan terpisah (modul 'rabdoc'); tiap baris punya data.rabDoc
       fields: [['projectCode', 'Proyek', 'select', 1, '@proyek'], ['type', 'Jenis', 'select', 0, ['Barang', 'Jasa']], ['material', 'Barang / uraian jasa', 'list', 1, '@barang'], ['accountCode', 'Akun', 'text', 0], ['wbs', 'WBS / pekerjaan', 'text', 0], ['budgetQty', 'Budget qty', 'number', 1], ['unit', 'Satuan', 'text', 1],

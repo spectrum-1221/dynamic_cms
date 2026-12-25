@@ -117,6 +117,11 @@ const DATA = [
      kategori text NOT NULL DEFAULT '', min_stok numeric(18,4) NOT NULL DEFAULT 0,
      persediaan boolean NOT NULL DEFAULT true, aktif boolean NOT NULL DEFAULT true, diambil timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS master_products_kode ON master_products (kode)`,
+  // kelompok produk Zahir (/api/v2/product_categories): saklar kontrol stok / beli / jual + akun bawaan (default_account)
+  `CREATE TABLE IF NOT EXISTS master_product_categories (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+     stok boolean NOT NULL DEFAULT true, beli boolean NOT NULL DEFAULT true, jual boolean NOT NULL DEFAULT true, aktif boolean NOT NULL DEFAULT true,
+     akun jsonb NOT NULL DEFAULT '{}'::jsonb, diambil timestamptz NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS master_contacts (
      zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
      is_vendor boolean, is_customer boolean, is_employee boolean, diambil timestamptz NOT NULL DEFAULT now())`,
@@ -153,6 +158,12 @@ const DATA = [
      date date, description text NOT NULL DEFAULT '',
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS rab_docs_proyek ON rab_docs (project_code)`,
+  // struktur induk: proyek induk (is_parent) → sub-proyek (parent_code); RAB induk → sub-RAB (parent_rab)
+  `ALTER TABLE projects ADD COLUMN IF NOT EXISTS is_parent boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE projects ADD COLUMN IF NOT EXISTS parent_code text NOT NULL DEFAULT ''`,
+  `CREATE INDEX IF NOT EXISTS projects_induk ON projects (parent_code)`,
+  `ALTER TABLE rab_docs ADD COLUMN IF NOT EXISTS parent_rab text NOT NULL DEFAULT ''`,
+  `CREATE INDEX IF NOT EXISTS rab_docs_induk ON rab_docs (parent_rab)`,
 
   `CREATE TABLE IF NOT EXISTS rab_items (
      id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
@@ -165,6 +176,7 @@ const DATA = [
      warning_at numeric(8,2) NOT NULL DEFAULT 80,
      zahir_product_id text NOT NULL DEFAULT '', zahir_account_id text NOT NULL DEFAULT '',
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `ALTER TABLE rab_items ADD COLUMN IF NOT EXISTS kelompok text NOT NULL DEFAULT ''`,   // kelompok produk Zahir (kolom Jenis di form RAB)
   `CREATE INDEX IF NOT EXISTS rab_items_proyek ON rab_items (project_code)`,
   `CREATE INDEX IF NOT EXISTS rab_items_rabdoc ON rab_items (rab_doc)`,
 

@@ -13,8 +13,14 @@ const BARANG = [{ id: 'zb1', code: 'SMN-PC50', name: 'Semen Portland 50kg', unit
   { id: 'zb5', code: 'JS-ANGKUT', name: 'Jasa Angkut', unit: { id: 'u9', name: 'Pcs' }, is_service: true, is_tracked_as_inventory: false }];
 const GUDANG = [{ id: 'g1', code: 'GPA', name: 'Gudang Proyek A' }, { id: 'g2', code: 'HQ', name: 'Head Quarter' }];
 const PROJ_LOG = [];
+const KAT_LOG = [];
+const AK = (id, code, name) => ({ id, code, name });
+const KATEGORI = [{ id: 'kc1', name: 'Bahan Baku', is_active: true, is_tracked_as_inventory: true, is_purchasable: true, is_salable: false,
+    default_account: { inventory: AK('a5', '114000', 'Persediaan Bahan Baku'), partial_deliveries: AK('a6', '113300', 'Piutang Belum Terbit Faktur'), partial_receipts: AK('a7', '212000', 'Utang Belum Ditagih'), cogs: AK('a8', '510000', 'HPP Bahan Baku'), purchases_return: AK('a9', '540000', 'Retur Pembelian') } },
+  { id: 'kc2', name: 'JASA', is_active: true, is_tracked_as_inventory: false, is_purchasable: true, is_salable: true, default_account: { cogs: AK('a8', '510000', 'HPP Bahan Baku') } }];
 const STATUS = [{ id: 'ced921ff', name: 'Finished', is_active: true }, { id: '6b76950a', name: 'In Progress', is_active: true }, { id: '7954fc89', name: 'Not Started', is_active: true }, { id: '266212d1', name: 'Pending', is_active: true }];
-const AKUN = [{ id: 'a0', code: '600000', name: 'Beban Proyek', is_parent: true }, { id: 'a1', code: '611000', name: 'Beban Upah Tukang', is_parent: false, account_type: 'Expense' }, { id: 'a2', code: '612000', name: 'Beban Sewa Alat', is_parent: false, account_type: 'Expense' }, { id: 'a3', code: '410000', name: 'Pendapatan Proyek', is_parent: false, account_type: 'Revenue' }];
+const AKUN = [{ id: 'a0', code: '600000', name: 'Beban Proyek', is_parent: true }, { id: 'a1', code: '611000', name: 'Beban Upah Tukang', is_parent: false, account_type: 'Expense' }, { id: 'a2', code: '612000', name: 'Beban Sewa Alat', is_parent: false, account_type: 'Expense' }, { id: 'a3', code: '410000', name: 'Pendapatan Proyek', is_parent: false, account_type: 'Revenue' },
+  ...[['a5', '114000', 'Persediaan Bahan Baku'], ['a6', '113300', 'Piutang Belum Terbit Faktur'], ['a7', '212000', 'Utang Belum Ditagih'], ['a8', '510000', 'HPP Bahan Baku'], ['a9', '540000', 'Retur Pembelian'], ['a10', '420000', 'Penjualan'], ['a11', '430000', 'Retur Penjualan']].map(([id, code, name]) => ({ id, code, name, is_parent: false }))];
 const KONTAK = [{ id: 'k1', code: 'V-001', name: 'CV Bahan Bangunan', is_vendor: true, is_customer: false }, { id: 'k2', code: 'V-002', name: 'CV Mitra Material', is_vendor: true, is_customer: false },
   { id: 'k3', code: 'C-001', name: 'PT Mitra Usaha', is_vendor: false, is_customer: true }, { id: 'k4', code: 'C-002', name: 'PT Industri Jaya', is_vendor: false, is_customer: true },
   { id: 'k5', code: 'AS-00001', name: 'Ari Sentani', is_vendor: false, is_customer: false, is_employee: true }];
@@ -26,7 +32,7 @@ http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), q = u.searchParams, a = req.headers.authorization || '';
   const J = (code, o) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
   let body = ''; req.on('data', c => body += c); req.on('end', () => {
-    if (u.pathname === '/__log') return J(200, { LOG, PO, PROYEK, PROJ_LOG, SI });
+    if (u.pathname === '/__log') return J(200, { LOG, PO, PROYEK, PROJ_LOG, SI, KAT_LOG, KATEGORI });
     LOG.push(req.method + ' ' + u.pathname);
     if (/^\/api\//.test(u.pathname) && !(a.startsWith('Basic ') || a === 'Bearer tok')) return J(401, { error: { message: 'Token tidak sah' } });
     const p = u.pathname;
@@ -35,10 +41,16 @@ http.createServer((req, res) => {
     if (p === '/api/v2/user_companies') return J(200, { results: [{ id: 'c1', name: 'PT Mega Konstruksi (DEMO)', slug: '', edition: 'Enterprise', membership: { status: 'ACTIVE', expired_at: '2027-12-31' } }] });
     if (p === '/api/v2/user_companies/c1') return J(200, { access_token: 'tok', id: 'c1' });
     if (p === '/api/v2/accounts') return J(200, halaman(AKUN, q));
+    if (p === '/api/v2/product_categories' && req.method === 'POST') { const b = JSON.parse(body || '{}'); KAT_LOG.push(b); if (!b.name) return J(422, { error: { message: 'name wajib' } });
+      if (KATEGORI.some(x => x.name.toLowerCase() === b.name.toLowerCase())) return J(422, { error: { message: 'Nama kelompok sudah ada' } }); const x = { ...b, id: 'kc' + (KATEGORI.length + 1) }; KATEGORI.push(x); return J(201, { results: x }); }
+    if (p === '/api/v2/product_categories') return J(200, halaman(KATEGORI, q));
+    if (p === '/api/v2/products' && req.method === 'POST') { const b = JSON.parse(body || '{}'); KAT_LOG.push(b); if (!b.name || !b.unit?.id || !b.category?.id) return J(422, { error: { message: 'name, unit, category wajib' } });
+      const x = { ...b, id: 'zb' + (BARANG.length + 10), code: b.code || 'PRD-' + String(BARANG.length + 1).padStart(4, '0'), quantity: 0 }; BARANG.push(x); return J(201, { results: x }); }
     if (p === '/api/v2/project_statuses') { if (q.get('is_active') !== 'true') return J(400, { error: { message: 'mock: is_active=true diharapkan' } }); return J(200, { count: STATUS.length, ...halaman(STATUS, q) }); }
     if (p === '/api/v2/projects' && req.method === 'POST') {
       const b = JSON.parse(body || '{}'); if (!b.code || !b.name || !b.customer?.id) return J(422, { error: { message: 'code, name, customer wajib' } });
       if (PROYEK.some(x => x.code === b.code)) return J(422, { error: { message: 'Kode proyek sudah ada' } });
+      if (b.parent?.id && !PROYEK.some(x => x.id === b.parent.id && x.is_parent === true)) return J(422, { error: { message: 'Parent harus proyek induk (is_parent)' } });
       const x = { ...b, id: 'np' + (PROYEK.length + 1) }; PROYEK.push(x); PROJ_LOG.push(['POST', b]); return J(201, { results: x });
     }
     const mp = p.match(/^\/api\/v2\/projects\/([^/]+)$/);

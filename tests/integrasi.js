@@ -27,6 +27,66 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.match(r.pesan, /Zahir/);
   });
 
+  it('proyek induk → sub-proyek, RAB induk → sub-RAB, rekap, dan parent ke Zahir', async () => {
+    const dasar = { customer: 'PT Mitra Usaha', status: 'In Progress', startDate: '2026-01-01' };
+    const ind = await A.api('/api/m/project', { body: { ...dasar, projectCode: 'PRJ-INDUK', projectName: 'Kawasan Induk', isParent: true, budget: 500000000, contractValue: 700000000 } });
+    await assert.rejects(A.api('/api/m/project', { body: { ...dasar, projectCode: 'PRJ-SALAH', projectName: 'x', parentCode: PRJ } }), /belum ditandai sebagai proyek induk/);
+    const sub = await A.api('/api/m/project', { body: { ...dasar, projectCode: 'PRJ-SUB-1', projectName: 'Blok A', parentCode: 'PRJ-INDUK', budget: 200000000, contractValue: 300000000 } });
+    assert.strictEqual(sub.row.parentCode, 'PRJ-INDUK');
+    await assert.rejects(A.api('/api/m/project/' + ind.row.id, { method: 'PUT', body: { ...dasar, projectName: 'Kawasan Induk', isParent: false, alasan: 'uji' } }), /masih menjadi induk 1 sub-proyek/);
+    await assert.rejects(A.api('/api/m/project/' + ind.row.id, { method: 'PUT', body: { ...dasar, projectName: 'Kawasan Induk', isParent: true, parentCode: 'PRJ-SUB-1', alasan: 'uji' } }), /belum ditandai|sub-proyek dari/);
+    await assert.rejects(A.api('/api/m/project/' + ind.row.id, { method: 'DELETE' }), /masih menjadi induk/);
+    // RAB induk di proyek induk, sub-RAB di sub-proyek
+    const rI = await A.api('/api/rabdoc', { body: { projectCode: 'PRJ-INDUK', date: '2026-01-05', description: 'RAB kawasan', items: [{ type: 'Jasa', material: 'Manajemen kawasan', accountCode: '611000', budgetQty: 1, unit: 'Ls', unitPrice: 10000000 }] } });
+    await assert.rejects(A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-01-06', parentRab: rI.kode, items: [{ type: 'Jasa', material: 'x', accountCode: '611000', budgetQty: 1, unit: 'Ls', unitPrice: 1 }] } }), /milik proyek PRJ-INDUK/);
+    const rS = await A.api('/api/rabdoc', { body: { projectCode: 'PRJ-SUB-1', date: '2026-01-06', parentRab: rI.kode, description: 'RAB blok A', items: [{ type: 'Jasa', material: 'Pondasi blok A', accountCode: '611000', budgetQty: 2, unit: 'Ls', unitPrice: 25000000 }] } });
+    const dI = await A.api('/api/rabdoc/' + rI.kode);
+    assert.deepStrictEqual([dI.subRab.map(x => x.kode), dI.rekap.sendiri, dI.rekap.sub, dI.rekap.total], [[rS.kode], 10000000, 50000000, 60000000]);
+    assert.strictEqual((await A.api('/api/rabdoc/' + rS.kode)).induk.kode, rI.kode);
+    await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'PUT', body: { projectCode: 'PRJ-INDUK', parentRab: rS.kode, items: dI.items } }), /milik proyek PRJ-SUB-1/);
+    await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'DELETE' }), /masih menjadi induk 1 sub-RAB/);
+    // rekap proyek induk: baris induk (punya RAB sendiri) + sub-proyek
+    const rk = await A.api('/api/project/PRJ-INDUK/rekap');
+    assert.deepStrictEqual(rk.baris.map(x => [x.kode, x.tingkat, x.rab]), [['PRJ-INDUK', 0, 10000000], ['PRJ-SUB-1', 1, 50000000]]);
+    assert.strictEqual(rk.total.rab, 60000000); assert.deepStrictEqual([rk.total.budget, rk.total.subBudget, rk.total.kontrak], [500000000, 200000000, 700000000]);
+    // kirim sub-proyek ke Zahir: induk ikut dikirim lebih dulu sebagai is_parent, sub membawa parent {id}
+    await A.api(`/api/m/project/${sub.row.id}/zahir`, { body: {} });
+    const lg = await (await fetch(E.zahir + '/__log')).json();
+    const pI = lg.PROJ_LOG.find(x => x[1].code === 'PRJ-INDUK'), pS = lg.PROJ_LOG.find(x => x[1].code === 'PRJ-SUB-1');
+    assert.strictEqual(pI[1].is_parent, true); assert.ok(lg.PROJ_LOG.indexOf(pI) < lg.PROJ_LOG.indexOf(pS));
+    assert.deepStrictEqual(pS[1].parent, { id: lg.PROYEK.find(x => x.code === 'PRJ-INDUK').id, code: 'PRJ-INDUK', name: 'Kawasan Induk' });
+    // bersihkan supaya uji lain (laporan, costing) tidak terpengaruh
+    await A.api('/api/rabdoc/' + rS.kode, { method: 'DELETE' }); await A.api('/api/rabdoc/' + rI.kode, { method: 'DELETE' });
+    await A.api('/api/m/project/' + sub.row.id, { method: 'DELETE' }); await A.api('/api/m/project/' + ind.row.id, { method: 'DELETE' });
+  });
+
+  it('kelompok produk & produk baru dari CMS ke Zahir, akun wajib lengkap', async () => {
+    const m = await A.api('/api/zahir/master/kelompok'); assert.deepStrictEqual(m.map(x => x.nama).sort(), ['Bahan Baku', 'JASA']);
+    assert.strictEqual(m.find(x => x.nama === 'Bahan Baku').data.akun.inventory.id, 'a5');
+    // akun belum lengkap → ditolak dengan daftar field yang kurang, tidak ada yang dikirim ke Zahir
+    const e = await A.api('/api/zahir/kelompok', { body: { nama: 'Besi & Baja', stok: true, beli: true, jual: false, akun: { inventory: '114000' } } }).catch(x => x);
+    assert.strictEqual(e.status, 400); assert.match(e.message, /belum lengkap/); assert.deepStrictEqual(Object.keys(e.j.galat).sort(), ['cogs', 'partial_deliveries', 'partial_receipts', 'purchases_return']);
+    await assert.rejects(A.api('/api/zahir/kelompok', { body: { nama: 'X', stok: true, beli: false, jual: false, akun: { inventory: '600000', partial_deliveries: '113300', partial_receipts: '212000' } } }), /akun induk/);
+    const k = await A.api('/api/zahir/kelompok', { body: { nama: 'Besi & Baja', stok: true, beli: true, jual: false, akun: { inventory: '114000', partial_deliveries: '113300', partial_receipts: '212000', cogs: '510000', purchases_return: '540000' } } });
+    assert.match(k.pesan, /dibuat di Zahir/);
+    let lg = await (await fetch(E.zahir + '/__log')).json(); const pk = lg.KAT_LOG.find(x => x.name === 'Besi & Baja');
+    assert.deepStrictEqual([pk.is_tracked_as_inventory, pk.is_purchasable, pk.is_salable, Object.keys(pk.default_account).sort(), pk.default_account.inventory.id], [true, true, false, ['cogs', 'inventory', 'partial_deliveries', 'partial_receipts', 'purchases_return'], 'a5']);
+    await assert.rejects(A.api('/api/zahir/kelompok', { body: { nama: 'besi & baja', stok: false, beli: false, jual: true, akun: { sales: '420000', sales_return: '430000' } } }), /sudah ada/);
+    // produk: kelompok yang akunnya belum lengkap (JASA di Zahir hanya punya COGS) → ditolak
+    await assert.rejects(A.api('/api/zahir/produk', { body: { nama: 'Jasa Las', satuan: 'Pcs', kelompok: 'JASA' } }), /Kelompok "JASA" belum lengkap: Akun Retur Pembelian, Akun Penjualan, Akun Retur Penjualan/);
+    await assert.rejects(A.api('/api/zahir/produk', { body: { nama: 'Besi Hollow 4x4', kelompok: 'Besi & Baja' } }), /Satuan dasar wajib/);
+    const pr = await A.api('/api/zahir/produk', { body: { nama: 'Besi Hollow 4x4', kode: 'BH-44', satuan: 'Kg', kelompok: 'Besi & Baja', hargaBeli: 15000, hargaJual: 0, pemasok: 'CV Bahan Bangunan', minStok: 10 } });
+    assert.match(pr.pesan, /masuk Inventory/);
+    lg = await (await fetch(E.zahir + '/__log')).json(); const pp = lg.KAT_LOG.find(x => x.name === 'Besi Hollow 4x4');
+    assert.deepStrictEqual([pp.code, pp.category.name, pp.unit.id, pp.report.unit.id, pp.unit_cost, pp.minimum_stock, pp.main_supplier.id, pp.default_account.cogs.id, pp.is_salable], ['BH-44', 'Besi & Baja', 'u2', 'u2', 15000, 10, 'k1', 'a8', false]);
+    const inv = (await A.api('/api/m/inventory')).find(x => x.material === 'Besi Hollow 4x4'); assert.ok(inv); assert.strictEqual(inv.stock, 0);
+    await assert.rejects(A.api('/api/zahir/produk', { body: { nama: 'Besi Lain', kode: 'bh-44', satuan: 'Kg', kelompok: 'Besi & Baja' } }), /sudah dipakai/);
+    // kolom Jenis RAB menyimpan kelompok produk per baris
+    const rb = await A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-01-07', items: [{ type: 'Barang', kelompok: 'Besi & Baja', material: 'Besi Hollow 4x4', itemCode: 'BH-44', budgetQty: 5, unit: 'Kg', unitPrice: 15000 }] } });
+    assert.strictEqual((await A.api('/api/rabdoc/' + rb.kode)).items[0].kelompok, 'Besi & Baja');
+    await A.api('/api/rabdoc/' + rb.kode, { method: 'DELETE' });
+  });
+
   it('RAB → PR → approval → PO ke Zahir', async () => {
     const rab = await A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-02-01', description: 'RAB awal', items: [
       { type: 'Barang', material: 'Semen Portland 50kg', itemCode: 'SMN-PC50', budgetQty: 1000, unit: 'Zak', unitPrice: 65000 },
