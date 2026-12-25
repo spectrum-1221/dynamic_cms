@@ -371,6 +371,8 @@ async function hapus(modul, id, user) {
   try {
     await c.query('BEGIN'); const r = await satu(c, modul, id, true);
     if (modul === 'project') {
+      const anak = (await c.query(`SELECT count(*)::int AS n FROM projects WHERE parent_code = $1`, [r.kode])).rows[0].n;
+      if (anak) throw bad(`Proyek ${r.kode} masih menjadi induk ${anak} sub-proyek. Lepaskan sub-proyeknya dulu.`);
       const deps = ['rab_docs', 'rab_items', 'purchase_requests', 'stock_movements', 'site_reports', 'project_costs', 'progress_reports', 'approvals', 'variation_orders', 'termins', 'subcontracts', 'subcontract_opnames'];
       const sql = deps.map(t => `(SELECT count(*)::int FROM ${t} WHERE project_code = $1)`).join(' + ');
       const n = (await c.query(`SELECT (${sql})::int AS n`, [r.kode])).rows[0].n;
@@ -417,6 +419,62 @@ async function putuskan(id, setuju, user, catatan) {
 }
 // efek keputusan approval akhir pada dokumen asalnya (VO, termin, SPK, opname). PR ditangani di putuskan().
 const PUTUSAN = {}, SEBELUM = {}, SESUDAH = {}, HAPUS = {};
+// ---- struktur proyek: proyek induk (isParent) membawahi sub-proyek (parentCode). Induk dipilih dari proyek CMS yang ditandai induk. ----
+SEBELUM.project = async (c, data, lamaR, user, set, body = {}) => {
+  const kode = lamaR ? lamaR.kode : null;
+  if (lamaR && body.isParent === undefined) data.isParent = !!lamaR.data.isParent;      // pemanggil lama yang tidak mengirim kolom ini: pertahankan
+  if (lamaR && body.parentCode === undefined) data.parentCode = lamaR.data.parentCode || '';
+  data.isParent = !!data.isParent; data.parentCode = String(data.parentCode || '').trim();
+  if (data.parentCode) {
+    if (kode && data.parentCode === kode) throw bad('Proyek tidak bisa menjadi induk dirinya sendiri.');
+    const p = (await c.query(`SELECT kode, is_parent, parent_code FROM projects WHERE kode = $1`, [data.parentCode])).rows[0];
+    if (!p) throw bad(`Proyek induk ${data.parentCode} tidak ditemukan.`);
+    if (!p.is_parent) throw bad(`${data.parentCode} belum ditandai sebagai proyek induk. Buka proyek itu lalu nyalakan "Proyek induk".`);
+    if (kode) for (let k = p.parent_code, n = 0; k && n < 50; n++) {   // cegah lingkaran: induk tidak boleh berada di bawah proyek ini
+      if (k === kode) throw bad(`${data.parentCode} adalah sub-proyek dari ${kode}, jadi tidak bisa dijadikan induknya.`);
+      k = (await c.query(`SELECT parent_code FROM projects WHERE kode = $1`, [k])).rows[0]?.parent_code || '';
+    }
+  }
+  if (kode && !data.isParent) {
+    const n = (await c.query(`SELECT count(*)::int AS n FROM projects WHERE parent_code = $1`, [kode])).rows[0].n;
+    if (n) throw bad(`${kode} masih menjadi induk ${n} sub-proyek. Pindahkan atau lepaskan sub-proyeknya dulu sebelum mematikan "Proyek induk".`);
+  }
+};
+// semua sub-proyek (bertingkat) di bawah satu induk
+async function turunanProyek(c, kode) {
+  const r = await c.query(`WITH RECURSIVE t AS (SELECT kode, parent_code, 1 AS lv FROM projects WHERE parent_code = $1
+    UNION ALL SELECT p.kode, p.parent_code, t.lv + 1 FROM projects p JOIN t ON p.parent_code = t.kode WHERE t.lv < 20) SELECT kode, parent_code, lv FROM t`, [kode]);
+  return r.rows;
+}
+// rekap proyek induk: anggaran, RAB, PO, actual dan sisa semua sub-proyek
+async function rekapInduk(kode) {
+  const c = await db.connect();
+  try {
+    const induk = await cariKode(c, 'project', kode); if (!induk) throw bad('Proyek tidak ditemukan.', 404);
+    if (!induk.data.isParent) throw bad(`${kode} bukan proyek induk.`);
+    const anak = await turunanProyek(c, kode);
+    const all = await ambilModul(c, ['project', 'rab', 'procurement', 'cost', 'progress']), set = await pengaturan(c);
+    all.pengaturanZ = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {};
+    const baris = [];
+    for (const a of [{ kode, parent_code: induk.data.parentCode || '', lv: 0 }, ...anak]) {
+      const p = all.project.find(x => x.projectCode === a.kode); if (!p) continue;
+      const adaRab = all.rab.some(r => r.projectCode === a.kode);
+      if (a.lv === 0 && !adaRab) continue;   // induk tanpa RAB sendiri tidak perlu jadi baris
+      const k = hitungCosting(all, a.kode, set);
+      baris.push({ kode: a.kode, nama: p.projectName, induk: a.parent_code, tingkat: a.lv, isParent: !!p.isParent, status: p.status || '', kontrak: N(p.contractValue), budget: k.ringkas.budget, rab: k.ringkas.rab,
+        committed: k.ringkas.committed, actual: k.ringkas.actual, sisa: k.ringkas.sisa, akhir: k.ringkas.akhir, laba: k.ringkas.laba, progres: k.ringkas.progres, rabDok: new Set(all.rab.filter(r => r.projectCode === a.kode).map(r => r.rabDoc)).size });
+    }
+    const jum = (f, arr = baris) => arr.reduce((s, x) => s + N(x[f]), 0);
+    // nilai kontrak & estimasi biaya: pakai angka proyek induk bila diisi (anggaran keseluruhan), selain itu jumlah sub-proyek — tidak dijumlah dobel
+    const sub = baris.filter(x => x.tingkat > 0), langsung = sub.filter(x => x.induk === kode);
+    const subKontrak = jum('kontrak', langsung), subBudget = jum('budget', langsung);
+    const kontrak = N(induk.data.contractValue) || subKontrak, budget = N(induk.data.budget) || subBudget;
+    const total = { kontrak, budget, subKontrak, subBudget, rab: jum('rab'), committed: jum('committed'), actual: jum('actual') };
+    total.sisa = budget - total.committed - total.actual; total.pctPakai = budget ? (total.committed + total.actual) / budget * 100 : 0;
+    total.lebihAnggaran = N(induk.data.budget) > 0 && subBudget > N(induk.data.budget) + 0.5 ? subBudget - N(induk.data.budget) : 0;
+    return { induk: { kode, nama: induk.data.projectName, pelanggan: induk.data.customer || '', kontrak: N(induk.data.contractValue), budget: N(induk.data.budget) }, subProyek: anak.length, baris, total };
+  } finally { c.release(); }
+}
 async function setelahPutusan(c, a, setuju, user) { for (const f of Object.values(PUTUSAN)) await f(c, a, setuju, user); }
 
 // baris PO: dari form PO (barang/jasa, qty, satuan, harga, diskon boleh diubah, baris boleh ditambah/dihapus), tiap baris wajib ada di RAB proyek.
@@ -805,7 +863,7 @@ function bersihkanBarisRab(raw, set) {
   return arr.map((i, n) => {
     const type = i.type === 'Jasa' ? 'Jasa' : 'Barang';
     const o = { id: i.id ? String(i.id) : '', type, itemCode: String(i.itemCode || '').trim().slice(0, 80), material: String(i.material).trim().slice(0, 200), accountCode: String(i.accountCode || '').trim().slice(0, 60), accountName: String(i.accountName || '').trim().slice(0, 200),
-      wbs: String(i.wbs || '').trim().slice(0, 120), budgetQty: Number(i.budgetQty), unit: String(i.unit || '').trim().slice(0, 40) || (type === 'Jasa' ? 'Pcs' : ''), unitPrice: Number(i.unitPrice || 0),
+      kelompok: String(i.kelompok || '').trim().slice(0, 120), wbs: String(i.wbs || '').trim().slice(0, 120), budgetQty: Number(i.budgetQty), unit: String(i.unit || '').trim().slice(0, 40) || (type === 'Jasa' ? 'Pcs' : ''), unitPrice: Number(i.unitPrice || 0),
       warningAt: Number(i.warningAt) || N(set.warningAt) || 80, zahirProductId: String(i.zahirProductId || '').slice(0, 80), zahirAccountId: String(i.zahirAccountId || '').slice(0, 80) };
     if (!(o.budgetQty > 0)) throw bad(`Baris ${n + 1}: kuantitas harus lebih dari 0.`); if (!(o.unitPrice >= 0)) throw bad(`Baris ${n + 1}: harga tidak boleh negatif.`);
     if (type === 'Barang' && !o.unit) throw bad(`Baris ${n + 1}: satuan wajib diisi.`);
@@ -819,7 +877,7 @@ async function rabDocs() {
   try {
     const all = await ambilModul(c, ['rabdoc', 'rab', 'procurement']), set = await pengaturan(c); const lines = hitung('rab', all.rab, all, set);
     return (all.rabdoc || []).map(d => { const l = lines.filter(x => x.rabDoc === d.kode); const st = ['Exceeded', 'Critical', 'Warning'].find(s => l.some(x => x.status === s)) || 'Aman';
-      return { ...d, rabNo: d.kode, itemCount: l.length, barang: l.filter(x => x.type !== 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), jasa: l.filter(x => x.type === 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), total: l.reduce((s, x) => s + x.budgetAmount, 0), status: st }; });
+      return { ...d, rabNo: d.kode, subCount: (all.rabdoc || []).filter(x => x.parentRab === d.kode).length, itemCount: l.length, barang: l.filter(x => x.type !== 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), jasa: l.filter(x => x.type === 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), total: l.reduce((s, x) => s + x.budgetAmount, 0), status: st }; });
   } finally { c.release(); }
 }
 async function rabDoc(kode) {
@@ -831,7 +889,14 @@ async function rabDoc(kode) {
     const rabRows = await repo.fetchModul(c, 'rab', { rabDoc: kode, orderBy: 'id' });
     const prs = (await repo.fetchModul(c, 'procurement', { projectCode: d.projectCode })).filter(p => PR_TERTAHAN.includes(p.status));
     const items = hitung('rab', rabRows, { procurement: prs }, set).sort((a, b) => N(a.line) - N(b.line)).map(x => ({ ...x, used: pakai(x, prs) }));
-    return { ...d, rabNo: d.kode, items };
+    // RAB induk & sub-RAB beserta nilainya (rekap)
+    const nilaiDok = async k => N((await c.query(`SELECT coalesce(sum(budget_qty * unit_price), 0)::float8 AS v FROM rab_items WHERE rab_doc = $1`, [k])).rows[0].v);
+    const induk = d.parentRab ? (await c.query(`SELECT kode, project_code, description FROM rab_docs WHERE kode = $1`, [d.parentRab])).rows[0] : null;
+    const anak = (await c.query(`WITH RECURSIVE t AS (SELECT kode, project_code, description, parent_rab, 1 AS lv FROM rab_docs WHERE parent_rab = $1
+      UNION ALL SELECT r.kode, r.project_code, r.description, r.parent_rab, t.lv + 1 FROM rab_docs r JOIN t ON r.parent_rab = t.kode WHERE t.lv < 20) SELECT * FROM t ORDER BY lv, kode`, [kode])).rows;
+    const subRab = []; for (const a of anak) subRab.push({ kode: a.kode, projectCode: a.project_code, description: a.description, induk: a.parent_rab, tingkat: a.lv, total: await nilaiDok(a.kode) });
+    const sendiri = items.reduce((s, x) => s + N(x.budgetAmount), 0), nilaiSub = subRab.reduce((s, x) => s + x.total, 0);
+    return { ...d, rabNo: d.kode, items, induk: induk ? { kode: induk.kode, projectCode: induk.project_code, description: induk.description } : null, subRab, rekap: { sendiri, sub: nilaiSub, total: sendiri + nilaiSub } };
   } finally { c.release(); }
 }
 // opt.uji: jalankan semua pemeriksaan (proyek, baris, dobel, budget) lalu dibatalkan — dipakai pratinjau impor RAB
@@ -845,6 +910,19 @@ async function simpanRabDoc(body, user, kode, opt = {}) {
     let doc = kode ? await cariKode(c, 'rabdoc', kode, true) : null; if (kode && !doc) throw bad('Dokumen RAB tidak ditemukan.', 404);
     if (doc && doc.data.projectCode !== projectCode) throw bad('Proyek dokumen RAB tidak bisa diganti. Buat dokumen RAB baru untuk proyek lain.');
     const head = { projectCode, date, description: String(body.description || '').slice(0, 2000) };
+    // RAB induk → sub-RAB: induk boleh dari proyek yang sama atau dari proyek induk di atasnya
+    const parentRab = body.parentRab === undefined && doc ? (doc.data.parentRab || '') : String(body.parentRab || '').trim().slice(0, 80);
+    if (parentRab) {
+      if (parentRab === (doc ? doc.kode : String(body.rabNo || ''))) throw bad('RAB tidak bisa menjadi induk dirinya sendiri.');
+      const pr = await cariKode(c, 'rabdoc', parentRab); if (!pr) throw bad(`RAB induk ${parentRab} tidak ditemukan.`);
+      const atas = []; for (let k = projectCode, n = 0; k && n < 20; n++) { atas.push(k); k = (await c.query(`SELECT parent_code FROM projects WHERE kode = $1`, [k])).rows[0]?.parent_code || ''; }
+      if (!atas.includes(pr.data.projectCode)) throw bad(`RAB induk ${parentRab} milik proyek ${pr.data.projectCode}. Pilih RAB dari proyek ${projectCode} atau dari proyek induknya.`);
+      if (doc) for (let k = pr.data.parentRab, n = 0; k && n < 50; n++) {
+        if (k === doc.kode) throw bad(`${parentRab} adalah sub-RAB dari ${doc.kode}, jadi tidak bisa dijadikan induknya.`);
+        k = (await c.query(`SELECT parent_rab FROM rab_docs WHERE kode = $1`, [k])).rows[0]?.parent_rab || '';
+      }
+    }
+    head.parentRab = parentRab;
     if (doc) {   // revisi: potret isi lama dulu (versi 0 = RAB awal) bila baris berubah
       const lamaB = (await c.query(`SELECT type, material, budget_qty, unit_price FROM rab_items WHERE rab_doc = $1`, [doc.kode])).rows.map(r => [r.type, r.material, N(r.budget_qty), N(r.unit_price)].join('|')).sort().join(';');
       const baruB = items.map(i => [i.type, i.material, N(i.budgetQty), N(i.unitPrice)].join('|')).sort().join(';');
@@ -879,6 +957,8 @@ async function hapusRabDoc(kode, user) {
   const c = await db.connect();
   try {
     await c.query('BEGIN'); const d = await cariKode(c, 'rabdoc', kode, true); if (!d) throw bad('Dokumen RAB tidak ditemukan.', 404);
+    const sub = (await c.query(`SELECT string_agg(kode, ', ' ORDER BY kode) AS k, count(*)::int AS n FROM rab_docs WHERE parent_rab = $1`, [kode])).rows[0];
+    if (sub.n) throw bad(`RAB ${kode} masih menjadi induk ${sub.n} sub-RAB (${sub.k}). Lepaskan atau hapus sub-RAB-nya dulu.`);
     const prs = await ambil(c, 'procurement'); const l = (await c.query(`SELECT * FROM rab_items WHERE rab_doc = $1 FOR UPDATE`, [kode])).rows.map(r => repo.toLegacyRow('rab', repo.rowToDoc('rab', r)));
     const dipakai = l.find(r => pakai(r.data, prs) > 0); if (dipakai) throw bad(`RAB ${kode} tidak bisa dihapus: "${dipakai.data.material}" sudah terpakai/dipesan.`);
     await c.query(`DELETE FROM rab_items WHERE rab_doc = $1`, [kode]); await repo.deleteModul(c, 'rabdoc', d.id);
@@ -940,4 +1020,4 @@ async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
     return { material, kode, proyek, ringkas, baris };
   } finally { c.release(); }
 }
-module.exports = { jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+module.exports = { rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
