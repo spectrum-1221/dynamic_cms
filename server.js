@@ -657,6 +657,7 @@ app.post('/api/approval/:id/putus', wrap(async (req, res) => { const hak = await
 app.get('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'lihat'); res.json(await L.infoTerima(req.params.prId)); }));
 app.post('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'proses'); res.json(await L.terimaBarang(req.params.prId, req.body || {}, siapa(req))); }));
 app.delete('/api/grn/:prId/:id', wrap(async (req, res) => { await cekAkses(req, 'po', 'hapus'); res.json(await L.batalTerima(req.params.id, siapa(req))); }));
+app.get('/api/stok/jejak', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'lihat'); res.json(await L.jejakBarang({ material: req.query.material, kode: req.query.kode, proyek: req.query.proyek })); }));
 app.post('/api/stok', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'tambah'); res.json(await L.gerakStok(req.body || {}, siapa(req))); }));
 app.get('/api/dasbor', wrap(async (req, res) => { await cekAkses(req, 'dashboard', 'lihat'); const p = String(req.query.proyek || '').slice(0, 60); res.json(await cachedRead(req, `dasbor:${p}`, () => L.dasbor(p))); }));
 // ringkasan nilai budget proyek untuk form RAB / PR / PO (estimasi biaya, total RAB, komitmen PR + PO)
