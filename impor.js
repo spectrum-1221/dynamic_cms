@@ -106,4 +106,61 @@ function barisRab(tabel) {
   if (items.length > 300) throw Object.assign(new Error(`File berisi ${items.length} baris; maksimal 300 baris per dokumen RAB. Pecah menjadi beberapa dokumen.`), { status: 400 });
   return { items, peringatan, kolom: Object.keys(peta) };
 }
-module.exports = { bacaZip, bacaXlsx, bacaTeks, bacaTabel, angka, petakan, barisRab };
+// ---------- impor banyak dokumen RAB sekaligus ----------
+// Satu file berisi banyak dokumen: tiap baris membawa No. RAB (opsional) dan Kode Proyek. Baris dengan No. RAB sama = satu dokumen;
+// tanpa No. RAB, baris dikelompokkan per proyek (+ tanggal + keterangan). Kolom baris sama dengan impor baris RAB.
+const POLA_DOK = {
+  rabNo: /^(no\.? ?rab|nomor rab|no\.? dokumen|nomor dokumen|rab no\.?)$/i,
+  proyek: /^(proyek|kode proyek|project|project code|no\.? proyek)$/i,
+  tanggal: /^(tanggal|tgl\.?|date|tanggal rab)$/i,
+  keterangan: /^(keterangan|catatan|keterangan rab|description)$/i,
+};
+function petakanDok(header) {
+  const h = header.map(x => String(x ?? '').trim().replace(/\s+/g, ' ')); const peta = {}, pakai = new Set();
+  for (const [k, re] of [...Object.entries(POLA_DOK), ...Object.entries(POLA)]) { const i = h.findIndex((x, j) => re.test(x) && !pakai.has(j)); if (i >= 0) { peta[k] = i; pakai.add(i); } }
+  return peta;
+}
+// tanggal: angka seri Excel, 2026-12-25, 25/12/2026, 25-12-2026 → YYYY-MM-DD ('' bila tidak terbaca)
+function tanggalKe(v) {
+  if (v == null || v === '') return '';
+  if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 86400000)); return d.toISOString().slice(0, 10); }
+  const s = String(v).trim(); let m;
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  if ((m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/.exec(s))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return '';
+}
+function dokumenRab(tabel) {
+  let hi = -1, peta = null;
+  for (let i = 0; i < Math.min(15, tabel.length); i++) { const p = petakanDok(tabel[i]); if (p.material != null && p.qty != null) { hi = i; peta = p; break; } }
+  if (hi < 0) throw Object.assign(new Error('Judul kolom tidak dikenali. Gunakan template impor RAB: kolom wajib "Kode Proyek", "Uraian" dan "Volume".'), { status: 400 });
+  if (peta.proyek == null) throw Object.assign(new Error('Kolom "Kode Proyek" tidak ditemukan. Tiap baris harus menyebut proyeknya (lihat template impor RAB).'), { status: 400 });
+  const docs = new Map(), peringatan = []; let akhir = null;
+  for (let i = hi + 1; i < tabel.length; i++) {
+    const r = tabel[i]; const sel = k => peta[k] != null ? r[peta[k]] : '';
+    const material = String(sel('material') ?? '').trim(); if (!material && !String(sel('proyek') ?? '').trim()) continue;
+    const proyek = String(sel('proyek') ?? '').trim() || (akhir ? akhir.projectCode : '');
+    const rabNo = String(sel('rabNo') ?? '').trim() || (akhir && !String(sel('proyek') ?? '').trim() ? akhir.rabNo : '');
+    if (!proyek) { peringatan.push(`Baris ${i + 1}: kode proyek kosong, dilewati.`); continue; }
+    const tglMentah = sel('tanggal'), tgl = tanggalKe(tglMentah), ket = String(sel('keterangan') ?? '').trim();
+    if (tglMentah !== '' && tglMentah != null && !tgl) peringatan.push(`Baris ${i + 1}: tanggal "${tglMentah}" tidak terbaca, memakai tanggal hari ini.`);
+    const kunci = rabNo ? 'no:' + rabNo.toLowerCase() : 'p:' + proyek.toLowerCase() + '|' + (tgl || (akhir && akhir.projectCode === proyek ? akhir.date : '')) + '|' + (ket || (akhir && akhir.projectCode === proyek ? akhir.description : ''));
+    let d = docs.get(kunci);
+    if (!d) { d = { rabNo, projectCode: proyek, date: tgl, description: ket, items: [], baris: [], wbs: '' }; docs.set(kunci, d); }
+    else { if (rabNo && d.projectCode.toLowerCase() !== proyek.toLowerCase()) peringatan.push(`Baris ${i + 1}: No. RAB ${rabNo} sudah dipakai untuk proyek ${d.projectCode}; baris ini ikut dokumen tersebut.`); if (!d.date && tgl) d.date = tgl; if (!d.description && ket) d.description = ket; }
+    akhir = d;
+    if (!material) continue;
+    const qty = angka(sel('qty')); const harga = peta.harga != null ? angka(sel('harga')) : 0;
+    if (!(qty > 0)) { if (!/^(sub ?total|total|jumlah|grand total)/i.test(material)) d.wbs = material.slice(0, 120); continue; }   // baris judul kelompok → WBS
+    const jenisT = String(sel('jenis') ?? ''), akun = String(sel('akun') ?? '').trim();
+    const type = /jasa|upah|service|tenaga|sewa/i.test(jenisT) || (!jenisT && akun) ? 'Jasa' : 'Barang';
+    if (!(harga >= 0)) peringatan.push(`Baris ${i + 1}: harga "${sel('harga')}" tidak terbaca, diisi 0.`);
+    d.items.push({ type, itemCode: type === 'Barang' ? String(sel('kode') ?? '').trim().slice(0, 80) : '', material: material.slice(0, 200), accountCode: type === 'Jasa' ? (akun || String(sel('kode') ?? '').trim()).slice(0, 60) : '', wbs: String(sel('wbs') || d.wbs || '').trim().slice(0, 120), budgetQty: qty, unit: String(sel('satuan') ?? '').trim().slice(0, 40), unitPrice: harga >= 0 ? harga : 0 });
+    d.baris.push(i + 1);
+  }
+  const out = [...docs.values()].filter(d => d.items.length).map(({ wbs, ...d }) => d);
+  if (!out.length) throw Object.assign(new Error('Tidak ada baris dengan kode proyek, uraian dan volume > 0.'), { status: 400 });
+  if (out.length > 100) throw Object.assign(new Error(`File berisi ${out.length} dokumen RAB; maksimal 100 dokumen per impor.`), { status: 400 });
+  for (const d of out) if (d.items.length > 300) throw Object.assign(new Error(`Dokumen ${d.rabNo || d.projectCode} berisi ${d.items.length} baris; maksimal 300 baris per dokumen RAB.`), { status: 400 });
+  return { docs: out, peringatan, kolom: Object.keys(peta) };
+}
+module.exports = { bacaZip, bacaXlsx, bacaTeks, bacaTabel, angka, petakan, barisRab, dokumenRab, tanggalKe };

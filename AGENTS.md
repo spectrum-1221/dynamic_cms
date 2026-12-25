@@ -8,7 +8,7 @@
   - `repo.js` pemetaan tabel relasional ↔ objek dokumen (`rowToDoc`, `valsFor`). Modul baru = tambah di `MODUL_TBL`, `rowToDoc`, `valsFor`, dan tabel di `db.js`.
   - `db.js` skema (daftar `DATA`, idempotent, dijalankan tiap start) + pool per database. `migrateLegacy` memindahkan format lama (`catatan` jsonb) sekali.
   - `cadangan.js` backup/restore (pg_dump bila ada, selain itu JSON .json.gz) + cadangan otomatis harian.
-  - `impor.js` pembaca .xlsx/CSV tanpa pustaka (impor baris RAB).
+  - `impor.js` pembaca .xlsx/CSV tanpa pustaka (impor baris RAB ke form, dan `dokumenRab` = banyak dokumen RAB sekaligus: rute `/api/rabdoc/impor-dok/{template,cek,simpan}`, jawaban NDJSON bertahap untuk tampilan kemajuan; `cek` menguji `simpanRabDoc(…, { uji: true })` lalu dibatalkan).
   - `laporan.js` normalizer laporan Zahir. `public/modul.js` definisi modul (field/kolom/label) + daftar `AKSES`, dipakai server & browser.
 - Data: satu data CMS = satu database PostgreSQL. Semua query data lewat `db.q`/`db.connect()` (database data CMS aktif via AsyncLocalStorage); `db.pool.query` hanya untuk tabel global (pengguna, ruang, sesi).
 - Tabel per modul (tenders, projects, rab_docs, rab_items, purchase_requests(+_items), purchase_orders(+_items), goods_receipts(+_items), inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, variation_orders, termins, subcontracts, subcontract_opnames, rab_revisions, lampiran); master Zahir di `master_*`; jejak aktivitas di `jejak`; pengaturan di `pengaturan` (k/v jsonb: `umum`, `approver` = hak approval & akses per pengguna, `zahir`, …).
