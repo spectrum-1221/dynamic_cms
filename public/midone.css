@@ -1,0 +1,1205 @@
+/* Midone Rubick Design System — Light Mode default + Dark Mode toggle (html.dark) */
+:root {
+  --m-frame: #1b3b96;
+  --m-frame-grad: linear-gradient(155deg, #2145a8 0%, #1b3b96 48%, #152e78 100%);
+  --m-bg: #f6f8fb;
+  --m-card: #ffffff;
+  --m-card-alt: #f8fafc;
+  --m-box: #ffffff;
+  --m-ink: #0f172a;
+  --m-ink-2: #475569;
+  --m-muted: #64748b;
+  --m-border: rgba(15, 23, 42, 0.08);
+  --m-border-2: rgba(15, 23, 42, 0.05);
+  --m-input: #dbe3ee;
+  --m-hover: rgba(15, 23, 42, 0.04);
+  --m-primary: #2145a8;
+  --m-primary-hover: #1a378a;
+  --m-primary-soft: rgba(33, 69, 168, 0.1);
+  --m-success: #059669;
+  --m-success-soft: rgba(16, 185, 129, 0.1);
+  --m-warn: #d97706;
+  --m-warn-soft: rgba(245, 158, 11, 0.12);
+  --m-danger: #e11d48;
+  --m-danger-soft: rgba(225, 29, 72, 0.1);
+  --m-purple: #7c3aed;
+  --m-purple-soft: rgba(124, 58, 237, 0.1);
+  --m-shadow-box: 0 2px 10px rgba(15, 23, 42, 0.04);
+  --m-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --m-radius-shell: 26px;
+  --m-radius-box: 16px;
+  --m-radius-card: 12px;
+  --m-radius-ctrl: 10px;
+  /* map legacy tokens cleanly */
+  --bg: var(--m-bg);
+  --card: var(--m-card);
+  --ink: var(--m-ink);
+  --ink-2: var(--m-ink-2);
+  --muted: var(--m-muted);
+  --line: var(--m-border);
+  --line-2: var(--m-border-2);
+  --blue: var(--m-primary);
+  --blue-50: var(--m-primary-soft);
+  --green: var(--m-success);
+  --green-50: var(--m-success-soft);
+  --red: var(--m-danger);
+  --red-50: var(--m-danger-soft);
+  --amber: var(--m-warn);
+  --amber-50: var(--m-warn-soft);
+  --r: var(--m-radius-box);
+  --shadow: var(--m-shadow-card);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color-scheme: light;
+}
+
+html.dark {
+  --m-frame: #0c0f15;
+  --m-frame-grad: #0c0f15;
+  --m-bg: #11151b;
+  --m-card: #181c24;
+  --m-card-alt: #1e232d;
+  --m-box: rgba(255, 255, 255, 0.035);
+  --m-ink: #f1f5f9;
+  --m-ink-2: #94a3b8;
+  --m-muted: #64748b;
+  --m-border: rgba(255, 255, 255, 0.1);
+  --m-border-2: rgba(255, 255, 255, 0.06);
+  --m-input: rgba(255, 255, 255, 0.13);
+  --m-hover: rgba(255, 255, 255, 0.045);
+  --m-primary: #4874f6;
+  --m-primary-hover: #5b83f8;
+  --m-primary-soft: rgba(72, 116, 246, 0.16);
+  --m-success: #34d399;
+  --m-success-soft: rgba(52, 211, 153, 0.15);
+  --m-warn: #fbbf24;
+  --m-warn-soft: rgba(251, 191, 36, 0.15);
+  --m-danger: #fb7185;
+  --m-danger-soft: rgba(251, 113, 133, 0.16);
+  --m-purple: #a78bfa;
+  --m-purple-soft: rgba(167, 139, 250, 0.16);
+  --m-shadow-box: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 20px -2px rgba(0, 0, 0, 0.45);
+  --m-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --m-radius-shell: 22px;
+  --bg: var(--m-bg);
+  color-scheme: dark;
+}
+
+body {
+  background: var(--m-frame-grad);
+  background-attachment: fixed;
+  color: var(--m-ink);
+  font-size: 14px;
+  letter-spacing: 0.01em;
+}
+
+/* ---- Midone Rubick Royal Blue Frame + Curved Active Tab + Inset Main Panel ---- */
+.shell {
+  grid-template-columns: 260px 1fr;
+  padding: 14px 14px 14px 0;
+  gap: 0;
+  background: var(--m-frame-grad);
+  min-height: 100vh;
+}
+.shell.mini {
+  grid-template-columns: 76px 1fr;
+}
+.side {
+  background: transparent;
+  color: #ffffff;
+  height: calc(100vh - 28px);
+  top: 14px;
+  overflow: visible;
+}
+.side-head {
+  height: 58px;
+  padding: 0 14px 0 20px;
+  background: transparent;
+  border-bottom: 0;
+}
+.brand img.mk {
+  height: 30px;
+  width: 30px;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+.brand .bn b {
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+.brand .bn small {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.68);
+  font-weight: 500;
+}
+.side-toggle {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.88);
+}
+.side-toggle:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+.side-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+
+.side-nav {
+  padding: 10px 0 14px 14px;
+  scrollbar-width: none;
+}
+.side-nav::-webkit-scrollbar {
+  display: none;
+}
+.side-nav .sec {
+  margin: 14px 14px 6px 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.48);
+  text-transform: uppercase;
+}
+.side-nav a,
+.side-bottom > a {
+  height: 40px;
+  padding: 0 14px;
+  margin: 0 14px 3px 0;
+  border-radius: 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.82);
+  gap: 11px;
+  border: 0;
+  position: relative;
+  transition: background-color 0.14s, color 0.14s;
+}
+.side-nav a:focus,
+.side-bottom > a:focus {
+  outline: none;
+}
+.side-nav a:focus-visible,
+.side-bottom > a:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: -2px;
+}
+.side-nav a svg,
+.side-bottom > a svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.75;
+  opacity: 0.88;
+}
+.side-nav a:hover,
+.side-bottom > a:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* Signature Midone Rubick Light Mode: concave white active tab flowing seamlessly into .main */
+html:not(.dark) .shell:not(.mini) .side-nav a.on {
+  background: var(--m-bg);
+  color: var(--m-ink);
+  font-weight: 600;
+  margin-right: 0;
+  padding-right: 22px;
+  border-radius: 22px 0 0 22px;
+  z-index: 2;
+}
+html:not(.dark) .shell:not(.mini) .side-nav a.on::before,
+html:not(.dark) .shell:not(.mini) .side-nav a.on::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+}
+html:not(.dark) .shell:not(.mini) .side-nav a.on::before {
+  top: -22px;
+  background: radial-gradient(circle at 0 0, transparent 22px, var(--m-bg) 22.5px);
+}
+html:not(.dark) .shell:not(.mini) .side-nav a.on::after {
+  bottom: -22px;
+  background: radial-gradient(circle at 0 100%, transparent 22px, var(--m-bg) 22.5px);
+}
+html:not(.dark) .shell:not(.mini) .side-nav a.on svg {
+  color: var(--m-primary);
+  opacity: 1;
+}
+html:not(.dark) .shell.mini .side-nav a.on {
+  background: #ffffff;
+  color: var(--m-primary);
+}
+
+/* Dark Mode active pill */
+html.dark .side-nav a.on,
+html.dark .side-bottom > a.on {
+  background: var(--m-card);
+  color: var(--m-ink);
+  font-weight: 600;
+  border: 1px solid var(--m-border);
+  box-shadow: var(--m-shadow-card);
+}
+html.dark .side-nav a.on svg,
+html.dark .side-bottom > a.on svg {
+  color: var(--m-primary);
+  opacity: 1;
+}
+html.dark .side-nav a,
+html.dark .side-bottom > a {
+  color: var(--m-ink-2);
+}
+html.dark .side-nav a:hover,
+html.dark .side-bottom > a:hover {
+  background: var(--m-hover);
+  color: var(--m-ink);
+}
+html.dark .side-nav .sec {
+  color: var(--m-muted);
+}
+html.dark .brand .bn small {
+  color: var(--m-muted);
+}
+
+.side-nav a .cnt {
+  min-width: 20px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 0;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.side-nav a.on .cnt {
+  background: var(--m-primary-soft);
+  color: var(--m-primary);
+}
+html.dark .side-nav a .cnt {
+  background: var(--m-card);
+  border: 1px solid var(--m-border);
+  color: var(--m-ink-2);
+}
+
+.side-bottom {
+  background: transparent;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 8px 14px 6px;
+}
+.side-bottom > a {
+  margin-right: 0;
+}
+.side-bottom .who {
+  margin: 8px 0 0;
+  padding: 9px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1);
+  gap: 10px;
+}
+.avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 12.5px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.who-txt b {
+  font-size: 12.5px;
+  color: #ffffff;
+  text-transform: none;
+}
+.who-txt small {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  opacity: 1;
+  text-transform: none;
+}
+.side .icon-btn {
+  color: rgba(255, 255, 255, 0.85);
+}
+.side .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+html.dark .side-bottom {
+  border-top-color: var(--m-border-2);
+}
+html.dark .side-bottom .who {
+  background: var(--m-card);
+  border-color: var(--m-border);
+  box-shadow: var(--m-shadow-card);
+}
+html.dark .avatar {
+  background: var(--m-primary-soft);
+  color: var(--m-primary);
+  border-color: rgba(72, 116, 246, 0.28);
+}
+html.dark .who-txt b {
+  color: var(--m-ink);
+}
+html.dark .who-txt small {
+  color: var(--m-muted);
+}
+
+/* Main rounded workspace panel */
+.main {
+  background: var(--m-bg);
+  border: 0;
+  border-radius: var(--m-radius-shell);
+  box-shadow: 0 14px 36px rgba(10, 22, 60, 0.22);
+  overflow: clip;
+  min-height: calc(100vh - 28px);
+}
+html.dark .main {
+  border: 1px solid var(--m-border);
+  box-shadow: var(--m-shadow-box);
+}
+
+/* ---- Sticky Topbar with Breadcrumb + Search ⌘K + Theme Toggle ---- */
+.top {
+  height: 62px;
+  padding: 0 24px;
+  background: color-mix(in srgb, var(--m-bg) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--m-border);
+}
+.top-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.crumb-root,
+.crumb-sec {
+  color: var(--m-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.crumb-sep {
+  color: var(--m-muted);
+  opacity: 0.65;
+  font-size: 14px;
+}
+.top-crumb h1 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--m-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-right {
+  gap: 8px;
+}
+.top-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 240px;
+  height: 34px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--m-radius-ctrl);
+  border: 1px solid var(--m-border);
+  background: var(--m-card);
+  box-shadow: var(--m-shadow-card);
+  gap: 8px;
+  cursor: text;
+}
+.top-search-wrap:focus-within {
+  border-color: var(--m-primary);
+  box-shadow: 0 0 0 3px var(--m-primary-soft);
+}
+.top-search-wrap svg {
+  width: 15px;
+  height: 15px;
+  color: var(--m-muted);
+}
+.top-search-wrap .top-search {
+  width: 100% !important;
+  height: 100% !important;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+  color: var(--m-ink);
+  box-shadow: none !important;
+}
+.top-search-wrap .top-search::placeholder {
+  color: var(--m-muted);
+}
+.top-search-wrap kbd {
+  font: 600 10.5px var(--font);
+  color: var(--m-muted);
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.theme-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--m-radius-ctrl);
+  border: 1px solid var(--m-border);
+  background: var(--m-card);
+  color: var(--m-ink-2);
+  box-shadow: var(--m-shadow-card);
+}
+.theme-btn:hover {
+  background: var(--m-hover);
+  color: var(--m-ink);
+}
+.theme-btn svg {
+  width: 17px;
+  height: 17px;
+}
+html:not(.dark) .theme-btn .ic-sun {
+  display: none;
+}
+html.dark .theme-btn .ic-moon {
+  display: none;
+}
+
+.zchip {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--m-radius-ctrl);
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid var(--m-border);
+}
+.zchip.off {
+  background: var(--m-card);
+  color: var(--m-ink-2);
+}
+.zchip.on {
+  background: var(--m-success-soft);
+  color: var(--m-success);
+  border-color: transparent;
+}
+.zchip.half {
+  background: var(--m-warn-soft);
+  color: var(--m-warn);
+  border-color: transparent;
+}
+.bell {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--m-radius-ctrl);
+  border: 1px solid var(--m-border);
+  background: var(--m-card);
+  color: var(--m-ink-2);
+  box-shadow: var(--m-shadow-card);
+}
+.bell:hover {
+  background: var(--m-hover);
+  color: var(--m-ink);
+}
+.bell svg {
+  width: 17px;
+  height: 17px;
+}
+
+.page {
+  padding: 20px 24px 44px;
+  max-width: 1640px;
+}
+
+/* ---- Midone Buttons & Form Controls ---- */
+.btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--m-radius-ctrl);
+  border: 1px solid var(--m-input);
+  background: var(--m-card);
+  color: var(--m-ink);
+  font: 500 13px var(--font);
+  box-shadow: var(--m-shadow-card);
+  gap: 6px;
+  transition: background-color 0.14s, border-color 0.14s, filter 0.14s;
+}
+.btn:hover {
+  background: var(--m-card-alt);
+  border-color: var(--m-muted);
+}
+.btn svg {
+  width: 15px;
+  height: 15px;
+}
+.btn.primary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0)) var(--m-primary);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.btn.primary:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0)) var(--m-primary-hover);
+  border-color: transparent;
+}
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--m-primary);
+  box-shadow: none;
+}
+.btn.ghost:hover {
+  background: var(--m-primary-soft);
+}
+.btn.small {
+  height: 29px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.btn.ok {
+  background: var(--m-success);
+  border-color: transparent;
+  color: #fff;
+}
+.btn.ok:hover {
+  filter: brightness(0.94);
+}
+.btn.danger {
+  color: var(--m-danger);
+}
+.btn.danger:hover {
+  background: var(--m-danger-soft);
+  border-color: transparent;
+}
+
+input[type=text],
+input[type=search],
+input[type=email],
+input[type=password],
+input:not([type]),
+.tools select,
+.f select,
+.f input,
+.f textarea {
+  height: 36px;
+  border: 1px solid var(--m-input);
+  border-radius: var(--m-radius-ctrl);
+  background: var(--m-card);
+  color: var(--m-ink);
+  font: 13.5px var(--font);
+  padding: 0 11px;
+}
+.f input,
+.f select {
+  height: 38px;
+}
+.f textarea {
+  height: auto;
+  padding: 9px 11px;
+}
+input:focus,
+.f textarea:focus {
+  border-color: var(--m-primary);
+  box-shadow: 0 0 0 3px var(--m-primary-soft);
+}
+.dd-btn {
+  height: 36px;
+  border: 1px solid var(--m-input);
+  border-radius: var(--m-radius-ctrl);
+  background: var(--m-card);
+  color: var(--m-ink);
+  font-size: 13.5px;
+  box-shadow: var(--m-shadow-card);
+}
+.tools .dd-btn {
+  height: 34px;
+}
+.dd-btn:disabled {
+  background: var(--m-card-alt);
+  border-color: var(--m-border);
+  color: var(--m-muted);
+}
+.dd-pop {
+  background: var(--m-card);
+  border: 1px solid var(--m-border);
+  color: var(--m-ink);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+}
+.dd-s {
+  background: var(--m-card-alt);
+}
+.dd-o {
+  color: var(--m-ink);
+}
+.dd-o.on {
+  background: var(--m-primary-soft);
+}
+
+/* ---- Midone Outer Catalog Box + 4-Col Stat Strip + Inner Table Card ---- */
+.m-box {
+  background: var(--m-box);
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius-box);
+  box-shadow: var(--m-shadow-box);
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+.m-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 16px 20px 14px;
+}
+.m-box-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.m-box-title h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--m-ink);
+}
+.m-box-title p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--m-muted);
+}
+.m-box-head .row {
+  margin: 0;
+  gap: 8px;
+}
+
+/* 4-column Midone stat strip (mirrors All products 16 | On menu 14 | Low stock 3 • | Out of stock 2 •) */
+.m-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--m-border);
+  border-bottom: 1px solid var(--m-border);
+  background: var(--m-bg);
+}
+.m-stat {
+  position: relative;
+  padding: 12px 18px;
+  border-right: 1px solid var(--m-border);
+  min-width: 0;
+}
+.m-stat:last-child {
+  border-right: 0;
+}
+.m-stat.act::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--m-primary);
+}
+.m-stat-l {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--m-ink-2);
+}
+.m-stat-v {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+}
+.m-stat-v b {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--m-ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-stat-v i.dot-st {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+}
+.m-stat.k-amber .dot-st {
+  background: var(--m-warn);
+}
+.m-stat.k-red .dot-st {
+  background: var(--m-danger);
+}
+.m-stat.k-green .dot-st {
+  background: var(--m-success);
+}
+.m-stat.k-blue .dot-st,
+.m-stat.k-purple .dot-st {
+  background: var(--m-primary);
+}
+.m-stat small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--m-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-box-body {
+  padding: 14px 16px 16px;
+}
+
+/* Segmented sub-tabs inside m-box */
+.tabs.page-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 12px;
+  border-radius: 10px;
+  background: var(--m-card);
+  border: 1px solid var(--m-border);
+}
+.tabs.page-tabs button {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--m-ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.tabs.page-tabs button.on {
+  background: var(--m-primary);
+  color: #fff;
+}
+
+.tools {
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.tools input[type=search] {
+  width: 240px;
+  height: 34px;
+  font-size: 13px;
+}
+.tools .t-showing {
+  font-size: 12.5px;
+  color: var(--m-muted);
+  white-space: nowrap;
+}
+
+/* Inner Elevated Table Card */
+.tbl-wrap.m-card,
+.tbl-wrap {
+  background: var(--m-card);
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius-card);
+  box-shadow: var(--m-shadow-card);
+}
+.tbl {
+  font-size: 13.5px;
+}
+.tbl th {
+  background: var(--m-card);
+  color: var(--m-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--m-border);
+}
+.tbl td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--m-border-2);
+  color: var(--m-ink);
+  vertical-align: middle;
+}
+.tbl tbody tr:hover td {
+  background: var(--m-hover);
+}
+.tbl td.nw,
+.tbl td:first-child {
+  font-weight: 500;
+}
+.tbl td .sub {
+  font-size: 12px;
+  color: var(--m-muted);
+}
+.tbl tfoot td {
+  background: var(--m-card-alt);
+  color: var(--m-ink);
+  border-top: 1px solid var(--m-border);
+}
+.tbl td.act {
+  background: var(--m-card);
+  box-shadow: -10px 0 12px -12px rgba(0, 0, 0, 0.25);
+}
+.tbl tbody tr:hover td.act {
+  background: var(--m-card-alt);
+}
+.tbl th:last-child:empty {
+  background: var(--m-card);
+}
+.tbl tfoot td:last-child {
+  background: var(--m-card-alt);
+}
+
+/* Pills & Badges tuned for both Light and Dark */
+.pill {
+  padding: 2px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--m-hover);
+  color: var(--m-ink-2);
+}
+.pill.ok {
+  background: var(--m-success-soft);
+  color: var(--m-success);
+  border: 1px solid color-mix(in srgb, var(--m-success) 25%, transparent);
+}
+.pill.warn {
+  background: var(--m-warn-soft);
+  color: var(--m-warn);
+  border: 1px solid color-mix(in srgb, var(--m-warn) 25%, transparent);
+}
+.pill.bad {
+  background: var(--m-danger-soft);
+  color: var(--m-danger);
+  border: 1px solid color-mix(in srgb, var(--m-danger) 25%, transparent);
+}
+.pill.info {
+  background: var(--m-primary-soft);
+  color: var(--m-primary);
+  border: 1px solid color-mix(in srgb, var(--m-primary) 22%, transparent);
+}
+.pill.abu {
+  background: var(--m-hover);
+  color: var(--m-muted);
+}
+
+/* Midone 5-segment stock meter */
+.stk-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.stk-cell b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.stk-bar {
+  display: inline-flex;
+  gap: 2.5px;
+  font-style: normal;
+}
+.stk-bar s {
+  display: block;
+  width: 4px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--m-border);
+  text-decoration: none;
+}
+.stk-bar.ok s.on {
+  background: var(--m-success);
+}
+.stk-bar.low s.on {
+  background: var(--m-warn);
+}
+
+/* Midone Pagination (< 1 2 >) */
+.tbl-foot {
+  margin-top: 12px;
+  padding: 2px 2px 0;
+}
+.tbl-foot #tInfo {
+  font-size: 12.5px;
+  color: var(--m-muted);
+}
+.lap-pg {
+  gap: 5px;
+}
+.lap-pg .btn.small {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: var(--m-radius-ctrl);
+  background: transparent;
+  border-color: transparent;
+  color: var(--m-ink-2);
+  box-shadow: none;
+  font-size: 13px;
+  justify-content: center;
+}
+.lap-pg .btn.small:hover:not(:disabled) {
+  background: var(--m-card);
+  border-color: var(--m-border);
+  color: var(--m-ink);
+}
+.lap-pg .btn.small.pg-on {
+  background: var(--m-card);
+  border-color: var(--m-border);
+  color: var(--m-ink);
+  font-weight: 600;
+  box-shadow: var(--m-shadow-card);
+}
+.lap-pg .btn.small:disabled {
+  opacity: 0.4;
+}
+
+/* ---- Dashboard, Panels, Forms, Modals, Reports (Dark + Light cohesive) ---- */
+.phead h2 {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--m-ink);
+}
+.phead p {
+  font-size: 13px;
+  color: var(--m-muted);
+}
+.kpi {
+  background: var(--m-card);
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius-card);
+  box-shadow: var(--m-shadow-card);
+  padding: 16px;
+}
+.kpi .ki {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.kpi b {
+  font-size: 21px;
+  color: var(--m-ink);
+}
+.k-blue { --kb: var(--m-primary-soft); --kc: var(--m-primary); }
+.k-green { --kb: var(--m-success-soft); --kc: var(--m-success); }
+.k-amber { --kb: var(--m-warn-soft); --kc: var(--m-warn); }
+.k-red { --kb: var(--m-danger-soft); --kc: var(--m-danger); }
+.k-purple { --kb: var(--m-purple-soft); --kc: var(--m-purple); }
+
+.panel {
+  background: var(--m-card);
+  border: 1px solid var(--m-border);
+  border-radius: var(--m-radius-box);
+  box-shadow: var(--m-shadow-card);
+  padding: 18px 20px;
+}
+.panel h3 {
+  font-size: 15px;
+  color: var(--m-ink);
+}
+.donut {
+  background: conic-gradient(var(--dc, var(--m-primary)) 0 var(--p, 0%), var(--m-border) var(--p, 0%) 100%);
+}
+.donut::after {
+  background: var(--m-card);
+}
+.alert {
+  background: var(--m-card-alt);
+  border-color: var(--m-border);
+}
+.alert.bad { background: var(--m-danger-soft); border-color: transparent; }
+.alert.warn { background: var(--m-warn-soft); border-color: transparent; }
+.alert.info { background: var(--m-primary-soft); border-color: transparent; }
+
+/* Dialogs & Modals */
+.dlg {
+  background: var(--m-card);
+  color: var(--m-ink);
+  border: 1px solid var(--m-border);
+  border-radius: 16px;
+}
+.dlg::backdrop {
+  background: rgba(8, 12, 20, 0.6);
+  backdrop-filter: blur(2px);
+}
+.dlg-h {
+  border-bottom: 1px solid var(--m-border);
+}
+.dlg-f {
+  border-top: 1px solid var(--m-border);
+}
+.hint,
+.f .ro,
+.bud,
+.stat,
+.imp-sum div,
+.imp-live,
+.ksearch,
+.kseg,
+.st-menu,
+.ib,
+.lf-item,
+.lap-doc .lap-kpi .lk,
+.cs-t .cs-det > td,
+.trx,
+.trx-sum,
+.trx-act,
+.cosc-top,
+.login-card {
+  background: var(--m-card);
+  border-color: var(--m-border);
+  color: var(--m-ink);
+}
+.hint,
+.f .ro,
+.bud,
+.stat,
+.imp-sum div,
+.imp-live,
+.trx-sum,
+.cs-t .cs-det > td {
+  background: var(--m-card-alt);
+}
+.kseg {
+  background: var(--m-bg);
+}
+.kseg button.on {
+  background: var(--m-card);
+  color: var(--m-primary);
+}
+.kc.on,
+.dd-o.pilih,
+.pickt tr.sel td,
+.st-menu button:hover,
+.lk-row:hover,
+.lk-nm:hover,
+.lap-nav a:hover {
+  background: var(--m-primary-soft);
+}
+.trx input:disabled,
+.trx select:disabled,
+.trx textarea:disabled {
+  background: var(--m-card-alt);
+  color: var(--m-ink-2);
+  border-color: var(--m-border);
+}
+.trx-grid .tbl th {
+  background: var(--m-card-alt);
+  color: var(--m-ink-2);
+}
+.trx-grid .tbl tbody tr:nth-child(even) td {
+  background: var(--m-hover);
+}
+.trx-act {
+  background: color-mix(in srgb, var(--m-bg) 92%, transparent);
+  margin: 16px -24px -44px;
+  padding: 12px 24px;
+}
+.trx-grid .tbl tfoot td {
+  background: var(--m-card);
+}
+.rules-tbl thead th {
+  background: var(--m-card-alt);
+}
+html.dark .trx-grid .tbl tbody tr.warn-row td {
+  background: rgba(251, 191, 36, 0.1) !important;
+}
+html.dark .trx-grid .tbl td input.warn-in {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+  border-color: #f59e0b;
+}
+html.dark .trx-grid .tbl tbody tr.lebih td {
+  background: rgba(251, 113, 133, 0.1) !important;
+}
+html.dark .trx-grid .tbl td input.lebih,
+html.dark .trx-grid .tbl td input.lebih:disabled {
+  background: rgba(251, 113, 133, 0.2);
+  color: #fecdd3;
+  border-color: #fb7185;
+}
+html.dark .login-side {
+  background: linear-gradient(160deg, #11151b 0%, #0c0f15 100%);
+}
+html.dark .login-brand span.bn {
+  color: #f1f5f9;
+}
+html.dark .ld-t thead th {
+  background: #1e3a8a;
+}
+html.dark .ld-t tbody tr:nth-child(even) td,
+html.dark .tbl.co tr.r:nth-child(even) td {
+  background: var(--m-hover);
+}
+
+/* Responsive adjustments */
+@media (max-width: 1100px) {
+  .m-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .m-stat {
+    border-bottom: 1px solid var(--m-border);
+  }
+  .top-search-wrap {
+    width: 180px;
+  }
+  .top-search-wrap kbd {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .shell,
+  .shell.mini {
+    padding: 0;
+  }
+  .side {
+    height: auto;
+    position: static;
+  }
+  .main {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    min-height: 100vh;
+  }
+  .top {
+    padding: 0 16px;
+  }
+  .crumb-root,
+  .crumb-sec,
+  .crumb-sep {
+    display: none;
+  }
+  .top-search-wrap {
+    display: none;
+  }
+  .page {
+    padding: 16px 14px 40px;
+  }
+  .trx-act {
+    margin: 16px -14px -40px;
+    padding: 12px 14px;
+  }
+}
+@media (max-width: 640px) {
+  .m-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .m-box-head {
+    padding: 14px;
+  }
+  .m-box-body {
+    padding: 12px;
+  }
+}

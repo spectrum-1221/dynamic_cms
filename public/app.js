@@ -236,6 +236,7 @@ MODUL.po = { title: 'Purchase Order', desc: 'PO dibuat dengan menarik nomor purc
   fields: [['projectCode', 'Proyek', 'select', 1, '@proyek']], columns: ['poNumber', 'poDate', 'docNo', 'projectCode', 'vendor', 'material', 'totalAmount', 'poStatus'],
   labels: { poNumber: 'No. PO', poDate: 'Tanggal PO', docNo: 'No. PR', projectCode: 'Proyek', vendor: 'Pemasok', material: 'Barang', totalAmount: 'Total', poStatus: 'Status' } };
 const JUDUL = Object.fromEntries(NAV.filter(x => x[0] !== 'sec'));
+const SEC_OF = (() => { let s = 'Ringkasan'; const m = {}; for (const [k, l] of NAV) { if (k === 'sec') s = l.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()); else m[k] = s; } return m; })();
 
 /* ---------- layar: masuk / pilih data / aplikasi ---------- */
 function tampilkan(layar) { for (const id of ['login', 'pilih', 'app']) $('#' + id).classList.toggle('hide', id !== layar); if (layar === 'login') siapkanLogin(); }
@@ -322,6 +323,10 @@ function gambarNav() {
 }
 $('#btnSide').addEventListener('click', () => { $('#app').classList.toggle('mini'); keep.set('mini', $('#app').classList.contains('mini')); });
 if (keep.get('mini')) $('#app').classList.add('mini');
+const terapkanTema = t => { const d = t === 'dark'; document.documentElement.classList.toggle('dark', d); keep.set('theme', d ? 'dark' : 'light'); const b = $('#btnTheme'); if (b) b.title = d ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'; };
+terapkanTema(keep.get('theme') === 'dark' ? 'dark' : 'light');
+$('#btnTheme')?.addEventListener('click', () => terapkanTema(document.documentElement.classList.contains('dark') ? 'light' : 'dark'));
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !$('#app').classList.contains('hide')) { e.preventDefault(); $('#cari')?.focus(); $('#cari')?.select(); } });
 $('#btnLogout').addEventListener('click', keluar);
 const cariTabel = debounce(() => { if ($('#page [data-tabel]')) { TAB.hal = 1; if (modeServer(HAL)) segarHal(); else gambarTabel(); } }, 150);
 $('#cari').addEventListener('input', e => { S.q = e.target.value.trim().toLowerCase(); const fq = $('#fq'); if (fq) fq.value = e.target.value; cariTabel(); });
@@ -334,7 +339,7 @@ async function rute() {
   if (k === 'ganti') return muatPilih();
   HAL = JUDUL[k] ? k : 'dashboard';
   for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === HAL);
-  $('#pageTitle').textContent = JUDUL[HAL]; const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
+  $('#pageTitle').textContent = JUDUL[HAL]; if ($('#pageSec')) $('#pageSec').textContent = SEC_OF[HAL] || 'Ringkasan'; const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
   if (!boleh(navMod(HAL), 'lihat')) { pg.innerHTML = `<div class="hint bad">Akses ditolak: peran "${esc(S.boot?.pengguna?.hak?.role || '')}" tidak punya izin melihat ${esc(JUDUL[HAL])}. Minta pemilik data CMS mengaturnya di menu Pengguna.</div>`; return; }
   pg.classList.toggle('baca-saja', !boleh(navMod(HAL), 'ubah') && !boleh(navMod(HAL), 'tambah') && aksesKu(HAL) === 'baca');
   pg.innerHTML = '<div class="empty">Memuat…</div>';
@@ -375,6 +380,7 @@ function sel(m, k, r) {
   if (k === 'status' || k === 'stockStatus') return pill(v);
   if (k === 'costType') return pill(v);
   if (UANG.has(k)) return rp(v);
+  if (m === 'inventory' && k === 'stock') { const max = Math.max(N(r.minStock) * 2, N(v), 1), seg = N(v) <= 0 ? 0 : Math.min(5, Math.max(1, Math.round((N(v) / max) * 5))), cls = r.stockStatus === 'Stok Rendah' || N(v) <= 0 ? 'low' : 'ok'; return `<span class="stk-cell"><b>${angka(v)}</b><i class="stk-bar ${cls}" aria-hidden="true">${[1, 2, 3, 4, 5].map(i => `<s${i <= seg ? ' class="on"' : ''}></s>`).join('')}</i></span>`; }
   if (QTY.has(k)) return angka(v);
   if (TGL.has(k)) return tgl(v);
   if (k === 'planPct' || k === 'actualPct') return angka(v) + '%';
@@ -487,21 +493,25 @@ async function pgModul(m) {
   const tTambah = m === 'po' ? boleh('po', 'tambah') : boleh(modAct, 'tambah');
   const tCetak = boleh(modAct, 'cetak');
   const eks = typeof TOMBOL_EKSTRA[m] === 'function' ? TOMBOL_EKSTRA[m]() : (TOMBOL_EKSTRA[m] || '');
+  const stats = srv ? statistikSrv(m, r0.stat) : statistik(m, rows);
+  const statHtml = stats.map(([label, nilai, sub, warna], idx) => `<div class="m-stat k-${warna}${idx === 0 ? ' act' : ''}"><span class="m-stat-l">${esc(label)}</span><div class="m-stat-v"><b title="${esc(nilai)}">${esc(nilai)}</b>${idx > 0 ? '<i class="dot-st" aria-hidden="true"></i>' : ''}</div><small>${esc(sub)}</small></div>`).join('');
   $('#page').innerHTML = `
-    <div class="phead"><div><h2>${esc(def.title)}</h2>${def.desc ? `<p>${esc(def.desc)}</p>` : ''}</div><div class="row">${eks}${!def.action || !tTambah ? '' : `<button class="btn ${m === 'approval' ? '' : 'primary'}" type="button" data-aksi="tambah">${ik('plus')}${esc(m === 'subkon' && TAB.tab === 'opname' ? MODUL.opname.action : def.action)}</button>`}</div></div>
-    <div class="kpis">${(srv ? statistikSrv(m, r0.stat) : statistik(m, rows)).map(x => kpi(...x)).join('')}</div>
-    ${m === 'rab' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Dokumen RAB</button><button type="button" data-tab="baris" class="${TAB.tab === 'baris' ? 'on' : ''}">Kontrol budget per baris</button></div>` : ''}
-    ${m === 'subkon' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">SPK</button><button type="button" data-tab="opname" class="${TAB.tab === 'opname' ? 'on' : ''}">Opname</button></div>` : ''}
-    ${m === 'progress' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Catatan progress</button><button type="button" data-tab="kurva" class="${TAB.tab === 'kurva' ? 'on' : ''}">Kurva S</button></div>` : ''}
-    ${m === 'inventory' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Saldo stok</button><button type="button" data-tab="gerak" class="${TAB.tab === 'gerak' ? 'on' : ''}">Riwayat pergerakan</button></div>` : ''}
-    <div class="panel">
-      <div class="tools"><input type="search" id="fq" placeholder="Cari di ${esc(def.title)}" value="${esc(S.q)}">
-        ${m === 'inventory' && TAB.tab !== 'gerak' ? `<select id="fg" aria-label="Filter gudang"><option value="">All warehouse</option>${[...new Set(invZahir(S.rows.inventory || []).map(r => r.warehouse).filter(Boolean))].sort().map(g => `<option${TAB.filterG === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
-        ${pakaiProyek ? `<select id="fp"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${TAB.filterP === p.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>` : ''}
-        ${statusOpt.length ? `<select id="fs"><option value="">Semua status</option>${statusOpt.map(s => `<option${TAB.filterS === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
-        <button class="btn small ghost hide" type="button" id="tReset" data-aksi="resetFilter">Reset filter</button>
-        <span class="sp"></span>${tCetak ? `<button class="btn small" type="button" data-aksi="csv">${ik('unduh')}CSV</button><button class="btn small" type="button" data-aksi="cetak">${ik('cetak')}Cetak</button>` : ''}</div>
-      <div class="tbl-wrap" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div>
+    <div class="m-box">
+      <div class="m-box-head"><div class="m-box-title"><h2>${esc(def.title)}</h2>${def.desc ? `<p>${esc(def.desc)}</p>` : ''}</div><div class="row">${eks}${tCetak ? `<button class="btn" type="button" data-aksi="csv">${ik('unduh')}CSV</button><button class="btn" type="button" data-aksi="cetak">${ik('cetak')}Cetak</button>` : ''}${!def.action || !tTambah ? '' : `<button class="btn ${m === 'approval' ? '' : 'primary'}" type="button" data-aksi="tambah">${ik('plus')}${esc(m === 'subkon' && TAB.tab === 'opname' ? MODUL.opname.action : def.action)}</button>`}</div></div>
+      ${stats.length ? `<div class="m-stats">${statHtml}</div>` : ''}
+      <div class="m-box-body">
+        ${m === 'rab' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Dokumen RAB</button><button type="button" data-tab="baris" class="${TAB.tab === 'baris' ? 'on' : ''}">Kontrol budget per baris</button></div>` : ''}
+        ${m === 'subkon' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">SPK</button><button type="button" data-tab="opname" class="${TAB.tab === 'opname' ? 'on' : ''}">Opname</button></div>` : ''}
+        ${m === 'progress' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Catatan progress</button><button type="button" data-tab="kurva" class="${TAB.tab === 'kurva' ? 'on' : ''}">Kurva S</button></div>` : ''}
+        ${m === 'inventory' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Saldo stok</button><button type="button" data-tab="gerak" class="${TAB.tab === 'gerak' ? 'on' : ''}">Riwayat pergerakan</button></div>` : ''}
+        <div class="tools"><input type="search" id="fq" placeholder="Cari di ${esc(def.title)}…" value="${esc(S.q)}">
+          ${m === 'inventory' && TAB.tab !== 'gerak' ? `<select id="fg" aria-label="Filter gudang"><option value="">All warehouse</option>${[...new Set(invZahir(S.rows.inventory || []).map(r => r.warehouse).filter(Boolean))].sort().map(g => `<option${TAB.filterG === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
+          ${pakaiProyek ? `<select id="fp"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${TAB.filterP === p.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>` : ''}
+          ${statusOpt.length ? `<select id="fs"><option value="">Semua status</option>${statusOpt.map(s => `<option${TAB.filterS === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
+          <button class="btn small ghost hide" type="button" id="tReset" data-aksi="resetFilter">Reset filter</button>
+          <span class="sp"></span><span class="t-showing" id="tShowing"></span></div>
+        <div class="tbl-wrap m-card" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div>
+      </div>
     </div>`;
   if (m === 'inventory' && TAB.tab === 'gerak') await muatHal();
   if (m === 'rab' && TAB.tab === 'data') S.rows.rabdoc = await api('/api/rabdoc');
@@ -614,14 +624,17 @@ function gambarTabel() {
   wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
     <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
     ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
-    : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`) : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`}</div>`;
+    : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.') : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.'}</div>`;
   const adaFilter = !!(S.q || TAB.filterP || TAB.filterS || TAB.filterG);
   $('#tReset')?.classList.toggle('hide', !adaFilter);
+  const infoTxt = nTotal ? (tampilSemua ? `Menampilkan ${nTotal} dari ${nTotal}` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal}`) : '';
+  if ($('#tShowing')) $('#tShowing').textContent = infoTxt;
   $('#tInfo').textContent = nTotal ? (tampilSemua ? `${nTotal} baris` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal} baris`) : '';
+  const pgNums = () => { const arr = [], lo = Math.max(1, TAB.hal - 2), hi = Math.min(totalH, lo + 4); for (let i = Math.max(1, hi - 4); i <= hi; i++) arr.push(`<button class="btn small${i === TAB.hal ? ' pg-on' : ''}" type="button" data-mhal="page" data-hal="${i}">${i}</button>`); return arr.join(''); };
   const pg = $('#tPg');
-  if (pg && srv) pg.innerHTML = nTotal > per ? `<button class="btn small" type="button" data-mhal="prev"${TAB.hal <= 1 ? ' disabled' : ''}>‹</button><span>Hal ${TAB.hal} / ${totalH}</span><button class="btn small" type="button" data-mhal="next"${TAB.hal >= totalH ? ' disabled' : ''}>›</button>` : '';
+  if (pg && srv) pg.innerHTML = nTotal > per ? `<button class="btn small" type="button" data-mhal="prev"${TAB.hal <= 1 ? ' disabled' : ''}>‹</button>${pgNums()}<button class="btn small" type="button" data-mhal="next"${TAB.hal >= totalH ? ' disabled' : ''}>›</button>` : '';
   else if (pg) pg.innerHTML = tersaring.length > per ? (TAB.semua ? `<button class="btn small ghost" type="button" data-mhal="paged">Per ${per} baris</button>`
-    : `<button class="btn small" type="button" data-mhal="prev"${TAB.hal <= 1 ? ' disabled' : ''}>‹</button><span>Hal ${TAB.hal} / ${totalH}</span><button class="btn small" type="button" data-mhal="next"${TAB.hal >= totalH ? ' disabled' : ''}>›</button><button class="btn small ghost" type="button" data-mhal="all">Semua</button>`) : '';
+    : `<button class="btn small" type="button" data-mhal="prev"${TAB.hal <= 1 ? ' disabled' : ''}>‹</button>${pgNums()}<button class="btn small" type="button" data-mhal="next"${TAB.hal >= totalH ? ' disabled' : ''}>›</button><button class="btn small ghost" type="button" data-mhal="all">Semua</button>`) : '';
 }
 $('#page').addEventListener('input', e => { if (e.target.id === 'fq') { S.q = e.target.value.trim().toLowerCase(); $('#cari').value = e.target.value; cariTabel(); } });
 // status tender langsung dari daftar: klik label status → menu pilihan status
@@ -646,7 +659,7 @@ $('#page').addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
   try {
     if (t.dataset.msort) { const k = t.dataset.msort; TAB.dir = TAB.sort === k ? -TAB.dir : 1; TAB.sort = k; TAB.hal = 1; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
-    if (t.dataset.mhal) { const v = t.dataset.mhal; if (v === 'all') TAB.semua = true; else if (v === 'paged') { TAB.semua = false; TAB.hal = 1; } else if (v === 'prev') TAB.hal = Math.max(1, TAB.hal - 1); else if (v === 'next') TAB.hal++; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
+    if (t.dataset.mhal) { const v = t.dataset.mhal; if (v === 'all') TAB.semua = true; else if (v === 'paged') { TAB.semua = false; TAB.hal = 1; } else if (v === 'page') TAB.hal = Math.max(1, +t.dataset.hal || 1); else if (v === 'prev') TAB.hal = Math.max(1, TAB.hal - 1); else if (v === 'next') TAB.hal++; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
     if (t.dataset.tab) { TAB.tab = t.dataset.tab; TAB.sort = null; TAB.hal = 1; await pgModul(HAL); return; }
     const a = t.dataset.aksi, r = t.dataset.r;
     if (a === 'resetFilter') { S.q = ''; TAB.filterP = ''; TAB.filterS = ''; TAB.filterG = ''; TAB.hal = 1; $('#cari').value = ''; if ($('#fq')) $('#fq').value = ''; if ($('#fp')) $('#fp').value = ''; if ($('#fs')) $('#fs').value = ''; if ($('#fg')) $('#fg').value = ''; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }

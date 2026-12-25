@@ -81,6 +81,7 @@
       "uninstallerIcon": "build-resources/icon.ico",
       "installerHeaderIcon": "build-resources/icon.ico"
     },
+    "beforePack": "scripts/before-pack.js",
     "afterPack": "scripts/after-pack.js",
     "asarUnpack": [
       "desktop/splash.html"
