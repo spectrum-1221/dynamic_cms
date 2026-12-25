@@ -629,3 +629,51 @@ tr.rev-ubah td { background: rgba(227, 146, 32, .08); }
 .imp-codes .chip:hover{background:#D7E9F8}
 @media (max-width:640px){.imp-load{flex-direction:column;text-align:center}.imp-sum{grid-template-columns:repeat(2,1fr)}.imp-help{flex-direction:column}}
 @media (prefers-reduced-motion:reduce){.imp-ring::after,.imp-steps li.on i,.imp-live li.on i,.imp-bar span,.imp-check,.imp-check svg{animation:none}.imp-check svg{stroke-dashoffset:0}}
+
+/* ---------- Lacak barang (jejak transaksi satu barang) ---------- */
+.jj-muat{display:flex;align-items:center;justify-content:center;gap:12px;min-height:220px;color:var(--ink-2)}
+.jj-kepala{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.jj-kepala h3{margin:0;font-size:18px;line-height:1.3}
+.jj-kepala select{max-width:260px}
+.jj-alur{list-style:none;margin:0 0 12px;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;counter-reset:jj}
+.jj-alur li{--c:var(--ink-2);--c50:var(--line-2);position:relative;display:flex;flex-direction:column;gap:2px;padding:12px 12px 10px;border:1px solid var(--line);border-top:3px solid var(--c);border-radius:10px;background:var(--card);min-width:0}
+.jj-alur li[data-jj]{cursor:pointer;transition:background .15s,border-color .15s}
+.jj-alur li[data-jj]:hover{background:var(--c50)}
+.jj-alur li.on{background:var(--c50);border-color:var(--c)}
+.jj-alur li[data-jj]:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+.jj-alur li:not(:last-child)::after{content:"";position:absolute;right:-7px;top:50%;width:6px;height:6px;border-top:1.5px solid var(--muted);border-right:1.5px solid var(--muted);transform:translateY(-50%) rotate(45deg)}
+.jj-alur .jj-l{font-size:12px;color:var(--ink-2)}
+.jj-alur b{font-size:20px;font-variant-numeric:tabular-nums;line-height:1.2;color:var(--ink);overflow-wrap:anywhere}
+.jj-alur .jj-s{font-size:12px;color:var(--muted)}
+.jj-alur small{font-size:11.5px;color:var(--c);margin-top:4px;line-height:1.35}
+.jj-pr{--c:var(--amber)!important;--c50:var(--amber-50)!important}
+.jj-po{--c:var(--blue)!important;--c50:var(--blue-50)!important}
+.jj-penerimaan{--c:var(--green)!important;--c50:var(--green-50)!important}
+.jj-pemakaian{--c:var(--red)!important;--c50:var(--red-50)!important}
+.jj-alur li.jj-stok{--c:var(--ink);background:var(--bg)}
+.jj-alur li.jj-stok small{color:var(--ink-2)}
+.jj-sisa{display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;padding:10px 14px;margin-bottom:14px;border-radius:10px;background:var(--amber-50);color:#6E4A08;font-size:13.5px}
+.jj-sep{width:1px;height:14px;background:rgba(110,74,8,.25);margin:0 12px}
+.jj-lebih{color:var(--red);font-weight:700}
+.jj-tabs{margin-bottom:10px}
+.jj-tabs small{color:var(--muted);font-weight:600;margin-left:2px}
+.jj-tbl{max-height:46vh;overflow:auto}
+.jj-tbl thead th{position:sticky;top:0;background:var(--card);z-index:1}
+.jj-tbl td{vertical-align:top}
+.jj-tbl .sub{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.jj-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;color:var(--c,var(--ink-2));background:var(--c50,var(--line-2))}
+.jj-tag.jj-rab{--c:var(--ink-2);--c50:var(--line-2)}
+tr.jj-mati td{color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(134,147,163,.5)}
+tr.jj-mati td .pill{text-decoration:none}
+.jj-kosong{padding:28px 0;text-align:center}
+@media (max-width:820px){.jj-alur{grid-template-columns:repeat(3,minmax(0,1fr))}.jj-alur li:nth-child(3n)::after{display:none}.jj-kepala{flex-direction:column}}
+@media (prefers-reduced-motion:reduce){.jj-alur li[data-jj]{transition:none}}
+
+/* ---------- Lihat password ---------- */
+.pw-wrap{position:relative;display:block}
+.pw-wrap > input{width:100%;padding-right:44px}
+.pw-mata{position:absolute;top:50%;right:6px;transform:translateY(-50%);width:32px;height:32px;display:grid;place-items:center;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
+.pw-mata:hover{color:var(--ink);background:var(--line-2)}
+.pw-mata:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.pw-mata svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.act .btn[data-r=lacak] + .muted{margin-left:8px}

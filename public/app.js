@@ -222,6 +222,7 @@ const P = {
   reports: '<path d="M4 20.5V4.5M4 20.5h16"/><path d="M8 16l3.5-4 3 2.5L19.5 8"/>',
   integrasi: '<path d="M8 7.5H5.5a3 3 0 0 0 0 6H8M16 7.5h2.5a3 3 0 0 1 0 6H16M8.5 10.5h7"/><path d="M9 17.5l3 3 3-3M12 20.5v-6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/>',
+  cari: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', unduh: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/>', zahir: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
   sinkron: '<path d="M19.5 12a7.5 7.5 0 0 1-13.1 5M4.5 12a7.5 7.5 0 0 1 13.1-5"/><path d="M17.8 3.5v3.7h-3.7M6.2 20.5v-3.7h3.7"/>', cetak: '<path d="M7 8.5V3.5h10v5M7 16.5H4.5v-7h15v7H17"/><rect x="7" y="13.5" width="10" height="7"/>',
   stok: '<path d="M4 8.5l8-4 8 4-8 4z"/><path d="M4 12.5l8 4 8-4M4 16.5l8 4 8-4"/>',
@@ -458,7 +459,7 @@ function statistik(m, rows) {
 }
 const TOMBOL_EKSTRA = {
   rab: () => boleh('rab', 'tambah') ? `<button class="btn" type="button" data-aksi="imporRabDok">${ik('unduh')}Impor RAB</button>` : '',
-  inventory: () => `${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
+  inventory: () => `<button class="btn" type="button" data-aksi="lacakBarang">${ik('cari')}Lacak barang</button>${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
   cost: () => `<a class="btn" href="#/cost">${ik('cost')}Ringkasan biaya</a>${boleh('cost', 'proses') ? `<button class="btn" type="button" data-aksi="tarikBiaya">${ik('zahir')}Tarik biaya dari Zahir</button>` : ''}`,
 };
 // modul yang barisnya bisa sangat banyak: diambil per halaman dari server (filter, cari, urut, total di PostgreSQL)
@@ -543,6 +544,9 @@ const KOL_RABDOC = [['rabNo', 'No. RAB'], ['date', 'Tanggal'], ['projectCode', '
 function kolomAktif() { const m = HAL, def = MODUL[m]; if (m === 'subkon' && TAB.tab === 'opname') return MODUL.opname.columns.map(k => [k, MODUL.opname.labels[k] || k]); return m === 'inventory' && TAB.tab === 'gerak' ? KOL_GERAK : m === 'rab' && TAB.tab === 'data' ? KOL_RABDOC : def.columns.map(k => [k, def.labels[k] || k]); }
 const TONG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/></svg>';
 const tHapus = (r, id, label) => `<button class="btn small danger ikon" type="button" data-r="${r}" data-id="${id}" title="${label}" aria-label="${label}">${TONG}</button>`;
+const tLacak = r => `<button class="btn small" type="button" data-r="lacak" data-mat="${esc(r.material || '')}" data-ic="${esc(r.itemCode || '')}" title="Lihat barang ini ada di PR, PO, penerimaan dan pemakaian mana saja">${ik('cari')}Lacak</button>`;
+const infoSinkronBarang = k => !k ? '' : k.barang === 0 ? ' Zahir tidak mengirim satu pun barang: cek apakah perusahaan Zahir yang terhubung sudah benar dan akun Anda boleh melihat data barang.'
+  : k.persediaan === 0 ? ` Dari ${k.barang} barang di Zahir tidak ada yang bertipe persediaan aktif (semua jasa / non-persediaan / tidak aktif), jadi tidak masuk Inventory.` : '';
 function aksiBaris(m, r) {
   const b = [];
   if (m === 'rab' && TAB.tab === 'data') {
@@ -591,7 +595,8 @@ function aksiBaris(m, r) {
     return b.join('');
   }
   const kunci = false;
-  if (m === 'inventory' && r._gabung) return `<span class="muted small">${r._gabung} gudang</span>`;
+  if (m === 'inventory' && r._gabung) return `${tLacak(r)}<span class="muted small">${r._gabung} gudang</span>`;
+  if (m === 'inventory') b.push(tLacak(r));
   if (m === 'inventory' && r.zahirProductId) { if (boleh('inventory', 'hapus')) b.push(tHapus('hapus', r.id, 'Hapus ' + esc(r.material))); return b.join(''); }   // data barang mengikuti Zahir: tidak diubah di CMS
   if (MODUL_LAMPIRAN.has(m) && r.kode) b.push(klip(m, r.kode));
   if (boleh(m, 'ubah')) b.push(`<button class="btn small" type="button" data-r="ubah" data-id="${r.id}">Ubah</button>`);
@@ -624,7 +629,7 @@ function gambarTabel() {
   wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
     <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
     ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
-    : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.') : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.'}</div>`;
+    : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.')) : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.')}</div>`;
   const adaFilter = !!(S.q || TAB.filterP || TAB.filterS || TAB.filterG);
   $('#tReset')?.classList.toggle('hide', !adaFilter);
   const infoTxt = nTotal ? (tampilSemua ? `Menampilkan ${nTotal} dari ${nTotal}` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal}`) : '';
@@ -671,8 +676,10 @@ $('#page').addEventListener('click', async e => {
     if (a === 'imporProyek') return dlgImpor('proyek');
     if (a === 'imporBarang') return dlgImpor('barang');
     if (a === 'sinkronBarang') { busy(t, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['gudang', 'satuan', 'barang'] } })); kosongkanMaster(); const g = Object.entries(r.galat || {}); const iv = r.inventori;
-      toast(g.length ? 'Gagal mengambil ' + g.map(([k, v]) => `${k}: ${v}`).join('; ') : `Barang Zahir disinkronkan: ${r.hasil.barang} barang, ${r.hasil.gudang} gudang${iv ? ` · ${iv.baru} item baru, ${iv.ubah} diperbarui${iv.nonaktif ? `, ${iv.nonaktif} tidak aktif di Zahir` : ''}` : ''}${r.stok ? ` · stok ${r.stok.gudang} gudang diperbarui` : ''}.`, g.length ? 'galat' : 'sukses'); delete S.rows.inventory; } catch (x) { toast(x.message, 'galat'); } finally { busy(t, false); } return segarkan(); }
+      toast(g.length ? 'Gagal mengambil ' + g.map(([k, v]) => `${k}: ${v}`).join('; ') : `Barang Zahir disinkronkan: ${r.hasil.barang} barang, ${r.hasil.gudang} gudang${iv ? ` · ${iv.baru} item baru, ${iv.ubah} diperbarui${iv.nonaktif ? `, ${iv.nonaktif} tidak aktif di Zahir` : ''}` : ''}${r.stok ? ` · stok ${r.stok.gudang} gudang diperbarui` : ''}.${infoSinkronBarang(r.ringkas)}`, g.length ? 'galat' : (r.ringkas && !r.ringkas.inventory ? 'warn' : 'sukses')); delete S.rows.inventory; } catch (x) { toast(x.message, 'galat'); } finally { busy(t, false); } return segarkan(); }
     if (a === 'gerak') return dlgGerak();
+    if (a === 'lacakBarang') return pilihLacak();
+    if (r === 'lacak') return dlgJejak(t.dataset.mat, t.dataset.ic);
     if (a === 'tarikBiaya') return dlgBiaya();
     if (a === 'sinkronSemua') return sinkron(Object.keys(JML_LABEL), t);
     if (a === 'sinkron') return sinkron([t.dataset.j], t);
@@ -2114,3 +2121,76 @@ async function imprSimpan() {
     await segarkan();
   } catch (e) { toast(e.message, 'galat'); imprPratinjau(); }
 }
+
+
+// ---------- Lacak barang: satu barang ada di RAB, PR, PO, penerimaan dan pemakaian mana saja ----------
+const JJ = { data: null, jenis: '', proyek: '' };
+const jq = v => (Math.round(N(v) * 10000) / 10000).toLocaleString('id-ID', { maximumFractionDigits: 4 });
+function pilihLacak() {
+  const brg = [...new Map((S.rows.inventory || []).map(r => [String(r.material || '').toLowerCase(), r])).values()].filter(r => r.material).sort((a, b) => a.material.localeCompare(b.material));
+  bukaDlg('Lacak barang', `<label class="fld"><span>Barang</span><input id="jjCari" list="jjDaftar" placeholder="Ketik nama atau kode barang" autocomplete="off"></label>
+    <datalist id="jjDaftar">${brg.map(r => `<option value="${esc(r.material)}">${esc(r.itemCode || '')}</option>`).join('')}</datalist>
+    <p class="muted small">Menampilkan semua transaksi barang ini: anggaran RAB, PR, PO, penerimaan dan pemakaian proyek.</p>`,
+    `<button class="btn" type="button" onclick="tutupDlg()">Batal</button><button class="btn primary" type="button" id="jjGo">Lacak</button>`);
+  const go = () => { const v = $('#jjCari').value.trim(); if (!v) return toast('Pilih barang dulu.', 'err'); const r = brg.find(x => x.material.toLowerCase() === v.toLowerCase() || String(x.itemCode || '').toLowerCase() === v.toLowerCase()); dlgJejak(r ? r.material : v, r ? r.itemCode : ''); };
+  $('#jjGo').onclick = go; $('#jjCari').onkeydown = e => { if (e.key === 'Enter') go(); }; setTimeout(() => $('#jjCari').focus(), 30);
+}
+async function dlgJejak(material, kode, proyek = '') {
+  JJ.jenis = ''; JJ.proyek = proyek;
+  bukaDlg('Lacak barang', `<div class="jj-muat"><span class="spin"></span>Mengumpulkan transaksi ${esc(material || kode)}…</div>`, '', true);
+  try {
+    JJ.data = await api(`/api/stok/jejak?material=${encodeURIComponent(material || '')}&kode=${encodeURIComponent(kode || '')}&proyek=${encodeURIComponent(proyek)}`);
+  } catch (e) { $('#dlgBody').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  gambarJejak();
+}
+function gambarJejak() {
+  const d = JJ.data, k = d.ringkas, sat = esc(k.satuan || '');
+  const proyekAda = [...new Set(d.baris.map(x => x.proyek).filter(Boolean))].sort();
+  const pct = (a, b) => b > 0 ? Math.min(100, Math.round(a / b * 100)) : 0;
+  const tahap = [
+    ['RAB', 'Anggaran', k.rab, ''],
+    ['PR', 'Diminta (PR)', k.pr, k.rab ? `${pct(k.pr, k.rab)}% dari RAB` : ''],
+    ['PO', 'Sudah PO', k.po, k.pr ? `${jq(k.po)} dari ${jq(k.pr)} PR` : ''],
+    ['Penerimaan', 'Diterima', k.diterima, k.po ? `${pct(k.diterima, k.po)}% dari PO` : ''],
+    ['Pemakaian', 'Dipakai proyek', k.dipakai, ''],
+  ];
+  const cnt = j => d.baris.filter(x => x.jenis === j).length;
+  const baris = d.baris.filter(x => !JJ.jenis || x.jenis === JJ.jenis);
+  const sisa = [];
+  if (k.prBelumPo > 0) sisa.push(`<span><b>${jq(k.prBelumPo)} ${sat}</b> masih di PR, belum dibuat PO</span>`);
+  if (k.poBelumDiterima > 0) sisa.push(`<span><b>${jq(k.poBelumDiterima)} ${sat}</b> sudah PO, belum diterima</span>`);
+  if (k.rab > 0 && k.pr < k.rab) sisa.push(`<span><b>${jq(k.rab - k.pr)} ${sat}</b> anggaran RAB belum diminta</span>`);
+  if (k.rab > 0 && k.pr > k.rab) sisa.push(`<span class="jj-lebih">PR melebihi RAB ${jq(k.pr - k.rab)} ${sat}</span>`);
+  $('#dlgTitle').textContent = 'Lacak barang';
+  $('#dlgBody').innerHTML = `
+    <div class="jj-kepala"><div><h3>${esc(d.material || d.kode)}</h3>${d.kode ? `<span class="muted small">${esc(d.kode)}</span>` : ''}</div>
+      <select id="jjProyek" aria-label="Filter proyek"><option value="">Semua proyek</option>${proyekAda.concat(JJ.proyek && !proyekAda.includes(JJ.proyek) ? [JJ.proyek] : []).map(p => `<option value="${esc(p)}"${p === JJ.proyek ? ' selected' : ''}>${esc(p)}${namaProyek(p) ? ' — ' + esc(namaProyek(p)) : ''}</option>`).join('')}</select></div>
+    <ol class="jj-alur">${tahap.map(([j, l, v, sub]) => `<li class="jj-${j.toLowerCase()}${JJ.jenis === j ? ' on' : ''}" data-jj="${j}" tabindex="0" role="button" aria-pressed="${JJ.jenis === j}"><span class="jj-l">${l}</span><b>${jq(v)}</b><span class="jj-s">${sat}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</li>`).join('')}
+      <li class="jj-stok"><span class="jj-l">Stok sekarang</span><b>${jq(k.stok)}</b><span class="jj-s">${sat}</span>${k.gudang.length ? `<small>${k.gudang.slice(0, 3).map(g => `${esc(g.gudang || '-')}: ${jq(g.qty)}`).join(' · ')}${k.gudang.length > 3 ? ' …' : ''}</small>` : ''}</li></ol>
+    ${sisa.length ? `<div class="jj-sisa">${sisa.join('<span class="jj-sep"></span>')}</div>` : ''}
+    <div class="tabs jj-tabs"><button type="button" data-jj="" class="${JJ.jenis ? '' : 'on'}">Semua <small>${d.baris.length}</small></button>${['RAB', 'PR', 'PO', 'Penerimaan', 'Pemakaian'].map(j => `<button type="button" data-jj="${j}" class="${JJ.jenis === j ? 'on' : ''}">${j} <small>${cnt(j)}</small></button>`).join('')}</div>
+    ${baris.length ? `<div class="tbl-wrap jj-tbl"><table><thead><tr><th>Tanggal</th><th>Transaksi</th><th>Nomor</th><th>Proyek</th><th class="num">Qty</th><th>Status / keterangan</th></tr></thead><tbody>
+      ${baris.map(x => `<tr class="${x.mati ? 'jj-mati' : ''}"><td>${x.tanggal ? tgl(x.tanggal) : '-'}</td><td><span class="jj-tag jj-${x.jenis.toLowerCase()}">${esc(x.jenis)}</span></td><td><b>${esc(x.nomor || '')}</b></td><td>${esc(x.proyek || '')}${x.gudang ? `<span class="sub">${esc(x.gudang)}</span>` : ''}</td><td class="num">${jq(x.qty)} <span class="muted">${esc(x.satuan || '')}</span></td><td>${x.status ? pill(x.status) : ''}${x.ket ? `<span class="sub">${esc(x.ket)}</span>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : `<p class="muted jj-kosong">${d.baris.length ? 'Tidak ada transaksi jenis ini.' : 'Barang ini belum muncul di RAB, PR, PO, penerimaan maupun pemakaian.'}</p>`}`;
+  $('#dlgBody').querySelectorAll('[data-jj]').forEach(b => { const f = () => { JJ.jenis = JJ.jenis === b.dataset.jj && b.tagName === 'LI' ? '' : b.dataset.jj; gambarJejak(); }; b.onclick = f; b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f(); } }; });
+  $('#jjProyek').onchange = e => dlgJejak(d.material, d.kode, e.target.value);
+}
+
+// ---------- Lihat password: tombol mata di setiap kolom password (login awal, Masuk Zahir, pengguna, ganti password) ----------
+const MATA = { buka: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>', tutup: '<path d="M3 3l18 18M10.6 6a9.6 9.6 0 0 1 1.4-.1c6 0 9.5 6.1 9.5 6.1a16 16 0 0 1-2.6 3.3M6.6 6.7C4 8.4 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.6 0 3-.4 4.2-1.1"/><path d="M9.9 9.9a2.8 2.8 0 0 0 4.1 3.9"/>' };
+function pasangMata(root = document) {
+  root.querySelectorAll('input[type="password"]:not([data-mata])').forEach(inp => {
+    inp.dataset.mata = '1';
+    const w = document.createElement('span'); w.className = 'pw-wrap';
+    inp.parentNode.insertBefore(w, inp); w.appendChild(inp);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'pw-mata'; b.tabIndex = 0;
+    const atur = lihat => { inp.type = lihat ? 'text' : 'password'; b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${lihat ? MATA.tutup : MATA.buka}</svg>`; b.title = lihat ? 'Sembunyikan password' : 'Lihat password'; b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', lihat); };
+    atur(false);
+    b.addEventListener('mousedown', e => e.preventDefault());   // kursor tetap di kolom password
+    b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); atur(inp.type === 'password'); inp.focus(); try { const n = inp.value.length; inp.setSelectionRange(n, n); } catch { } });
+    inp.form?.addEventListener('submit', () => atur(false));    // kembali tersembunyi saat dikirim
+    w.appendChild(b);
+  });
+}
+pasangMata();
+new MutationObserver(ms => { if (ms.some(m => m.addedNodes.length)) pasangMata(); }).observe(document.body, { childList: true, subtree: true });

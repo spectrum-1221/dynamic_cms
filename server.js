@@ -657,6 +657,7 @@ app.post('/api/approval/:id/putus', wrap(async (req, res) => { const hak = await
 app.get('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'lihat'); res.json(await L.infoTerima(req.params.prId)); }));
 app.post('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'proses'); res.json(await L.terimaBarang(req.params.prId, req.body || {}, siapa(req))); }));
 app.delete('/api/grn/:prId/:id', wrap(async (req, res) => { await cekAkses(req, 'po', 'hapus'); res.json(await L.batalTerima(req.params.id, siapa(req))); }));
+app.get('/api/stok/jejak', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'lihat'); res.json(await L.jejakBarang({ material: req.query.material, kode: req.query.kode, proyek: req.query.proyek })); }));
 app.post('/api/stok', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'tambah'); res.json(await L.gerakStok(req.body || {}, siapa(req))); }));
 app.get('/api/dasbor', wrap(async (req, res) => { await cekAkses(req, 'dashboard', 'lihat'); const p = String(req.query.proyek || '').slice(0, 60); res.json(await cachedRead(req, `dasbor:${p}`, () => L.dasbor(p))); }));
 // ringkasan nilai budget proyek untuk form RAB / PR / PO (estimasi biaya, total RAB, komitmen PR + PO)
@@ -836,12 +837,25 @@ app.post('/api/zahir/sinkron', zwrap(async (req, res) => {
   for (const j of daftar) { try { hasil[j] = await sinkronMaster(ctx, j, siapa(req).nama); } catch (e) { if (e.status === 401) throw Object.assign(e, { zahirLogin: true }); if (MASTER[j].opsional && /HTTP 404|not found/i.test(e.message)) { hasil[j] = 0; continue; } galat[j] = e.message; await L.catat(db, siapa(req).nama, 'sinkron ' + j, 'zahir', null, e.message, false); } }
   let stok = null;
   if (daftar.includes('barang') && !galat.barang) {
-    try { stok = await tarikStokZahir(ctx, siapa(req).nama); }
+    try {
+      stok = await tarikStokZahir(ctx, siapa(req).nama);
+      // barang persediaan yang belum pernah punya stok di gudang mana pun tidak muncul di inventory_by_warehouse:
+      // tetap dimasukkan dengan stok 0 di gudang bawaan supaya terlihat di Inventory & Material
+      const c = await db.connect();
+      try { await c.query('BEGIN'); const h = await sinkronInventori(c, true); await c.query('COMMIT'); if (stok) stok.tanpaStok = h.baru; sinkronMaster.inv = { ...(sinkronMaster.inv || {}), baru: N(sinkronMaster.inv?.baru) + h.baru }; }
+      catch (x) { await c.query('ROLLBACK').catch(() => {}); console.error('[sinkron-inventori]', x.message); } finally { c.release(); }
+    }
     catch (e) { if (e.status === 401) throw Object.assign(e, { zahirLogin: true }); galat.stok = e.message; await L.catat(db, siapa(req).nama, 'tarik stok Zahir', 'inventory', null, e.message, false);
       // stok gagal diambil: barang tetap dimasukkan ke gudang bawaan dengan stok 0 supaya daftar material tidak kosong
       const c = await db.connect(); try { await c.query('BEGIN'); sinkronMaster.inv = await sinkronInventori(c, true); await c.query('COMMIT'); } catch (x) { await c.query('ROLLBACK').catch(() => {}); } finally { c.release(); } }
   }
-  res.json({ hasil, galat, ...(daftar.includes('barang') && sinkronMaster.inv ? { inventori: sinkronMaster.inv } : {}), ...(stok ? { stok } : {}) });
+  let ringkas = null;
+  if (daftar.includes('barang')) {
+    const q = (await db.q(`SELECT count(*)::int AS semua, count(*) FILTER (WHERE persediaan AND aktif)::int AS persediaan FROM master_products`).catch(() => ({ rows: [{}] }))).rows[0];
+    const inv = (await db.q(`SELECT count(*)::int AS n FROM inventory_items WHERE zahir_product_id <> ''`)).rows[0];
+    ringkas = { barang: q.semua ?? null, persediaan: q.persediaan ?? null, inventory: inv.n };
+  }
+  res.json({ hasil, galat, ringkas, ...(daftar.includes('barang') && sinkronMaster.inv ? { inventori: sinkronMaster.inv } : {}), ...(stok ? { stok } : {}) });
 }));
 app.get('/api/zahir/master/:jenis', wrap(async (req, res) => { if (!MASTER[req.params.jenis]) throw bad('Jenis tidak dikenal.', 404); res.json(await repo.listMaster(db, req.params.jenis)); }));
 app.post('/api/zahir/cek', zwrap(async (req, res) => {

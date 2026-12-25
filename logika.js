@@ -886,4 +886,58 @@ async function hapusRabDoc(kode, user) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-module.exports = { SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+// ---------- jejak barang: di transaksi mana saja satu barang muncul (RAB → PR → PO → penerimaan → pemakaian) ----------
+const PR_MATI = ['Ditolak', 'Cancelled', 'Dibatalkan'];
+async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
+  material = String(material || '').trim(); kode = String(kode || '').trim(); proyek = String(proyek || '').trim();
+  if (!material && !kode) throw bad('Pilih barang yang akan dilacak.');
+  // barang dicocokkan lewat kode barang (bila ada) atau nama, tanpa membedakan huruf besar/kecil
+  const cocok = a => `((${a}.item_code <> '' AND $1 <> '' AND lower(${a}.item_code) = lower($1)) OR ($2 <> '' AND lower(${a}.material) = lower($2)))`;
+  const pp = (col) => `($3 = '' OR ${col} = $3)`;
+  const c = await db.connect();
+  try {
+    if (!material) material = (await c.query(`SELECT material FROM inventory_items WHERE lower(item_code) = lower($1) UNION ALL SELECT material FROM rab_items WHERE lower(item_code) = lower($1) LIMIT 1`, [kode])).rows[0]?.material || '';
+    const P = [kode, material, proyek];
+    const [rab, pr, po, gr, mv, stok] = await Promise.all([
+      c.query(`SELECT i.rab_doc, i.project_code, d.date, i.wbs, i.budget_qty::float8 AS qty, i.unit, i.unit_price::float8 AS harga FROM rab_items i LEFT JOIN rab_docs d ON d.kode = i.rab_doc
+               WHERE ${cocok('i')} AND ${pp('i.project_code')} ORDER BY d.date NULLS LAST, i.rab_doc`, P),
+      c.query(`SELECT r.kode, r.project_code, COALESCE(r.request_date, r.dibuat::date) AS date, r.status, r.rab_doc, r.vendor, sum(i.request_qty)::float8 AS qty, max(i.unit) AS unit, max(i.unit_price)::float8 AS harga,
+                      (SELECT o.po_number FROM purchase_orders o WHERE o.pr_id = r.id) AS po_number
+               FROM purchase_request_items i JOIN purchase_requests r ON r.id = i.pr_id WHERE ${cocok('i')} AND ${pp('r.project_code')}
+               GROUP BY r.id ORDER BY r.request_date NULLS LAST, r.kode`, P),
+      c.query(`SELECT o.po_number, COALESCE(o.po_date, o.dibuat::date) AS date, o.project_code, o.vendor, o.zahir_po_number, r.kode AS pr_kode, r.status, sum(i.request_qty)::float8 AS qty, max(i.unit) AS unit, max(i.unit_price)::float8 AS harga
+               FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.po_id JOIN purchase_requests r ON r.id = o.pr_id WHERE ${cocok('i')} AND ${pp('o.project_code')}
+               GROUP BY o.id, r.id ORDER BY o.po_date NULLS LAST, o.po_number`, P),
+      c.query(`SELECT g.kode, COALESCE(g.date, g.dibuat::date) AS date, g.po_number, g.project_code, g.warehouse, g.delivery_no, sum(i.qty)::float8 AS qty, max(i.unit) AS unit
+               FROM goods_receipt_items i JOIN goods_receipts g ON g.id = i.gr_id WHERE ${cocok('i')} AND ${pp('g.project_code')}
+               GROUP BY g.id ORDER BY g.date NULLS LAST, g.kode`, P),
+      c.query(`SELECT m.kode, m.type, COALESCE(m.date, m.dibuat::date) AS date, m.project_code, m.warehouse, m.qty::float8 AS qty, m.unit, m.reference, m.notes FROM stock_movements m
+               WHERE $1::text IS NOT NULL AND $2 <> '' AND lower(m.material) = lower($2) AND ${pp('m.project_code')} AND m.type NOT IN ('Penerimaan PO', 'Batal Penerimaan PO') ORDER BY m.date NULLS LAST, m.id`, P),
+      c.query(`SELECT warehouse, stock::float8 AS qty, unit FROM inventory_items i WHERE ${cocok('i')} ORDER BY warehouse`, [kode, material]),
+    ]);
+    const D = v => v ? String(v).slice(0, 10) : '';
+    const baris = [];
+    for (const r of rab.rows) baris.push({ tanggal: D(r.date), jenis: 'RAB', nomor: r.rab_doc, proyek: r.project_code, qty: r.qty, satuan: r.unit, harga: r.harga, ket: r.wbs ? 'WBS ' + r.wbs : '', status: '' });
+    for (const r of pr.rows) baris.push({ tanggal: D(r.date), jenis: 'PR', nomor: r.kode, proyek: r.project_code, qty: r.qty, satuan: r.unit, harga: r.harga, status: r.status, ket: r.po_number ? 'PO ' + r.po_number : (r.rab_doc ? 'RAB ' + r.rab_doc : ''), mati: PR_MATI.includes(r.status) });
+    for (const r of po.rows) baris.push({ tanggal: D(r.date), jenis: 'PO', nomor: r.po_number, proyek: r.project_code, qty: r.qty, satuan: r.unit, harga: r.harga, status: r.zahir_po_number ? 'Terkirim ke Zahir' : '', ket: 'dari PR ' + r.pr_kode + (r.vendor ? ' · ' + r.vendor : '') });
+    for (const r of gr.rows) baris.push({ tanggal: D(r.date), jenis: 'Penerimaan', nomor: r.kode, proyek: r.project_code, gudang: r.warehouse, qty: r.qty, satuan: r.unit, status: '', ket: 'PO ' + r.po_number + (r.delivery_no ? ' · SJ ' + r.delivery_no : '') });
+    for (const r of mv.rows) baris.push({ tanggal: D(r.date), jenis: /pemakaian|pakai|keluar|out/i.test(r.type) ? 'Pemakaian' : r.type === 'Penerimaan' ? 'Penerimaan' : r.type, nomor: r.kode, proyek: r.project_code, gudang: r.warehouse, qty: Math.abs(r.qty), satuan: r.unit, status: '', ket: [r.reference, r.notes].filter(Boolean).join(' · ') });
+    const urut = { RAB: 0, PR: 1, PO: 2, Penerimaan: 3, Pemakaian: 4 };
+    baris.sort((a, b) => (a.tanggal || '9999').localeCompare(b.tanggal || '9999') || (urut[a.jenis] ?? 9) - (urut[b.jenis] ?? 9) || String(a.nomor).localeCompare(String(b.nomor)));
+    const sum = f => Math.round(baris.filter(f).reduce((s, x) => s + N(x.qty), 0) * 10000) / 10000;
+    const ringkas = {
+      rab: sum(x => x.jenis === 'RAB'),
+      pr: sum(x => x.jenis === 'PR' && !x.mati),
+      po: sum(x => x.jenis === 'PO'),
+      prBelumPo: sum(x => x.jenis === 'PR' && !x.mati && x.status !== 'PO Issued'),
+      diterima: sum(x => x.jenis === 'Penerimaan'),
+      dipakai: sum(x => x.jenis === 'Pemakaian'),
+      stok: Math.round(stok.rows.reduce((s, x) => s + N(x.qty), 0) * 10000) / 10000,
+      gudang: stok.rows.map(x => ({ gudang: x.warehouse, qty: x.qty, satuan: x.unit })),
+      satuan: baris.find(x => x.satuan)?.satuan || stok.rows[0]?.unit || '',
+    };
+    ringkas.poBelumDiterima = Math.max(0, Math.round((ringkas.po - sum(x => x.jenis === 'Penerimaan' && /^PO /.test(x.ket))) * 10000) / 10000);
+    return { material, kode, proyek, ringkas, baris };
+  } finally { c.release(); }
+}
+module.exports = { jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };

@@ -61,6 +61,15 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.ok(g.kode.startsWith('GR-'));
   });
 
+  it('lacak barang: RAB, PR, PO, penerimaan dan pemakaian satu barang', async () => {
+    const j = await A.api(`/api/stok/jejak?material=${encodeURIComponent('semen portland 50kg')}&proyek=${PRJ}`);
+    assert.deepStrictEqual([j.ringkas.rab, j.ringkas.pr, j.ringkas.po, j.ringkas.diterima, j.ringkas.dipakai, j.ringkas.prBelumPo, j.ringkas.poBelumDiterima], [1000, 200, 200, 120, 100, 0, 80]);
+    assert.deepStrictEqual([...new Set(j.baris.map(x => x.jenis))].sort(), ['PO', 'PR', 'Pemakaian', 'Penerimaan', 'RAB']);
+    assert.match(j.baris.find(x => x.jenis === 'PR').ket, /^PO /);
+    const k = await A.api('/api/stok/jejak?kode=smn-pc50'); assert.strictEqual(k.material, 'Semen Portland 50kg'); assert.strictEqual(k.ringkas.po, 200);
+    await assert.rejects(A.api('/api/stok/jejak'), /Pilih barang/);
+  });
+
   it('impor RAB dari CSV dan .xlsx', async () => {
     const csv = 'Kode;Uraian Pekerjaan;Volume;Satuan;Harga Satuan;Jumlah Harga\n;PEKERJAAN STRUKTUR;;;;\nBSI-12;Besi Beton 12 mm;1.250;Kg;15.000;18.750.000\n;Upah besi;1;Ls;"2.500.000,00";\n;Subtotal;;;;\n';
     const r = await A.api('/api/rabdoc/impor', { raw: true, body: Buffer.from(csv), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'rab.csv' } });
