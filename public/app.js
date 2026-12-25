@@ -535,6 +535,8 @@ function kolomAktif() { const m = HAL, def = MODUL[m]; if (m === 'subkon' && TAB
 const TONG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/></svg>';
 const tHapus = (r, id, label) => `<button class="btn small danger ikon" type="button" data-r="${r}" data-id="${id}" title="${label}" aria-label="${label}">${TONG}</button>`;
 const tLacak = r => `<button class="btn small" type="button" data-r="lacak" data-mat="${esc(r.material || '')}" data-ic="${esc(r.itemCode || '')}" title="Lihat barang ini ada di PR, PO, penerimaan dan pemakaian mana saja">${ik('cari')}Lacak</button>`;
+const infoSinkronBarang = k => !k ? '' : k.barang === 0 ? ' Zahir tidak mengirim satu pun barang: cek apakah perusahaan Zahir yang terhubung sudah benar dan akun Anda boleh melihat data barang.'
+  : k.persediaan === 0 ? ` Dari ${k.barang} barang di Zahir tidak ada yang bertipe persediaan aktif (semua jasa / non-persediaan / tidak aktif), jadi tidak masuk Inventory.` : '';
 function aksiBaris(m, r) {
   const b = [];
   if (m === 'rab' && TAB.tab === 'data') {
@@ -617,7 +619,7 @@ function gambarTabel() {
   wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
     <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
     ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
-    : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`) : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`}</div>`;
+    : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`)) : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`)}</div>`;
   const adaFilter = !!(S.q || TAB.filterP || TAB.filterS || TAB.filterG);
   $('#tReset')?.classList.toggle('hide', !adaFilter);
   $('#tInfo').textContent = nTotal ? (tampilSemua ? `${nTotal} baris` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal} baris`) : '';
@@ -661,7 +663,7 @@ $('#page').addEventListener('click', async e => {
     if (a === 'imporProyek') return dlgImpor('proyek');
     if (a === 'imporBarang') return dlgImpor('barang');
     if (a === 'sinkronBarang') { busy(t, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['gudang', 'satuan', 'barang'] } })); kosongkanMaster(); const g = Object.entries(r.galat || {}); const iv = r.inventori;
-      toast(g.length ? 'Gagal mengambil ' + g.map(([k, v]) => `${k}: ${v}`).join('; ') : `Barang Zahir disinkronkan: ${r.hasil.barang} barang, ${r.hasil.gudang} gudang${iv ? ` · ${iv.baru} item baru, ${iv.ubah} diperbarui${iv.nonaktif ? `, ${iv.nonaktif} tidak aktif di Zahir` : ''}` : ''}${r.stok ? ` · stok ${r.stok.gudang} gudang diperbarui` : ''}.`, g.length ? 'galat' : 'sukses'); delete S.rows.inventory; } catch (x) { toast(x.message, 'galat'); } finally { busy(t, false); } return segarkan(); }
+      toast(g.length ? 'Gagal mengambil ' + g.map(([k, v]) => `${k}: ${v}`).join('; ') : `Barang Zahir disinkronkan: ${r.hasil.barang} barang, ${r.hasil.gudang} gudang${iv ? ` · ${iv.baru} item baru, ${iv.ubah} diperbarui${iv.nonaktif ? `, ${iv.nonaktif} tidak aktif di Zahir` : ''}` : ''}${r.stok ? ` · stok ${r.stok.gudang} gudang diperbarui` : ''}.${infoSinkronBarang(r.ringkas)}`, g.length ? 'galat' : (r.ringkas && !r.ringkas.inventory ? 'warn' : 'sukses')); delete S.rows.inventory; } catch (x) { toast(x.message, 'galat'); } finally { busy(t, false); } return segarkan(); }
     if (a === 'gerak') return dlgGerak();
     if (a === 'lacakBarang') return pilihLacak();
     if (r === 'lacak') return dlgJejak(t.dataset.mat, t.dataset.ic);
