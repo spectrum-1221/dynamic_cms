@@ -270,6 +270,10 @@ const DATA = [
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS approvals_status_ref ON approvals (status, reference_id)`,
   `CREATE INDEX IF NOT EXISTS approvals_proyek ON approvals (project_code)`,
+  // approval bertingkat: level = tingkat yang sedang ditunggu, levels = jumlah tingkat yang diperlukan, riwayat = keputusan per tingkat
+  `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS level int NOT NULL DEFAULT 1`,
+  `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS levels int NOT NULL DEFAULT 1`,
+  `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS riwayat jsonb NOT NULL DEFAULT '[]'::jsonb`,
 
   `CREATE TABLE IF NOT EXISTS zahir_purchase_receipts (
      id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
@@ -282,6 +286,55 @@ const DATA = [
      status text NOT NULL DEFAULT 'Posted', diambil timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS zahir_pr_rec_proyek ON zahir_purchase_receipts (project_code, receipt_date DESC)`,
 
+  // penerimaan barang / BAPP jasa dari PO (GRN): barang masuk stok & berpindah dari committed ke reserved; jasa langsung jadi actual
+  `CREATE TABLE IF NOT EXISTS goods_receipts (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, pr_id bigint NOT NULL REFERENCES purchase_requests(id) ON DELETE RESTRICT,
+     po_number text NOT NULL DEFAULT '', project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, warehouse text NOT NULL DEFAULT '', delivery_no text NOT NULL DEFAULT '', notes text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS goods_receipts_pr ON goods_receipts (pr_id)`,
+  `CREATE TABLE IF NOT EXISTS goods_receipt_items (
+     id bigserial PRIMARY KEY, gr_id bigint NOT NULL REFERENCES goods_receipts(id) ON DELETE CASCADE, line_no int NOT NULL DEFAULT 1,
+     type text NOT NULL DEFAULT 'Barang', item_code text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '',
+     qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '', unit_price numeric(18,2) NOT NULL DEFAULT 0, cost_kode text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS goods_receipt_items_gr ON goods_receipt_items (gr_id)`,
+  // Variation Order
+  `CREATE TABLE IF NOT EXISTS variation_orders (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, title text NOT NULL DEFAULT '', vo_type text NOT NULL DEFAULT 'Pekerjaan tambah',
+     contract_change numeric(18,2) NOT NULL DEFAULT 0, cost_change numeric(18,2) NOT NULL DEFAULT 0, reason text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  // termin / penagihan ke pelanggan
+  `CREATE TABLE IF NOT EXISTS termins (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, jenis text NOT NULL DEFAULT 'Progress', progress_pct numeric(6,2) NOT NULL DEFAULT 0, dp_pct numeric(6,2) NOT NULL DEFAULT 0,
+     retensi_pct numeric(6,2) NOT NULL DEFAULT 0, ppn_pct numeric(6,2) NOT NULL DEFAULT 0,
+     bruto numeric(18,2) NOT NULL DEFAULT 0, pot_dp numeric(18,2) NOT NULL DEFAULT 0, retensi numeric(18,2) NOT NULL DEFAULT 0,
+     dpp numeric(18,2) NOT NULL DEFAULT 0, ppn numeric(18,2) NOT NULL DEFAULT 0, tagihan numeric(18,2) NOT NULL DEFAULT 0,
+     notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval', zahir_invoice_id text NOT NULL DEFAULT '', zahir_invoice_no text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  // subkontraktor: SPK + opname
+  `CREATE TABLE IF NOT EXISTS subcontracts (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     vendor text NOT NULL DEFAULT '', zahir_vendor_id text NOT NULL DEFAULT '', material text NOT NULL DEFAULT '', rab_id bigint,
+     contract_value numeric(18,2) NOT NULL DEFAULT 0, retensi_pct numeric(6,2) NOT NULL DEFAULT 0, start_date date, end_date date,
+     scope text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE TABLE IF NOT EXISTS subcontract_opnames (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, spk_kode text NOT NULL DEFAULT '', project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, progress_pct numeric(6,2) NOT NULL DEFAULT 0, nilai numeric(18,2) NOT NULL DEFAULT 0, retensi numeric(18,2) NOT NULL DEFAULT 0, bayar numeric(18,2) NOT NULL DEFAULT 0,
+     notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Menunggu Approval', cost_kode text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS subcontract_opnames_spk ON subcontract_opnames (spk_kode)`,
+  // riwayat revisi RAB: potret baris sebelum tiap perubahan dokumen
+  `CREATE TABLE IF NOT EXISTS rab_revisions (
+     id bigserial PRIMARY KEY, rab_doc text NOT NULL, revisi int NOT NULL, date date, alasan text NOT NULL DEFAULT '', total numeric(18,2) NOT NULL DEFAULT 0,
+     lines jsonb NOT NULL DEFAULT '[]'::jsonb, dibuat timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '', UNIQUE (rab_doc, revisi))`,
+  // lampiran file per dokumen (foto laporan harian, dokumen tender, scan PO, …)
+  `CREATE TABLE IF NOT EXISTS lampiran (
+     id bigserial PRIMARY KEY, modul text NOT NULL, ref text NOT NULL, nama text NOT NULL, mime text NOT NULL DEFAULT 'application/octet-stream',
+     ukuran int NOT NULL DEFAULT 0, isi bytea NOT NULL, dibuat timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS lampiran_ref ON lampiran (modul, ref)`,
   `CREATE TABLE IF NOT EXISTS pengaturan (k text PRIMARY KEY, v jsonb NOT NULL)`,
   // jejak aktivitas: siapa mengubah apa, sinkron & kiriman ke Zahir
   `CREATE TABLE IF NOT EXISTS jejak (
@@ -423,7 +476,7 @@ async function ensureData(t) {
 async function dropData(t) {
   const { schema, db } = norm(t);
   if (db) return dropDatabase(db);   // data CMS punya database sendiri → hapus databasenya
-  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE master_project_statuses, master_accounts, master_warehouses, master_units, master_products, master_contacts, tenders, projects, rab_docs, rab_items, purchase_requests, purchase_request_items, purchase_orders, purchase_order_items, inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, zahir_purchase_receipts, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
+  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE master_project_statuses, master_accounts, master_warehouses, master_units, master_products, master_contacts, tenders, projects, rab_docs, rab_items, purchase_requests, purchase_request_items, purchase_orders, purchase_order_items, goods_receipts, goods_receipt_items, variation_orders, termins, subcontracts, subcontract_opnames, rab_revisions, lampiran, inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, zahir_purchase_receipts, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
   await legacyPool.query(`DROP SCHEMA IF EXISTS ${ident(schema)} CASCADE`);
 }
 // Buat database aplikasi otomatis bila belum ada (butuh hak CREATE DATABASE; akun postgres punya).
@@ -453,4 +506,6 @@ async function init() {
   await pruneRuang().catch(() => {});   // data CMS yang databasenya sudah dihapus dari PostgreSQL: dibuang dari daftar
   for (const r of (await pool.query(`SELECT schema_name, db_name, nama FROM ruang`)).rows) await ensureData(r).catch(e => console.error(`[init] data CMS "${r.nama}" tidak bisa dibuka: ${e.message}`));
 }
-module.exports = { pool, q, connect, runIn, als, init, ensureData, dropData, resetAll, ident, slugDb, dbNameOk, dbExists, pruneRuang, uniqueDbName, createDatabase, dropDatabase };
+// tutup semua koneksi (dipakai uji integrasi dan saat aplikasi berhenti)
+async function tutupSemua() { for (const k of [...pools.keys()]) await closePool(k); await legacyPool.end().catch(() => {}); await pool.end().catch(() => {}); }
+module.exports = { pool, q, connect, tutupSemua, BASE, poolFor, runIn, als, init, ensureData, dropData, resetAll, ident, slugDb, dbNameOk, dbExists, pruneRuang, uniqueDbName, createDatabase, dropDatabase };

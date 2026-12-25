@@ -225,10 +225,12 @@ const P = {
   plus: '<path d="M12 5v14M5 12h14"/>', unduh: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/>', zahir: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
   sinkron: '<path d="M19.5 12a7.5 7.5 0 0 1-13.1 5M4.5 12a7.5 7.5 0 0 1 13.1-5"/><path d="M17.8 3.5v3.7h-3.7M6.2 20.5v-3.7h3.7"/>', cetak: '<path d="M7 8.5V3.5h10v5M7 16.5H4.5v-7h15v7H17"/><rect x="7" y="13.5" width="10" height="7"/>',
   stok: '<path d="M4 8.5l8-4 8 4-8 4z"/><path d="M4 12.5l8 4 8-4M4 16.5l8 4 8-4"/>',
+  vo: '<path d="M6.5 3.5h8l3 3v14h-11z"/><path d="M12 10v6M9 13h6"/>', subkon: '<circle cx="8" cy="8" r="3"/><path d="M3.5 19.5c.5-3 2.3-4.5 4.5-4.5s4 1.5 4.5 4.5"/><path d="M14 9.5h6.5M14 13h6.5M16.5 16.5h4"/>',
+  termin: '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 9.5h17M7 14.5h4"/>', klip: '<path d="M15.5 7.5l-6.8 6.8a2 2 0 0 0 2.8 2.8l7.1-7.1a4 4 0 0 0-5.7-5.7L5.8 11.4a6 6 0 0 0 8.5 8.5l5-5"/>',
 };
 const ik = k => `<svg viewBox="0 0 24 24">${P[k] || ''}</svg>`;
-const NAV = [['sec', 'RINGKASAN'], ['dashboard', 'Dashboard'], ['tender', 'Tender & Bidding'], ['sec', 'OPERASIONAL PROYEK'], ['project', 'Project Management'], ['rab', 'RAB & Budget'], ['procurement', 'Purchase Request'], ['po', 'Purchase Order'],
-  ['inventory', 'Inventory & Material'], ['site', 'Site Management'], ['cost', 'Project Costing'], ['progress', 'Progress Report'], ['approval', 'Approval Center'], ['sec', 'MANAJEMEN'], ['reports', 'Reports & Analytics'], ['integrasi', 'Integrasi Zahir'], ['users', 'Pengguna'], ['settings', 'Pengaturan']];
+const NAV = [['sec', 'RINGKASAN'], ['dashboard', 'Dashboard'], ['tender', 'Tender & Bidding'], ['sec', 'OPERASIONAL PROYEK'], ['project', 'Project Management'], ['rab', 'RAB & Budget'], ['vo', 'Variation Order'], ['procurement', 'Purchase Request'], ['po', 'Purchase Order'],
+  ['inventory', 'Inventory & Material'], ['subkon', 'Subkontraktor'], ['site', 'Site Management'], ['cost', 'Project Costing'], ['progress', 'Progress Report'], ['termin', 'Termin & Penagihan'], ['approval', 'Approval Center'], ['sec', 'MANAJEMEN'], ['reports', 'Reports & Analytics'], ['integrasi', 'Integrasi Zahir'], ['users', 'Pengguna'], ['settings', 'Pengaturan']];
 // Purchase Order: daftar terpisah dari Purchase Request. Datanya tetap dokumen procurement yang sudah ditarik menjadi PO (satu PR → satu PO).
 MODUL.po = { title: 'Purchase Order', desc: 'PO dibuat dengan menarik nomor purchase request yang sudah disetujui, lalu disimpan lokal atau dikirim ke Zahir sebagai pesanan pembelian.', action: 'Buat PO', kode: 'poNumber',
   fields: [['projectCode', 'Proyek', 'select', 1, '@proyek']], columns: ['poNumber', 'poDate', 'docNo', 'projectCode', 'vendor', 'material', 'totalAmount', 'poStatus'],
@@ -282,6 +284,7 @@ $('#pQ').addEventListener('input', gambarPilih);
 $('#pBody').addEventListener('click', e => { const tr = e.target.closest('tr.r'); if (!tr || tr.classList.contains('buka')) return; pSel = +tr.dataset.i; for (const x of $('#pBody').querySelectorAll('tr.r')) x.classList.toggle('sel', x === tr); tr.classList.add('buka'); bukaData(tr.dataset.id).finally(() => tr.classList.remove('buka')); });
 $('#pBody').addEventListener('keydown', e => { const tr = e.target.closest('tr.r'); if (tr && e.key === 'Enter') bukaData(tr.dataset.id); });
 $('#btnBaru').addEventListener('click', () => dlgDataBaru());
+$('#btnPulih').addEventListener('click', () => dlgPulihkan());
 $('#btnKeluarP').addEventListener('click', keluar);
 $('#btnKembali').addEventListener('click', () => mulai());
 async function bukaData(id) { $('#pErr').textContent = ''; try { await api('/api/ruang/pilih', { body: { id: Number(id) } }); S.rows = {}; await mulai(); } catch (e) { $('#pErr').textContent = e.message; } }
@@ -313,16 +316,14 @@ function chipZahir() {
   else if (!z) { el.className = 'zchip half'; el.textContent = b.zahir.nama + ' · belum masuk'; }
   else { el.className = 'zchip on'; el.textContent = b.zahir.nama; }
 }
+const aksesKu = k => S.boot?.pengguna?.akses?.[k] || 'tulis';
 function gambarNav() {
-  const item = ([k, l]) => k === 'sec' ? `<span class="sec">${l}</span>`
-    : !boleh(navMod(k), 'lihat') ? ''
-    : `<a href="#/${k}" data-nav="${k}">${ik(k)}<span>${esc(l)}</span>${k === 'approval' ? `<b class="cnt">${S.boot?.menunggu || ''}</b>` : ''}</a>`;
-  $('#nav').innerHTML = NAV.map(item).join('');
+  $('#nav').innerHTML = NAV.filter(([k]) => k === 'sec' || boleh(navMod(k), 'lihat')).filter((x, i, a) => !(x[0] === 'sec' && (!a[i + 1] || a[i + 1][0] === 'sec'))).map(([k, l]) => k === 'sec' ? `<span class="sec">${l}</span>` : `<a href="#/${k}" data-nav="${k}">${ik(k)}<span>${esc(l)}</span>${k === 'approval' ? `<b class="cnt">${S.boot?.menunggu || ''}</b>` : ''}</a>`).join('');
 }
 $('#btnSide').addEventListener('click', () => { $('#app').classList.toggle('mini'); keep.set('mini', $('#app').classList.contains('mini')); });
 if (keep.get('mini')) $('#app').classList.add('mini');
 $('#btnLogout').addEventListener('click', keluar);
-const cariTabel = debounce(() => { if ($('#page [data-tabel]')) { TAB.hal = 1; gambarTabel(); } }, 150);
+const cariTabel = debounce(() => { if ($('#page [data-tabel]')) { TAB.hal = 1; if (modeServer(HAL)) segarHal(); else gambarTabel(); } }, 150);
 $('#cari').addEventListener('input', e => { S.q = e.target.value.trim().toLowerCase(); const fq = $('#fq'); if (fq) fq.value = e.target.value; cariTabel(); });
 window.addEventListener('hashchange', rute);
 
@@ -334,7 +335,8 @@ async function rute() {
   HAL = JUDUL[k] ? k : 'dashboard';
   for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === HAL);
   $('#pageTitle').textContent = JUDUL[HAL]; const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
-  if (!boleh(navMod(HAL), 'lihat')) { pg.innerHTML = `<div class="hint bad">Akses ditolak: peran "${esc(S.boot?.pengguna?.hak?.role || '')}" tidak punya izin melihat ${esc(JUDUL[HAL])}.</div>`; return; }
+  if (!boleh(navMod(HAL), 'lihat')) { pg.innerHTML = `<div class="hint bad">Akses ditolak: peran "${esc(S.boot?.pengguna?.hak?.role || '')}" tidak punya izin melihat ${esc(JUDUL[HAL])}. Minta pemilik data CMS mengaturnya di menu Pengguna.</div>`; return; }
+  pg.classList.toggle('baca-saja', !boleh(navMod(HAL), 'ubah') && !boleh(navMod(HAL), 'tambah') && aksesKu(HAL) === 'baca');
   pg.innerHTML = '<div class="empty">Memuat…</div>';
   try {
     if (HAL === 'procurement' && seg[1] && seg[2] === 'po') { location.hash = `#/po/${seg[1]}`; return; }
@@ -350,11 +352,12 @@ const MASTER = {};
 async function master(j, segar) { if (segar || !MASTER[j]) { try { MASTER[j] = await api('/api/zahir/master/' + j); } catch { MASTER[j] = []; } } return MASTER[j]; }
 const kosongkanMaster = () => { for (const k of Object.keys(MASTER)) delete MASTER[k]; };
 const namaProyek = k => (S.rows.project || []).find(p => p.projectCode === k)?.projectName || '';
-const UANG = new Set(['barang', 'jasa', 'total', 'estimatedValue', 'estimatedCost', 'contractValue', 'budget', 'unitPrice', 'budgetAmount', 'totalAmount', 'amount']);
+const UANG = new Set(['barang', 'jasa', 'total', 'estimatedValue', 'estimatedCost', 'contractValue', 'budget', 'unitPrice', 'budgetAmount', 'totalAmount', 'amount', 'contractChange', 'costChange', 'bruto', 'potDp', 'retensi', 'dpp', 'ppn', 'tagihan', 'nilai', 'bayar', 'dibayar']);
 const QTY = new Set(['itemCount', 'budgetQty', 'actualQty', 'committedQty', 'reservedQty', 'availableQty', 'requestQty', 'stock', 'minStock', 'workerCount', 'qty']);
 const TGL = new Set(['deadline', 'startDate', 'endDate', 'requestDate', 'date', 'createdAt', 'poDate']);
 const PILL = { 'Not Started': 'abu', 'In Progress': 'ok', Finished: 'info', Pending: 'warn', Completed: 'info', 'On Progress': 'ok', Aman: 'ok', Warning: 'warn', Critical: 'bad', Exceeded: 'bad', Berjalan: 'ok', Selesai: 'info', 'On Hold': 'warn', Cancelled: 'bad', Draft: '', Won: 'ok', Lost: 'bad', Evaluasi: 'info', Submitted: 'info', 'Disetujui Ikut Tender': 'ok',
   'Menunggu Approval': 'warn', 'Overbudget - Menunggu Approval': 'bad', Approved: 'ok', 'PO Issued': 'info', 'Sudah PO': 'info', 'Terkirim ke Zahir': 'ok', 'PO lokal': '', Dibatalkan: 'abu', Ditolak: 'bad', Menunggu: 'warn', Disetujui: 'ok', 'Menunggu Review': 'warn', 'Perlu Revisi': 'bad', 'Menunggu Verifikasi': 'warn',
+  Aktif: 'ok', Ditagih: 'info', Lunas: 'ok', 'Pekerjaan tambah': 'ok', 'Pekerjaan kurang': 'warn',
   Posted: 'ok', Tersedia: 'ok', 'Stok Rendah': 'bad', Actual: 'info', Commitment: 'warn', Accrual: '' };
 const pill = v => v ? `<span class="pill ${PILL[v] ?? ''}">${esc(v)}</span>` : '';
 function sel(m, k, r) {
@@ -363,6 +366,7 @@ function sel(m, k, r) {
   if (m === 'tender' && k === 'status' && r.projectCode) return pill(v) + `<span class="sub">terkunci: sudah proyek</span>`;
   if (m === 'procurement' && k === 'status' && v === 'PO Issued') return `<span class="pill info">Sudah ditarik PO</span><span class="sub">${esc(r.poNumber || '')}</span>`;
   if (m === 'procurement' && k === 'status' && v === 'Approved') return `<span class="pill ok">Approved</span><span class="sub">siap ditarik ke PO</span>`;
+  if (m === 'approval' && k === 'status' && N(r.levels) > 1) return pill(v) + `<span class="sub">${v === 'Menunggu' ? `tingkat ${N(r.level)} dari ${N(r.levels)}` : `${N(r.levels)} tingkat`}${(r.riwayat || []).filter(x => x.setuju).length ? ' · ' + esc(r.riwayat.filter(x => x.setuju).map(x => x.oleh).join(', ')) : ''}</span>`;
   if (m === 'po' && k === 'poStatus') return pill(v) + (r.zahirPoNumber ? `<span class="sub">Zahir: ${esc(r.zahirPoNumber)}</span>` : '');
   if (m === 'po' && k === 'docNo') return `<a href="#/procurement/${esc(r.id)}">${esc(v || r.kode || '')}</a>`;
   if (m === 'procurement' && k === 'status' && /^Overbudget/.test(v || '')) return `<span class="pill bad">Overbudget</span><span class="sub">menunggu approval</span>`;
@@ -387,7 +391,7 @@ function sel(m, k, r) {
   if (k === 'activity' || k === 'description' || k === 'reason') return `<span class="wrap" style="display:block;min-width:200px;max-width:340px">${esc(v)}</span>`;
   return esc(v);
 }
-const numKol = k => UANG.has(k) || QTY.has(k) || ['planPct', 'actualPct', 'variance'].includes(k);
+const numKol = k => UANG.has(k) || QTY.has(k) || ['planPct', 'actualPct', 'variance', 'progressPct', 'opnamePct', 'dpPct', 'retensiPct', 'ppnPct'].includes(k);
 function unduhCSV(nama, kolom, rows) {
   const c = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const isi = '﻿' + [kolom.map(x => c(x[1])).join(';'), ...rows.map(r => kolom.map(([k]) => c(typeof r[k] === 'number' ? String(r[k]).replace('.', ',') : r[k])).join(';'))].join('\r\n');
@@ -439,6 +443,9 @@ function statistik(m, rows) {
     case 'site': return [['Laporan harian', rows.length, 'Semua laporan', 'blue', 'site'], ['Menunggu review', jml(r => r.status === 'Menunggu Review'), 'Perlu dicek', 'amber', 'approval'], ['Disetujui', jml(r => r.status === 'Disetujui'), 'Selesai direview', 'green', 'approval'], ['Tenaga kerja', angka(sum('workerCount')), 'Total orang-hari', 'purple', 'project']];
     case 'cost': return [['Biaya actual', rpPendek(sum('amount', r => r.costType === 'Actual' && r.status !== 'Cancelled')), 'Sudah terjadi', 'blue', 'cost'], ['Komitmen', rpPendek(sum('amount', r => r.costType === 'Commitment' && r.status !== 'Cancelled')), 'PO terbit', 'amber', 'procurement'], ['Accrual', rpPendek(sum('amount', r => r.costType === 'Accrual' && r.status !== 'Cancelled')), 'Belum ditagih', 'purple', 'rab'], ['Dari Zahir', jml(r => r.source === 'Faktur Zahir'), 'Baris faktur pembelian', 'green', 'zahir']];
     case 'progress': { const dev = rows.filter(r => r.variance < 0).length; return [['Catatan progress', rows.length, 'Semua pengukuran', 'blue', 'progress'], ['Terlambat', dev, 'Aktual < rencana', dev ? 'red' : 'green', 'approval'], ['Rata-rata aktual', angka(rows.length ? sum('actualPct') / rows.length : 0) + '%', 'Semua pekerjaan', 'green', 'progress'], ['Menunggu verifikasi', jml(r => r.status === 'Menunggu Verifikasi'), 'Perlu dicek', 'amber', 'approval']]; }
+    case 'vo': { const ok = rows.filter(r => r.status === 'Disetujui'), sg = r => r.voType === 'Pekerjaan kurang' ? -1 : 1; return [['Total VO', rows.length, 'Semua perubahan', 'blue', 'vo'], ['Menunggu approval', jml(r => r.status === 'Menunggu Approval'), 'Belum diputuskan', 'amber', 'approval'], ['Perubahan kontrak', rpPendek(ok.reduce((s, r) => s + sg(r) * N(r.contractChange), 0)), 'VO disetujui', 'green', 'cost'], ['Perubahan biaya', rpPendek(ok.reduce((s, r) => s + sg(r) * N(r.costChange), 0)), 'VO disetujui', 'purple', 'rab']]; }
+    case 'termin': return [['Total ditagih', rpPendek(sum('tagihan', r => ['Ditagih', 'Lunas'].includes(r.status))), 'Sudah ke pelanggan', 'blue', 'termin'], ['Lunas', rpPendek(sum('tagihan', r => r.status === 'Lunas')), 'Sudah dibayar', 'green', 'termin'], ['Piutang', rpPendek(sum('tagihan', r => r.status === 'Ditagih')), 'Ditagih, belum lunas', 'amber', 'cost'], ['Retensi ditahan', rpPendek(sum('retensi', r => r.jenis !== 'Retensi' && ['Disetujui', 'Ditagih', 'Lunas'].includes(r.status)) - sum('bruto', r => r.jenis === 'Retensi' && ['Disetujui', 'Ditagih', 'Lunas'].includes(r.status))), 'Belum dicairkan', 'purple', 'approval']];
+    case 'subkon': return [['SPK', rows.length, 'Semua SPK', 'blue', 'subkon'], ['Aktif', jml(r => r.status === 'Aktif'), 'Sedang berjalan', 'green', 'project'], ['Nilai SPK aktif', rpPendek(sum('contractValue', r => ['Aktif', 'Selesai'].includes(r.status))), 'Komitmen subkon', 'amber', 'cost'], ['Opname disetujui', rpPendek(sum('dibayar')), 'Sudah jadi biaya', 'purple', 'cost']];
     case 'approval': return [['Menunggu', jml(r => r.status === 'Menunggu'), 'Perlu keputusan', 'amber', 'approval'], ['Disetujui', jml(r => r.status === 'Disetujui'), 'Selesai', 'green', 'approval'], ['Ditolak', jml(r => r.status === 'Ditolak'), 'Perlu tindak lanjut', 'red', 'approval'], ['Nilai menunggu', rpPendek(sum('amount', r => r.status === 'Menunggu')), 'Total pengajuan', 'purple', 'cost']];
   }
   return [];
@@ -447,19 +454,44 @@ const TOMBOL_EKSTRA = {
   inventory: () => `${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
   cost: () => `<a class="btn" href="#/cost">${ik('cost')}Ringkasan biaya</a>${boleh('cost', 'proses') ? `<button class="btn" type="button" data-aksi="tarikBiaya">${ik('zahir')}Tarik biaya dari Zahir</button>` : ''}`,
 };
+// modul yang barisnya bisa sangat banyak: diambil per halaman dari server (filter, cari, urut, total di PostgreSQL)
+const SRV_HAL = new Set(['cost', 'approval', 'site', 'progress']);
+const modeServer = m => SRV_HAL.has(m) || (m === 'inventory' && TAB.tab === 'gerak');
+const kunciServer = m => m === 'inventory' ? 'movement' : m;
+function qsHal(extra = {}) { const q = new URLSearchParams({ hal: TAB.hal, per: TAB.per || 50, ...extra }); if (TAB.filterP) q.set('proyek', TAB.filterP); if (TAB.filterS) q.set('status', TAB.filterS); const cari = ($('#fq')?.value ?? S.q ?? '').trim(); if (cari) q.set('q', cari); if (TAB.sort) { q.set('urut', TAB.sort); q.set('arah', TAB.dir > 0 ? 'asc' : 'desc'); } return q; }
+async function muatHal() { const m = kunciServer(HAL); const r = await api(`/api/m/${m}?${qsHal()}`); S.rows[m] = r.rows; TAB.srv = r; return r; }
+async function semuaHal() { return (await api(`/api/m/${kunciServer(HAL)}?${qsHal({ semua: '1', hal: 1 })}`)).rows; }
+const segarHal = debounce(async () => { try { await muatHal(); gambarTabel(); } catch (x) { toast(x.message, 'galat'); } }, 200);
+function statistikSrv(m, s) {
+  switch (m) {
+    case 'cost': return [['Biaya actual', rpPendek(s.actual), 'Sudah terjadi', 'blue', 'cost'], ['Komitmen', rpPendek(s.komitmen), 'PO terbit', 'amber', 'procurement'], ['Accrual', rpPendek(s.accrual), 'Belum ditagih', 'purple', 'rab'], ['Dari Zahir', angka(s.zahir), 'Baris faktur & buku besar', 'green', 'zahir']];
+    case 'approval': return [['Menunggu', s.menunggu, 'Perlu keputusan', 'amber', 'approval'], ['Disetujui', s.disetujui, 'Selesai', 'green', 'approval'], ['Ditolak', s.ditolak, 'Perlu tindak lanjut', 'red', 'approval'], ['Nilai menunggu', rpPendek(s.nilai), 'Total pengajuan', 'purple', 'cost']];
+    case 'site': return [['Laporan harian', s.total, 'Semua laporan', 'blue', 'site'], ['Menunggu review', s.review, 'Perlu dicek', 'amber', 'approval'], ['Disetujui', s.disetujui, 'Selesai direview', 'green', 'approval'], ['Tenaga kerja', angka(s.pekerja), 'Total orang-hari', 'purple', 'project']];
+    case 'progress': return [['Catatan progress', s.total, 'Semua pengukuran', 'blue', 'progress'], ['Terlambat', s.terlambat, 'Aktual < rencana', s.terlambat ? 'red' : 'green', 'approval'], ['Rata-rata aktual', angka(s.rata) + '%', 'Semua pekerjaan', 'green', 'progress'], ['Menunggu verifikasi', s.verifikasi, 'Perlu dicek', 'amber', 'approval']];
+  }
+  return [];
+}
+const modE = () => HAL === 'subkon' && TAB.tab === 'opname' ? 'opname' : HAL;   // modul baris yang sedang tampil (tab Opname di halaman Subkontraktor)
+const MODUL_LAMPIRAN = new Set(['tender', 'vo', 'procurement', 'po', 'site', 'subkon', 'opname', 'termin', 'progress', 'cost']);
+const AWAL_FORM = { termin: { ppnPct: 11, retensiPct: 5 }, subkon: { retensiPct: 5 } };
 let TAB = { m: '', filterP: '', filterS: '', filterG: '', tab: 'data', sort: null, dir: 1, hal: 1, per: 50, semua: false };
 async function pgModul(m) {
   const def = MODUL[m]; if (TAB.m !== m) TAB = { m, filterP: '', filterS: '', filterG: '', tab: 'data', sort: null, dir: 1, hal: 1, per: 50, semua: false };
   const pakaiProyek = def.fields.some(f => f[0] === 'projectCode');
-  const [rows] = await Promise.all([muat(m, true), m !== 'project' ? muat('project') : null, m === 'inventory' ? master('gudang') : null]);
-  const statusOpt = [...new Set(rows.map(r => r.status || r.stockStatus).filter(Boolean))];
-  const tTambah = m === 'po' ? boleh('po', 'tambah') : boleh(m, 'tambah');
-  const tCetak = boleh(m, 'cetak');
+  const srv = SRV_HAL.has(m);
+  const [r0] = await Promise.all([srv ? muatHal() : muat(m, true), m !== 'project' ? muat('project') : null, m === 'inventory' ? master('gudang') : null]);
+  const rows = srv ? r0.rows : r0;
+  const statusOpt = srv ? r0.status : [...new Set((m === 'subkon' && TAB.tab === 'opname' ? S.rows.opname || [] : rows).map(r => r.status || r.stockStatus).filter(Boolean))];
+  const modAct = m === 'subkon' && TAB.tab === 'opname' ? 'subkon' : m;
+  const tTambah = m === 'po' ? boleh('po', 'tambah') : boleh(modAct, 'tambah');
+  const tCetak = boleh(modAct, 'cetak');
   const eks = typeof TOMBOL_EKSTRA[m] === 'function' ? TOMBOL_EKSTRA[m]() : (TOMBOL_EKSTRA[m] || '');
   $('#page').innerHTML = `
-    <div class="phead"><div><h2>${esc(def.title)}</h2>${def.desc ? `<p>${esc(def.desc)}</p>` : ''}</div><div class="row">${eks}${!def.action || !tTambah ? '' : `<button class="btn ${m === 'approval' ? '' : 'primary'}" type="button" data-aksi="tambah">${ik('plus')}${esc(def.action)}</button>`}</div></div>
-    <div class="kpis">${statistik(m, rows).map(x => kpi(...x)).join('')}</div>
+    <div class="phead"><div><h2>${esc(def.title)}</h2>${def.desc ? `<p>${esc(def.desc)}</p>` : ''}</div><div class="row">${eks}${!def.action || !tTambah ? '' : `<button class="btn ${m === 'approval' ? '' : 'primary'}" type="button" data-aksi="tambah">${ik('plus')}${esc(m === 'subkon' && TAB.tab === 'opname' ? MODUL.opname.action : def.action)}</button>`}</div></div>
+    <div class="kpis">${(srv ? statistikSrv(m, r0.stat) : statistik(m, rows)).map(x => kpi(...x)).join('')}</div>
     ${m === 'rab' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Dokumen RAB</button><button type="button" data-tab="baris" class="${TAB.tab === 'baris' ? 'on' : ''}">Kontrol budget per baris</button></div>` : ''}
+    ${m === 'subkon' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">SPK</button><button type="button" data-tab="opname" class="${TAB.tab === 'opname' ? 'on' : ''}">Opname</button></div>` : ''}
+    ${m === 'progress' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Catatan progress</button><button type="button" data-tab="kurva" class="${TAB.tab === 'kurva' ? 'on' : ''}">Kurva S</button></div>` : ''}
     ${m === 'inventory' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Saldo stok</button><button type="button" data-tab="gerak" class="${TAB.tab === 'gerak' ? 'on' : ''}">Riwayat pergerakan</button></div>` : ''}
     <div class="panel">
       <div class="tools"><input type="search" id="fq" placeholder="Cari di ${esc(def.title)}" value="${esc(S.q)}">
@@ -470,9 +502,11 @@ async function pgModul(m) {
         <span class="sp"></span>${tCetak ? `<button class="btn small" type="button" data-aksi="csv">${ik('unduh')}CSV</button><button class="btn small" type="button" data-aksi="cetak">${ik('cetak')}Cetak</button>` : ''}</div>
       <div class="tbl-wrap" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div>
     </div>`;
-  if (m === 'inventory' && TAB.tab === 'gerak') S.rows.movement = await api('/api/m/movement');
+  if (m === 'inventory' && TAB.tab === 'gerak') await muatHal();
   if (m === 'rab' && TAB.tab === 'data') S.rows.rabdoc = await api('/api/rabdoc');
+  if (m === 'subkon') S.rows.opname = await api('/api/m/opname');
   gambarTabel();
+  if (m === 'progress' && TAB.tab === 'kurva') await pgKurva();
 }
 // inventory "Semua gudang": satu baris per barang, qty = total semua gudang
 // min. stok untuk tampilan All warehouse dibaca dari gudang Head Quarter (bila barang ada di sana)
@@ -488,13 +522,14 @@ function gabungGudang(rows) {
 const invZahir = rows => { const gz = new Set((MASTER.gudang || []).map(g => g.nama)); return gz.size ? rows.filter(r => gz.has(r.warehouse)) : rows; };
 function barisTersaring() {
   const m = HAL, def = MODUL[m]; const gerak = m === 'inventory' && TAB.tab === 'gerak';
-  const q = ($('#fq')?.value || S.q || '').trim().toLowerCase(); let rows = (gerak ? S.rows.movement : m === 'rab' && TAB.tab === 'data' ? S.rows.rabdoc : S.rows[m]) || [];
+  if (modeServer(m)) return S.rows[kunciServer(m)] || [];   // sudah disaring & diurutkan server
+  const q = ($('#fq')?.value || S.q || '').trim().toLowerCase(); let rows = (gerak ? S.rows.movement : m === 'rab' && TAB.tab === 'data' ? S.rows.rabdoc : S.rows[modE()]) || [];
   if (m === 'inventory' && !gerak) { rows = invZahir(rows); rows = TAB.filterG ? rows.filter(r => r.warehouse === TAB.filterG) : gabungGudang(rows); }
   return rows.filter(r => (!TAB.filterP || r.projectCode === TAB.filterP) && (!TAB.filterS || (r.status || r.stockStatus) === TAB.filterS) && (!q || Object.values(r).some(v => String(v ?? '').toLowerCase().includes(q)) || namaProyek(r.projectCode).toLowerCase().includes(q)));
 }
 const KOL_GERAK = [['date', 'Tanggal'], ['type', 'Jenis'], ['projectCode', 'Proyek'], ['material', 'Material'], ['warehouse', 'Gudang'], ['qty', 'Qty'], ['unit', 'Satuan'], ['reference', 'Referensi'], ['oleh', 'Oleh']];
 const KOL_RABDOC = [['rabNo', 'No. RAB'], ['date', 'Tanggal'], ['projectCode', 'Proyek'], ['description', 'Keterangan'], ['itemCount', 'Baris'], ['barang', 'Barang'], ['jasa', 'Jasa'], ['total', 'Total RAB'], ['status', 'Status budget']];
-function kolomAktif() { const m = HAL, def = MODUL[m]; return m === 'inventory' && TAB.tab === 'gerak' ? KOL_GERAK : m === 'rab' && TAB.tab === 'data' ? KOL_RABDOC : def.columns.map(k => [k, def.labels[k] || k]); }
+function kolomAktif() { const m = HAL, def = MODUL[m]; if (m === 'subkon' && TAB.tab === 'opname') return MODUL.opname.columns.map(k => [k, MODUL.opname.labels[k] || k]); return m === 'inventory' && TAB.tab === 'gerak' ? KOL_GERAK : m === 'rab' && TAB.tab === 'data' ? KOL_RABDOC : def.columns.map(k => [k, def.labels[k] || k]); }
 const TONG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7"/></svg>';
 const tHapus = (r, id, label) => `<button class="btn small danger ikon" type="button" data-r="${r}" data-id="${id}" title="${label}" aria-label="${label}">${TONG}</button>`;
 function aksiBaris(m, r) {
@@ -505,13 +540,29 @@ function aksiBaris(m, r) {
     return b.join('');
   }
   if (m === 'rab') return `<button class="btn small" type="button" data-r="bukaRab" data-k="${esc(r.rabDoc || '')}"${r.rabDoc ? '' : ' disabled'}>Buka RAB</button>`;
+  const klip = (mod, ref) => `<button class="btn small ikon" type="button" data-r="lampiran" data-lm="${mod}" data-lr="${esc(ref)}" title="Lampiran" aria-label="Lampiran ${esc(ref)}">${ik('klip')}</button>`;
+  const kunciSt = { vo: ['Disetujui'], termin: ['Disetujui', 'Ditagih', 'Lunas'], subkon: ['Aktif', 'Selesai'], opname: ['Disetujui'] }[m];
+  if (kunciSt) {
+    if (m === 'termin' && r.status === 'Disetujui' && boleh('termin', 'proses')) b.push(`<button class="btn small primary" type="button" data-r="terminZahir" data-id="${r.id}">${ik('zahir')}Kirim ke Zahir</button><button class="btn small" type="button" data-r="terminStatus" data-st="Ditagih" data-id="${r.id}" title="Faktur dibuat manual di Zahir">Tandai ditagih</button>`);
+    if (m === 'termin' && ['Disetujui', 'Ditagih'].includes(r.status) && boleh('termin', 'proses')) b.push(`<button class="btn small ok" type="button" data-r="terminStatus" data-st="Lunas" data-id="${r.id}">Lunas</button>`);
+    if (m === 'termin' && r.zahirInvoiceNo) b.push(`<span class="putus">Zahir<small>${esc(r.zahirInvoiceNo)}</small></span>`);
+    if (m === 'subkon' && r.status === 'Aktif' && boleh('subkon', 'tambah')) b.push(`<button class="btn small primary" type="button" data-r="opname" data-id="${r.id}">Opname</button>`);
+    b.push(klip(m, r.kode));
+    if (!kunciSt.includes(r.status)) {
+      if (boleh(m, 'ubah')) b.push(`<button class="btn small" type="button" data-r="ubah" data-id="${r.id}">Ubah</button>`);
+      if (boleh(m, 'hapus')) b.push(tHapus('hapus', r.id, 'Hapus ' + esc(r.kode)));
+    }
+    return b.join('');
+  }
   if (m === 'tender' && !r.projectCode && r.status === 'Won' && boleh('project', 'tambah')) b.push(`<button class="btn small primary" type="button" data-r="jadikanProyek" data-id="${r.id}">Jadikan proyek</button>`);
   if (m === 'project' && r.zahir !== 'Terkirim' && boleh('project', 'proses')) b.push(`<button class="btn small" type="button" data-r="kirimProyek" data-id="${r.id}" title="${esc(r.zahirError || 'Belum dikirim ke Zahir')}">${ik('zahir')}Kirim</button>`);
-  if (m === 'approval') { if (r.status === 'Menunggu') { const alasan = tanpaHak(r); b.push(alasan ? `<span class="putus muted" title="Bukan wewenang Anda: ${esc(alasan)}">Bukan wewenang<small>${esc(alasan.startsWith('di atas') ? 'di atas batas' : alasan.startsWith('tanpa izin') ? 'tanpa izin proses' : 'tanpa hak jenis ini')}</small></span>` : `<button class="btn small ok" type="button" data-r="setuju" data-id="${r.id}">Setujui</button><button class="btn small danger" type="button" data-r="tolak" data-id="${r.id}">Tolak</button>`); } else b.push(`<span class="putus">${esc(r.decidedBy || '')}<small>${tgl(r.decidedAt)}</small></span>`); return b.join(''); }
+  if (m === 'approval') { if (r.status === 'Menunggu') { const alasan = tanpaHak(r); b.push(alasan ? `<span class="putus muted" title="Bukan wewenang Anda: ${esc(alasan)}">Bukan wewenang<small>${esc(alasan.startsWith('di atas') ? 'di atas batas' : alasan.startsWith('menunggu') ? alasan : alasan.startsWith('tanpa izin') ? 'tanpa izin proses' : 'tanpa hak jenis ini')}</small></span>` : `<button class="btn small ok" type="button" data-r="setuju" data-id="${r.id}">Setujui</button><button class="btn small danger" type="button" data-r="tolak" data-id="${r.id}">Tolak</button>`); } else b.push(`<span class="putus">${esc(r.decidedBy || '')}<small>${tgl(r.decidedAt)}</small></span>`); return b.join(''); }
   if (m === 'po') {
     if (boleh('po', 'ubah')) b.push(`<button class="btn small" type="button" data-r="po" data-id="${r.id}">Edit PO</button>`);
     else b.push(`<button class="btn small" type="button" data-r="po" data-id="${r.id}">Lihat PO</button>`);
     if (boleh('procurement', 'ubah')) b.push(`<a class="btn small ghost" href="#/procurement/${esc(r.id)}">Edit PR</a>`);
+    if (boleh('po', 'proses')) b.push(`<button class="btn small" type="button" data-r="terima" data-id="${r.id}" title="Penerimaan barang / BAPP jasa">${ik('stok')}Terima</button>`);
+    b.push(klip('procurement', r.kode));
     if (boleh('po', 'hapus')) b.push(tHapus('hapusPO', r.id, 'Hapus PO ' + esc(r.poNumber || '')));
     return b.join('');
   }
@@ -519,23 +570,26 @@ function aksiBaris(m, r) {
     if (r.status === 'PO Issued') {
       if (boleh('procurement', 'ubah')) b.push(`<button class="btn small" type="button" data-r="ubah" data-id="${r.id}">Edit PR</button>`);
       b.push(`<button class="btn small" type="button" data-r="po" data-id="${r.id}">${boleh('po', 'ubah') ? 'Edit PO' : 'Buka PO'}</button>`);
+      b.push(klip('procurement', r.kode));
       return b.join('');
     }
     if (r.status === 'Approved' && boleh('po', 'tambah')) b.push(`<button class="btn small primary" type="button" data-r="po" data-id="${r.id}">Tarik ke PO</button>`);
     if (boleh('procurement', 'ubah')) b.push(`<button class="btn small" type="button" data-r="ubah" data-id="${r.id}">Edit</button>`);
+    b.push(klip('procurement', r.kode));
     if (boleh('procurement', 'hapus')) b.push(tHapus('hapus', r.id, 'Hapus ' + esc(r.kode)));
     return b.join('');
   }
   const kunci = false;
   if (m === 'inventory' && r._gabung) return `<span class="muted small">${r._gabung} gudang</span>`;
   if (m === 'inventory' && r.zahirProductId) { if (boleh('inventory', 'hapus')) b.push(tHapus('hapus', r.id, 'Hapus ' + esc(r.material))); return b.join(''); }   // data barang mengikuti Zahir: tidak diubah di CMS
+  if (MODUL_LAMPIRAN.has(m) && r.kode) b.push(klip(m, r.kode));
   if (boleh(m, 'ubah')) b.push(`<button class="btn small" type="button" data-r="ubah" data-id="${r.id}">Ubah</button>`);
   if (!kunci && boleh(m, 'hapus')) b.push(tHapus('hapus', r.id, 'Hapus ' + esc(r.kode)));
   return b.join('');
 }
 const def0 = m => MODUL[m]?.kode || '';
 // hak approval & modul pengguna yang sedang masuk (diatur pemilik data di menu Pengguna); '' = boleh
-function tanpaHak(r) { if (!boleh('approval', 'proses')) return 'tanpa izin approval'; const h = S.boot?.pengguna?.hak; if (!h || h.semua) return ''; if (!(h.jenis || []).includes(r.docType)) return `tidak punya hak ${r.docType}`; if (N(h.batas) > 0 && N(r.amount) > N(h.batas)) return `di atas batas ${rp(h.batas)}`; return ''; }
+function tanpaHak(r) { if (!boleh('approval', 'proses')) return 'tanpa izin approval'; const h = S.boot?.pengguna?.hak; if (!h || h.semua) return ''; if (!(h.jenis || []).includes(r.docType)) return `tidak punya hak ${r.docType}`; if (N(h.batas) > 0 && N(r.amount) > N(h.batas)) return `di atas batas ${rp(h.batas)}`; if ((N(h.tingkat) || 1) < (N(r.level) || 1)) return `menunggu tingkat ${N(r.level)}`; return ''; }
 function urutBaris(rows, k, dir) {
   if (!k) return rows;
   const num = numKol(k);
@@ -547,22 +601,25 @@ function urutBaris(rows, k, dir) {
 }
 function gambarTabel() {
   const wrap = $('#page [data-tabel]'); if (!wrap) return; const m = HAL; const gerak = m === 'inventory' && TAB.tab === 'gerak';
-  const kol = kolomAktif(), tersaring = urutBaris(barisTersaring(), TAB.sort, TAB.dir); const uang = kol.filter(([k]) => UANG.has(k) && !['unitPrice'].includes(k));
-  const per = TAB.per || 50, totalH = Math.max(1, Math.ceil(tersaring.length / per));
-  if (TAB.hal > totalH) TAB.hal = totalH;
-  const tampilSemua = TAB.semua || tersaring.length <= per;
-  const start = tampilSemua ? 0 : (TAB.hal - 1) * per;
-  const rows = tampilSemua ? tersaring : tersaring.slice(start, start + per);
+  const srv = modeServer(m) && TAB.srv;
+  const kol = kolomAktif(), tersaring = srv ? barisTersaring() : urutBaris(barisTersaring(), TAB.sort, TAB.dir); const uang = kol.filter(([k]) => UANG.has(k) && !['unitPrice'].includes(k));
+  const per = TAB.per || 50, nTotal = srv ? TAB.srv.total : tersaring.length, totalH = Math.max(1, Math.ceil(nTotal / per));
+  if (!srv && TAB.hal > totalH) TAB.hal = totalH;
+  const tampilSemua = !srv && (TAB.semua || tersaring.length <= per);
+  const start = srv ? (TAB.hal - 1) * per : tampilSemua ? 0 : (TAB.hal - 1) * per;
+  const rows = srv || tampilSemua ? tersaring : tersaring.slice(start, start + per);
+  const jumlahKol = k => srv && TAB.srv.jumlah && k in TAB.srv.jumlah ? TAB.srv.jumlah[k] : tersaring.reduce((s, r) => s + N(r[k]), 0);
   const thSort = (k, l) => `<th class="${numKol(k) ? 'num ' : ''}sort"${TAB.sort === k ? ` aria-sort="${TAB.dir > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-msort="${esc(k)}">${esc(l)}<i>${TAB.sort === k ? (TAB.dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
-  wrap.innerHTML = tersaring.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
-    <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(m, r)}</td>`}</tr>`).join('')}</tbody>
-    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) ? rp(tersaring.reduce((s, r) => s + N(r[k]), 0)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
-    : `<div class="empty">${(S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`}</div>`;
+  wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
+    <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
+    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
+    : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`) : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.`}</div>`;
   const adaFilter = !!(S.q || TAB.filterP || TAB.filterS || TAB.filterG);
   $('#tReset')?.classList.toggle('hide', !adaFilter);
-  $('#tInfo').textContent = tersaring.length ? (tampilSemua ? `${tersaring.length} baris` : `Menampilkan ${start + 1}–${start + rows.length} dari ${tersaring.length} baris`) : '';
+  $('#tInfo').textContent = nTotal ? (tampilSemua ? `${nTotal} baris` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal} baris`) : '';
   const pg = $('#tPg');
-  if (pg) pg.innerHTML = tersaring.length > per ? (TAB.semua ? `<button class="btn small ghost" type="button" data-mhal="paged">Per ${per} baris</button>`
+  if (pg && srv) pg.innerHTML = nTotal > per ? `<button class="btn small" type="button" data-mhal="prev"${TAB.hal <= 1 ? ' disabled' : ''}>‹</button><span>Hal ${TAB.hal} / ${totalH}</span><button class="btn small" type="button" data-mhal="next"${TAB.hal >= totalH ? ' disabled' : ''}>›</button>` : '';
+  else if (pg) pg.innerHTML = tersaring.length > per ? (TAB.semua ? `<button class="btn small ghost" type="button" data-mhal="paged">Per ${per} baris</button>`
     : `<button class="btn small" type="button" data-mhal="prev"${TAB.hal <= 1 ? ' disabled' : ''}>‹</button><span>Hal ${TAB.hal} / ${totalH}</span><button class="btn small" type="button" data-mhal="next"${TAB.hal >= totalH ? ' disabled' : ''}>›</button><button class="btn small ghost" type="button" data-mhal="all">Semua</button>`) : '';
 }
 $('#page').addEventListener('input', e => { if (e.target.id === 'fq') { S.q = e.target.value.trim().toLowerCase(); $('#cari').value = e.target.value; cariTabel(); } });
@@ -583,18 +640,19 @@ function bukaMenuStatus(btn) {
 $('#page').addEventListener('click', e => { const b = e.target.closest('[data-stbtn]'); if (b) bukaMenuStatus(b); });
 window.addEventListener('hashchange', tutupMenuStatus); window.addEventListener('scroll', tutupMenuStatus, true);
 $('#page').addEventListener('change', async e => {
-  if (e.target.id === 'fp') { TAB.filterP = e.target.value; TAB.hal = 1; gambarTabel(); } if (e.target.id === 'fs') { TAB.filterS = e.target.value; TAB.hal = 1; gambarTabel(); } if (e.target.id === 'fg') { TAB.filterG = e.target.value; TAB.hal = 1; gambarTabel(); } });
+  if (e.target.id === 'fp') { TAB.filterP = e.target.value; TAB.hal = 1; modeServer(HAL) ? segarHal() : gambarTabel(); } if (e.target.id === 'fs') { TAB.filterS = e.target.value; TAB.hal = 1; modeServer(HAL) ? segarHal() : gambarTabel(); } if (e.target.id === 'fg') { TAB.filterG = e.target.value; TAB.hal = 1; gambarTabel(); } });
 $('#page').addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
   try {
-    if (t.dataset.msort) { const k = t.dataset.msort; TAB.dir = TAB.sort === k ? -TAB.dir : 1; TAB.sort = k; TAB.hal = 1; gambarTabel(); return; }
-    if (t.dataset.mhal) { const v = t.dataset.mhal; if (v === 'all') TAB.semua = true; else if (v === 'paged') { TAB.semua = false; TAB.hal = 1; } else if (v === 'prev') TAB.hal = Math.max(1, TAB.hal - 1); else if (v === 'next') TAB.hal++; gambarTabel(); return; }
+    if (t.dataset.msort) { const k = t.dataset.msort; TAB.dir = TAB.sort === k ? -TAB.dir : 1; TAB.sort = k; TAB.hal = 1; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
+    if (t.dataset.mhal) { const v = t.dataset.mhal; if (v === 'all') TAB.semua = true; else if (v === 'paged') { TAB.semua = false; TAB.hal = 1; } else if (v === 'prev') TAB.hal = Math.max(1, TAB.hal - 1); else if (v === 'next') TAB.hal++; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
     if (t.dataset.tab) { TAB.tab = t.dataset.tab; TAB.sort = null; TAB.hal = 1; await pgModul(HAL); return; }
     const a = t.dataset.aksi, r = t.dataset.r;
-    if (a === 'resetFilter') { S.q = ''; TAB.filterP = ''; TAB.filterS = ''; TAB.filterG = ''; TAB.hal = 1; $('#cari').value = ''; if ($('#fq')) $('#fq').value = ''; if ($('#fp')) $('#fp').value = ''; if ($('#fs')) $('#fs').value = ''; if ($('#fg')) $('#fg').value = ''; gambarTabel(); return; }
-    if (a === 'tambah') { if (['procurement', 'po', 'project', 'rab', 'tender'].includes(HAL)) { location.hash = `#/${HAL}/baru`; return; } return formModul(HAL); }
-    if (a === 'csv') { const rows = barisTersaring(), kol = kolomAktif(); return unduhCSV(`${HAL}-${hariIni()}`, kol, rows.map(x => ({ ...x, projectCode: x.projectCode ? `${x.projectCode}${namaProyek(x.projectCode) ? ' — ' + namaProyek(x.projectCode) : ''}` : x.projectCode }))); }
-    if (a === 'cetak') { const kol = kolomAktif(), rows = barisTersaring(); return cetak(MODUL[HAL].title, `<table><thead><tr>${kol.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'n' : ''}">${UANG.has(k) ? rp(x[k]) : QTY.has(k) ? angka(x[k]) : TGL.has(k) ? tgl(x[k]) : esc(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`); }
+    if (a === 'resetFilter') { S.q = ''; TAB.filterP = ''; TAB.filterS = ''; TAB.filterG = ''; TAB.hal = 1; $('#cari').value = ''; if ($('#fq')) $('#fq').value = ''; if ($('#fp')) $('#fp').value = ''; if ($('#fs')) $('#fs').value = ''; if ($('#fg')) $('#fg').value = ''; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
+    if (a === 'tambah' && HAL === 'subkon' && TAB.tab === 'opname') return formModul('opname');
+    if (a === 'tambah') { if (['procurement', 'po', 'project', 'rab', 'tender'].includes(HAL)) { location.hash = `#/${HAL}/baru`; return; } return formModul(HAL, null, AWAL_FORM[HAL] || {}); }
+    if (a === 'csv') { const rows = modeServer(HAL) ? await semuaHal() : barisTersaring(), kol = kolomAktif(); return unduhCSV(`${HAL}-${hariIni()}`, kol, rows.map(x => ({ ...x, projectCode: x.projectCode ? `${x.projectCode}${namaProyek(x.projectCode) ? ' — ' + namaProyek(x.projectCode) : ''}` : x.projectCode }))); }
+    if (a === 'cetak') { const kol = kolomAktif(), rows = modeServer(HAL) ? await semuaHal() : barisTersaring(); return cetak(MODUL[HAL].title, `<table><thead><tr>${kol.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'n' : ''}">${UANG.has(k) ? rp(x[k]) : QTY.has(k) ? angka(x[k]) : TGL.has(k) ? tgl(x[k]) : esc(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`); }
     if (a === 'imporProyek') return dlgImpor('proyek');
     if (a === 'imporBarang') return dlgImpor('barang');
     if (a === 'sinkronBarang') { busy(t, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['gudang', 'satuan', 'barang'] } })); kosongkanMaster(); const g = Object.entries(r.galat || {}); const iv = r.inventori;
@@ -614,7 +672,11 @@ $('#page').addEventListener('click', async e => {
     if (a === 'simpanSet') return simpanSetelan(t);
     if (a === 'gantiPw') return gantiPassword(t);
     if (!r) return;
-    const m = HAL, row = (S.rows[m] || []).find(x => x.id === t.dataset.id);
+    if (r === 'lampiran') return dlgLampiran(t.dataset.lm, t.dataset.lr);
+    const m = modE(), row = (S.rows[m] || []).find(x => x.id === t.dataset.id);
+    if (r === 'opname') return formModul('opname', null, { spkNo: row.spkNo });
+    if (r === 'terminZahir') { busy(t, true, 'Mengirim…'); const x = await denganZahir(() => api(`/api/termin/${row.id}/zahir`, { body: {} })); toast(x.pesan, 'sukses'); return segarkan(); }
+    if (r === 'terminStatus') { if (!(await ask(`Tandai ${row.kode} sebagai ${t.dataset.st.toLowerCase()}?`, 'Tandai'))) return; const x = await api(`/api/termin/${row.id}/status`, { body: { status: t.dataset.st } }); toast(x.pesan, 'sukses'); return segarkan(); }
     if (r === 'bukaRab') { location.hash = `#/rab/${encodeURIComponent(t.dataset.k)}`; return; }
     if (r === 'hapusRab') { if (!(await ask(`Hapus dokumen ${t.dataset.k} beserta seluruh barisnya?`, 'Hapus'))) return; await api('/api/rabdoc/' + encodeURIComponent(t.dataset.k), { method: 'DELETE' }); toast(t.dataset.k + ' dihapus.'); return segarkan(); }
     if (r === 'hapusPO') { if (await hapusPOdlg(row)) await segarkan(); return; }
@@ -624,9 +686,10 @@ $('#page').addEventListener('click', async e => {
     if (r === 'ubah') { if (m === 'procurement') { location.hash = `#/procurement/${row.id}`; return; } return formModul(m, row); }
     if (r === 'lihat') { location.hash = `#/procurement/${row.id}`; return; }
     if (r === 'hapus') { if (!(await ask(`Hapus ${row.kode}? Tindakan ini tidak bisa dibatalkan.`, 'Hapus'))) return; await api(`/api/m/${m}/${row.id}`, { method: 'DELETE' }); toast(row.kode + ' dihapus.'); return segarkan(); }
-    if (r === 'setuju') { busy(t, true, '…'); await api(`/api/approval/${row.id}/putus`, { body: { setuju: true } }); toast(`${row.kode} disetujui.`); return segarkan(); }
+    if (r === 'setuju') { busy(t, true, '…'); const x = await api(`/api/approval/${row.id}/putus`, { body: { setuju: true } }); toast(x.pesan || `${row.kode} disetujui.`, 'sukses'); return segarkan(); }
     if (r === 'tolak') return dlgTolak(row);
     if (r === 'po') { location.hash = `#/po/${row.id}`; return; }
+    if (r === 'terima') return dlgTerima(row.id);
   } catch (x) { busy(t, false); toast(x.message, 'galat'); }
 });
 async function segarkan() { delete S.rows.rab; delete S.rows.approval; delete S.rows.procurement; delete S.rows.po; delete S.rows.cost; delete S.rows.inventory; await muatBoot(); await rute(); }
@@ -642,6 +705,8 @@ async function sumber(src, form) {
   if (src === '@akun') { const a = await master('akun'); return a.filter(x => !x.data.induk).map(x => ({ v: x.kode, l: x.nama, nama: x.nama, zid: x.zid, tipe: x.data.tipe })); }
   if (src === '@vendor' || src === '@pelanggan') return kontakTipe(src === '@vendor' ? 'vendor' : 'pelanggan');
   if (src === '@gudang') { const [g, inv] = await Promise.all([master('gudang'), muat('inventory')]); const out = g.map(x => ({ v: x.nama, l: `${x.kode} · Zahir`, zid: x.zid })); if (out.length) return out; /* gudang mengikuti Zahir; nama gudang CMS hanya dipakai bila gudang Zahir belum disinkronkan */ for (const w of new Set(inv.map(i => i.warehouse))) if (w) out.push({ v: w, l: 'gudang CMS' }); return out; }
+  if (src === '@rabJasa') { const rab = await muat('rab', true); const p = form?.querySelector('[name=projectCode]')?.value; return rab.filter(r => r.type === 'Jasa' && (!p || r.projectCode === p)).map(r => ({ v: r.material, l: `${r.projectCode} · sisa ${rp(N(r.availableQty) * N(r.unitPrice))}` })); }
+  if (src === '@spk') { const s = await api('/api/m/subkon'); return s.filter(x => x.status === 'Aktif').map(x => ({ v: x.spkNo, l: `${x.spkNo} — ${x.vendor} · ${x.material} (opname ${angka(x.opnamePct)}%)` })); }
   if (src === '@rabMaterial') { const rab = await muat('rab'); const p = form?.querySelector('[name=projectCode]')?.value; return rab.filter(r => !p || r.projectCode === p).map(r => ({ v: r.material, l: `${r.projectCode} · sisa ${angka(r.availableQty)} ${r.unit}`, unit: r.unit, harga: r.unitPrice })); }
   return [];
 }
@@ -649,10 +714,10 @@ const SRC = {};
 // pilihan gudang = gudang Zahir saja (nilai lama yang bukan gudang Zahir tetap ditampilkan agar terlihat & bisa diganti)
 const pilihGudang = (id, gud, kini, kosong, extra = '') => { const ada = !kini || gud.some(o => o.v === kini); return `<select id="${id}"${extra}>${kosong ? `<option value="">${esc(kosong)}</option>` : ''}${ada ? '' : `<option value="${esc(kini)}" selected>${esc(kini)} (bukan gudang Zahir)</option>`}${gud.map(o => `<option value="${esc(o.v)}"${o.v === kini ? ' selected' : ''}>${esc(o.v)}</option>`).join('')}</select>${gud.length ? '' : '<small>Gudang Zahir belum disinkronkan (Integrasi Zahir).</small>'}`; };
 const gudangBawaan = gud => gud.some(o => o.v === S.boot.pengaturan.poGudang) ? S.boot.pengaturan.poGudang : gud[0]?.v || '';
-async function formModul(m, row) {
+async function formModul(m, row, awal = {}) {
   const def = MODUL[m]; const ubah = !!row;
   const isi = []; for (const [k, label, jenis, wajib, pil] of def.fields) {
-    const v = row ? row[k] ?? '' : (jenis === 'date' ? hariIni() : k === 'warningAt' ? S.boot.pengaturan.warningAt : k === 'author' ? (S.boot.pengguna.nama || '') : '');
+    const v = row ? row[k] ?? '' : awal[k] != null ? awal[k] : (jenis === 'date' ? hariIni() : k === 'warningAt' ? S.boot.pengaturan.warningAt : k === 'author' ? (S.boot.pengguna.nama || '') : '');
     const kunci = k === def.kode; const full = jenis === 'textarea' ? ' full' : '';
     const lbl = `<span>${esc(label)}${wajib ? ' <i>*</i>' : ''}</span>`;
     if (kunci) { isi.push(`<label class="f"><span>${esc(label)}</span><input name="${k}" value="${esc(row ? row.kode : '')}" ${ubah ? 'disabled' : `placeholder="Otomatis (${def.prefix}-0001)"`} maxlength="60"></label>`); continue; }
@@ -664,7 +729,10 @@ async function formModul(m, row) {
     } else if (jenis === 'textarea') isi.push(`<label class="f full">${lbl}<textarea name="${k}"${wajib ? ' required' : ''}>${esc(v)}</textarea></label>`);
     else isi.push(`<label class="f">${lbl}<input name="${k}" type="${jenis === 'number' ? 'number' : jenis === 'date' ? 'date' : 'text'}" value="${esc(v)}"${jenis === 'number' ? ' step="any"' : ''}${wajib ? ' required' : ''}></label>`);
   }
-  const catatan = m === 'procurement' && !ubah ? '<p class="hint">Permintaan dicek terhadap sisa budget RAB. Bila melebihi, status menjadi <b>Overbudget</b> dan pengajuan approval khusus dibuat otomatis.</p>' : m === 'approval' ? '<p class="hint">Pengajuan dibuat atas nama Anda dan masuk ke daftar yang menunggu keputusan.</p>' : '';
+  const catatanBaru = { vo: '<p class="hint">Isi nilai sebagai angka positif; jenis menentukan tambah/kurang. Setelah disetujui di Approval Center, nilai kontrak dan estimasi biaya proyek berubah otomatis.</p>',
+    termin: '<p class="hint">Uang muka: isi % uang muka. Progress: isi progress <b>kumulatif</b> (mis. 30, lalu 55); potongan uang muka dan retensi dihitung otomatis dari nilai kontrak. Retensi: mencairkan semua retensi yang ditahan.</p>',
+    subkon: '<p class="hint">Pos jasa RAB proyek yang dikerjakan subkontraktor. Setelah disetujui, nilai SPK menjadi komitmen pos itu.</p>', opname: '<p class="hint">Isi progress <b>kumulatif</b> subkontraktor. Nilai opname = nilai SPK × kenaikan progress, dipotong retensi SPK.</p>' }[m] || '';
+  const catatan = catatanBaru || (m === 'procurement' && !ubah ? '<p class="hint">Permintaan dicek terhadap sisa budget RAB. Bila melebihi, status menjadi <b>Overbudget</b> dan pengajuan approval khusus dibuat otomatis.</p>' : m === 'approval' ? '<p class="hint">Pengajuan dibuat atas nama Anda dan masuk ke daftar yang menunggu keputusan.</p>' : '');
   bukaDlg((ubah ? 'Ubah — ' : '') + (ubah ? row.kode : def.action), `<div class="fgrid">${isi.join('')}</div>${catatan}<p class="err" id="fErr"></p>`, `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="fOk">${ubah ? 'Simpan perubahan' : 'Simpan'}</button>`);
   const form = $('#dlgBody'); const tautan = {};
   const isiOtomatis = (k, val) => {
@@ -673,7 +741,8 @@ async function formModul(m, row) {
     if (f[4] === '@barang' || f[4] === '@rabMaterial') { set('unit', o.unit); set('unitPrice', o.harga); if (o.zid) tautan.zahirProductId = o.zid; if (m === 'inventory' && k === 'itemCode') { set('material', o.v); } }
     if (f[4] === '@vendor') tautan.zahirVendorId = o.zid || ''; if (f[4] === '@gudang') tautan.zahirWarehouseId = o.zid || '';
   };
-  form.addEventListener('change', async e => { const n = e.target.name; if (!n) return; isiOtomatis(n, e.target.value); if (n === 'projectCode' && form.querySelector('[name=material][data-dl]') && def.fields.some(f => f[4] === '@rabMaterial')) { const o = SRC['@rabMaterialmaterial'] = await sumber('@rabMaterial', form); $('#dl-material').innerHTML = o.map(x => `<option value="${esc(x.v)}">${esc(x.l)}</option>`).join(''); } });
+  form.addEventListener('change', async e => { const n = e.target.name; if (!n) return; isiOtomatis(n, e.target.value);
+    if (n === 'projectCode') for (const f of def.fields.filter(f => f[4] === '@rabJasa')) { const o = SRC[f[4] + f[0]] = await sumber(f[4], form); const dl = $('#dl-' + f[0]); if (dl) dl.innerHTML = o.map(x => `<option value="${esc(x.v)}">${esc(x.l)}</option>`).join(''); } if (n === 'projectCode' && form.querySelector('[name=material][data-dl]') && def.fields.some(f => f[4] === '@rabMaterial')) { const o = SRC['@rabMaterialmaterial'] = await sumber('@rabMaterial', form); $('#dl-material').innerHTML = o.map(x => `<option value="${esc(x.v)}">${esc(x.l)}</option>`).join(''); } });
   // inventory: kode item dari daftar barang → pakai kode Zahir
   if (m === 'inventory') { const o = SRC['@barangitemCode'] || []; $('#dl-itemCode').innerHTML = o.filter(x => x.kode).map(x => `<option value="${esc(x.kode)}">${esc(x.v)}</option>`).join(''); form.querySelector('[name=itemCode]')?.addEventListener('change', e => { const b = o.find(x => x.kode === e.target.value); if (b) { const el = form.querySelector('[name=material]'); if (!el.value) el.value = b.v; const u = form.querySelector('[name=unit]'); if (!u.value) u.value = b.unit || ''; if (b.zid) tautan.zahirProductId = b.zid; } }); }
   $('#fOk').onclick = async () => {
@@ -684,6 +753,88 @@ async function formModul(m, row) {
     try { const r = await api(`/api/m/${m}${ubah ? '/' + row.id : ''}`, { method: ubah ? 'PUT' : 'POST', body }); tutupDlg(); toast(r.pesan || 'Tersimpan.'); await segarkan(); }
     catch (x) { $('#fErr').textContent = x.message; } finally { busy(btn, false); }
   };
+}
+// penerimaan barang (masuk stok gudang, committed → reserved) / BAPP jasa (committed → actual) dari PO
+async function dlgTerima(prId) {
+  const [t, gud] = await Promise.all([api('/api/grn/' + prId), sumber('@gudang')]);
+  const adaBarang = t.baris.some(b => b.type !== 'Jasa' && b.sisa > 0);
+  bukaDlg(`Penerimaan PO ${t.poNumber}`, `<p class="muted" style="margin-top:0">${esc(t.projectCode)} · ${esc(t.vendor)}. Barang masuk ke stok gudang dan dicadangkan untuk proyek; jasa (BAPP) langsung tercatat sebagai biaya actual.</p>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Jenis</th><th>Barang / jasa</th><th class="num">Dipesan</th><th class="num">Diterima</th><th class="num">Sisa</th><th class="num">Terima sekarang</th></tr></thead><tbody>
+    ${t.baris.map((b, i) => `<tr><td>${esc(b.type)}</td><td>${esc(b.material)}<span class="sub">${esc(b.itemCode)}</span></td><td class="num">${angka(b.dipesan)} ${esc(b.unit)}</td><td class="num">${angka(b.diterima)}</td><td class="num">${angka(b.sisa)}</td><td class="num">${b.sisa > 0 ? `<input type="number" min="0" step="any" max="${b.sisa}" data-gi="${i}" value="${b.sisa}" style="width:110px">` : '<span class="pill ok">Lengkap</span>'}</td></tr>`).join('')}</tbody></table></div>
+    ${t.selesai ? '<p class="hint">Semua baris PO sudah diterima.</p>' : `<div class="fgrid" style="margin-top:12px">${adaBarang ? `<label class="f"><span>Gudang <i>*</i></span>${pilihGudang('gGud', gud, t.warehouse || gudangBawaan(gud))}</label>` : ''}
+      <label class="f"><span>Tanggal <i>*</i></span><input id="gTgl" type="date" value="${hariIni()}"></label><label class="f"><span>No. surat jalan / BAPP</span><input id="gSj" maxlength="120"></label><label class="f full"><span>Catatan</span><textarea id="gNote"></textarea></label></div>`}
+    ${t.penerimaan.length ? `<h4 style="margin:16px 0 6px">Riwayat penerimaan</h4><div class="tbl-wrap"><table class="tbl"><thead><tr><th>No.</th><th>Tanggal</th><th>Gudang</th><th>Isi</th><th>Oleh</th><th></th></tr></thead><tbody>${t.penerimaan.map(g => `<tr><td class="nw">${esc(g.kode)}${g.deliveryNo ? `<span class="sub">SJ ${esc(g.deliveryNo)}</span>` : ''}</td><td>${tgl(g.date)}</td><td>${esc(g.warehouse || '—')}</td><td>${g.items.map(x => `${esc(x.material)} ${angka(x.qty)} ${esc(x.unit)}`).join('<br>')}</td><td>${esc(g.oleh)}</td><td class="act"><button class="btn small danger" type="button" data-gbatal="${g.id}">Batalkan</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p class="err" id="gErr"></p>`, `<button class="btn ghost" type="button" data-close>Tutup</button>${t.selesai ? '' : '<button class="btn primary" type="button" id="gOk">Simpan penerimaan</button>'}`, true);
+  $('#dlgBody').onclick = async e => { const b = e.target.closest('[data-gbatal]'); if (!b) return; if (!(await ask('Batalkan penerimaan ini? Stok dan budget dikembalikan seperti sebelum diterima.', 'Batalkan'))) return; try { toast((await api(`/api/grn/${prId}/${b.dataset.gbatal}`, { method: 'DELETE' })).pesan); dlgTerima(prId); } catch (x) { toast(x.message, 'galat'); } };
+  const ok = $('#gOk'); if (!ok) return;
+  ok.onclick = async () => {
+    const items = [...document.querySelectorAll('#dlgBody [data-gi]')].map(el => ({ ...t.baris[+el.dataset.gi], qty: N(el.value) })).filter(x => x.qty > 0).map(x => ({ type: x.type, material: x.material, qty: x.qty }));
+    if (!items.length) return void ($('#gErr').textContent = 'Isi qty diterima minimal satu baris.');
+    busy(ok, true, 'Menyimpan…');
+    try { const r = await api('/api/grn/' + prId, { body: { items, warehouse: $('#gGud')?.value || '', date: $('#gTgl').value, deliveryNo: $('#gSj').value, notes: $('#gNote').value } }); toast(r.pesan, 'sukses'); delete S.rows.rab; delete S.rows.inventory; dlgTerima(prId); }
+    catch (x) { $('#gErr').textContent = x.message; } finally { busy(ok, false); }
+  };
+}
+// ---------- lampiran file per dokumen ----------
+async function dlgLampiran(modul, ref) {
+  const l = await api(`/api/lampiran?modul=${encodeURIComponent(modul)}&ref=${encodeURIComponent(ref)}`);
+  const bisaUbah = aksesKu({ opname: 'subkon' }[modul] || modul) === 'tulis';
+  bukaDlg('Lampiran ' + ref, `${l.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>File</th><th class="num">Ukuran</th><th>Diunggah</th><th></th></tr></thead><tbody>${l.map(f => `<tr><td>${/^image\//.test(f.mime) ? `<a href="/api/lampiran/${f.id}" target="_blank" rel="noopener">${esc(f.nama)}</a>` : esc(f.nama)}</td><td class="num">${ukuranTeks(f.ukuran)}</td><td>${esc(f.oleh)}<span class="sub">${waktu(f.dibuat)}</span></td><td class="act"><a class="btn small" href="/api/lampiran/${f.id}?unduh=1" download>Unduh</a>${bisaUbah ? `<button class="btn small danger ikon" type="button" data-lhapus="${f.id}" aria-label="Hapus ${esc(f.nama)}">${TONG}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada lampiran.</div>'}
+    ${bisaUbah ? `<label class="f" style="margin-top:12px"><span>Tambah file (maks. 15 MB per file)</span><input type="file" id="lFile" multiple></label>` : ''}<p class="err" id="lErr"></p>`, `<button class="btn ghost" type="button" data-close>Tutup</button>`);
+  $('#dlgBody').onclick = async e => { const b = e.target.closest('[data-lhapus]'); if (!b) return; if (!(await ask('Hapus lampiran ini?', 'Hapus'))) return dlgLampiran(modul, ref); try { await api('/api/lampiran/' + b.dataset.lhapus, { method: 'DELETE' }); toast('Lampiran dihapus.'); } catch (x) { toast(x.message, 'galat'); } dlgLampiran(modul, ref); };
+  const inp = $('#lFile'); if (!inp) return;
+  inp.onchange = async () => {
+    for (const f of inp.files) {
+      if (f.size > 15 * 1048576) { $('#lErr').textContent = `${f.name} lebih dari 15 MB.`; continue; }
+      try { const x = await fetch(`/api/lampiran?modul=${encodeURIComponent(modul)}&ref=${encodeURIComponent(ref)}`, { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream', 'x-nama-file': encodeURIComponent(f.name) }, body: f }); const r = await x.json().catch(() => ({})); if (!x.ok) throw new Error(r.error || 'HTTP ' + x.status); toast(r.pesan, 'sukses'); }
+      catch (x) { $('#lErr').textContent = x.message; return; }
+    }
+    dlgLampiran(modul, ref);
+  };
+}
+// ---------- riwayat revisi RAB: versi lama dibanding isi saat ini ----------
+async function dlgRevisi(kode, kini) {
+  const rev = await api(`/api/rabdoc/${encodeURIComponent(kode)}/revisi`);
+  if (!rev.length) { bukaDlg('Riwayat revisi ' + kode, '<div class="empty">Belum ada revisi. Isi RAB saat ini adalah RAB awal.</div>', '<button class="btn ghost" type="button" data-close>Tutup</button>'); return; }
+  const banding = i => {
+    const lama = rev[i].lines, baru = i + 1 < rev.length ? rev[i + 1].lines : kini, kunci = x => (x.type || 'Barang') + '|' + String(x.material || '').toLowerCase();
+    const semua = [...new Map([...lama, ...baru].filter(x => x.material).map(x => [kunci(x), x])).values()];
+    let tl = 0, tb = 0;
+    const baris = semua.map(x => { const a = lama.find(y => kunci(y) === kunci(x)), b = baru.find(y => kunci(y) === kunci(x)); const nl = a ? N(a.budgetQty) * N(a.unitPrice) : 0, nb = b ? N(b.budgetQty) * N(b.unitPrice) : 0; tl += nl; tb += nb;
+      const ubah = !a ? 'baru' : !b ? 'dihapus' : N(a.budgetQty) !== N(b.budgetQty) || N(a.unitPrice) !== N(b.unitPrice) ? 'ubah' : '';
+      return `<tr class="${ubah ? 'rev-' + ubah : ''}"><td>${esc(x.material)}${ubah ? `<span class="sub">${ubah}</span>` : ''}</td><td class="num">${a ? angka(a.budgetQty) : '—'}</td><td class="num">${b ? angka(b.budgetQty) : '—'}</td><td class="num">${a ? rp(a.unitPrice) : '—'}</td><td class="num">${b ? rp(b.unitPrice) : '—'}</td><td class="num">${rp(nb - nl)}</td></tr>`; }).join('');
+    return `<p class="muted small">Versi ${rev[i].revisi}${rev[i].revisi === 0 ? ' (RAB awal)' : ''} · ${tgl(rev[i].date)} · ${esc(rev[i].oleh)}${i + 1 < rev.length ? ` → versi ${rev[i + 1].revisi}` : ' → isi saat ini'}. Alasan perubahan: <b>${esc(rev[i].alasan || '-')}</b></p>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Barang / jasa</th><th class="num">Qty lama</th><th class="num">Qty baru</th><th class="num">Harga lama</th><th class="num">Harga baru</th><th class="num">Selisih nilai</th></tr></thead><tbody>${baris}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td></td><td class="num">${rp(tl)}</td><td class="num">${rp(tb)}</td><td class="num">${rp(tb - tl)}</td></tr></tfoot></table></div>`;
+  };
+  bukaDlg('Riwayat revisi ' + kode, `<label class="f" style="max-width:360px"><span>Perubahan</span><select id="rvPilih">${rev.map((r, i) => `<option value="${i}">Versi ${r.revisi}${r.revisi === 0 ? ' (awal)' : ''} → ${i + 1 < rev.length ? 'versi ' + rev[i + 1].revisi : 'saat ini'} · ${tgl(r.date)}</option>`).join('')}</select></label><div id="rvIsi">${banding(0)}</div>`, '<button class="btn ghost" type="button" data-close>Tutup</button>', true);
+  $('#rvPilih').onchange = e => { $('#rvIsi').innerHTML = banding(+e.target.value); };
+}
+// ---------- Kurva S (tab di Progress Report) ----------
+let KURVA_P = '';
+async function pgKurva() {
+  const panel = $('#page .panel'); if (!panel) return; const proy = S.rows.project || [];
+  KURVA_P = proy.some(p => p.projectCode === KURVA_P) ? KURVA_P : TAB.filterP || proy[0]?.projectCode || '';
+  panel.innerHTML = `<div class="tools"><select id="kvP">${proy.map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === KURVA_P ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select><span class="sp"></span><span class="muted small">Progress fisik tertimbang nilai RAB per WBS (paket pekerjaan = WBS RAB), dibanding rencana, waktu berjalan, dan biaya actual.</span></div><div id="kvIsi" class="muted">Memuat…</div>`;
+  $('#kvP').onchange = e => { KURVA_P = e.target.value; gambarKurva(); };
+  await gambarKurva();
+}
+async function gambarKurva() {
+  const el = $('#kvIsi'); if (!KURVA_P) { el.innerHTML = '<div class="empty">Belum ada proyek.</div>'; return; }
+  let k; try { k = await api('/api/kurva-s/' + encodeURIComponent(KURVA_P)); } catch (x) { el.innerHTML = `<p class="hint bad">${esc(x.message)}</p>`; return; }
+  if (!k.titik.length && !k.biaya.length) { el.innerHTML = '<div class="empty">Belum ada catatan progress atau biaya untuk proyek ini.</div>'; return; }
+  const akhirBulan = b => { const [y, m] = b.split('-').map(Number); return new Date(y, m, 0).toISOString().slice(0, 10); };
+  const seri = [['Rencana', '#1B74B5', k.titik.map(t => [t.tanggal, t.rencana]), '6 4'], ['Aktual', '#2E9E5B', k.titik.map(t => [t.tanggal, t.aktual]), ''], ['Biaya actual / estimasi biaya', '#E39220', k.biaya.map(b => [akhirBulan(b.bulan), b.pct]), ''], ['Waktu berjalan', '#9AA5B1', k.waktu.map(w => [w.tanggal, w.pct]), '2 4']].filter(s => s[2].length);
+  const semua = seri.flatMap(s => s[2].map(x => Date.parse(x[0]))); const t0 = Math.min(...semua), t1 = Math.max(...semua, t0 + 864e5);
+  const W = 760, H = 300, L0 = 44, B = 28, x = t => L0 + (Date.parse(t) - t0) / (t1 - t0) * (W - L0 - 12), y = v => 10 + (1 - Math.min(110, Math.max(0, v)) / 110) * (H - B - 10);
+  const grid = [0, 25, 50, 75, 100].map(v => `<line x1="${L0}" x2="${W - 12}" y1="${y(v)}" y2="${y(v)}" class="kv-grid"/><text x="${L0 - 6}" y="${y(v) + 4}" text-anchor="end" class="kv-ax">${v}%</text>`).join('');
+  const label = [t0, (t0 + t1) / 2, t1].map(t => { const d = new Date(t).toISOString().slice(0, 10); return `<text x="${x(d)}" y="${H - 8}" text-anchor="middle" class="kv-ax">${esc(tgl(d))}</text>`; }).join('');
+  const garis = seri.map(([n, w, p, d]) => `<polyline fill="none" stroke="${w}" stroke-width="2.5"${d ? ` stroke-dasharray="${d}"` : ''} points="${p.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"><title>${esc(n)}</title></polyline>${p.map(([t, v]) => `<circle cx="${x(t).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3" fill="${w}"><title>${esc(n)} ${esc(tgl(t))}: ${angka(v)}%</title></circle>`).join('')}`).join('');
+  const t = k.titik.at(-1);
+  el.innerHTML = `<div class="kpis" style="margin:8px 0">${kpi('Progress aktual', angka(t?.aktual || 0) + '%', t ? 'per ' + tgl(t.tanggal) : 'belum ada', 'green', 'progress')}${kpi('Progress rencana', angka(t?.rencana || 0) + '%', 'tanggal yang sama', 'blue', 'progress')}${kpi('Deviasi', angka((t?.aktual || 0) - (t?.rencana || 0)) + '%', (t?.aktual || 0) < (t?.rencana || 0) ? 'terlambat' : 'sesuai/lebih cepat', (t?.aktual || 0) < (t?.rencana || 0) ? 'red' : 'green', 'approval')}${kpi('Biaya actual', angka(k.biaya.at(-1)?.pct || 0) + '%', 'dari estimasi biaya ' + rpPendek(k.budget), 'amber', 'cost')}</div>
+    <svg class="kurva" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kurva S ${esc(KURVA_P)}">${grid}${label}${garis}</svg>
+    <div class="kv-leg">${seri.map(([n, w, , d]) => `<span><svg width="22" height="8"><line x1="0" x2="22" y1="4" y2="4" stroke="${w}" stroke-width="2.5"${d ? ` stroke-dasharray="${d}"` : ''}/></svg>${esc(n)}</span>`).join('')}</div>
+    ${k.paket.length ? `<p class="muted small">Bobot paket pekerjaan: ${k.paket.map(p => `${esc(p.nama || '(tanpa nama)')} ${angka(p.bobot)}%`).join(' · ')}</p>` : ''}`;
 }
 function dlgTolak(row) {
   bukaDlg('Tolak ' + row.kode, `<p style="margin-top:0">${esc(row.docType)} · ${esc(row.referenceId)} · ${rp(row.amount)}</p><label class="f"><span>Alasan penolakan</span><textarea id="tlk" placeholder="Opsional, tampil di riwayat"></textarea></label><p class="err" id="tErr"></p>`,
@@ -1584,7 +1735,7 @@ async function pgRab(kode) {
   RAB.bud = null; RAB.doc = doc; RAB.baris = doc.items.length ? doc.items.map(i => ({ ...i })) : [{ type: 'Barang' }, { type: 'Barang' }, { type: 'Jasa', unit: SAT_JASA() }];
   $('#pageTitle').textContent = 'RAB';
   $('#page').innerHTML = `
-  <nav class="crumb"><a href="#/rab">RAB & Budget</a><span>/</span><b>${baru ? 'RAB baru' : esc(doc.rabNo)}</b></nav>
+  <nav class="crumb"><a href="#/rab">RAB & Budget</a><span>/</span><b>${baru ? 'RAB baru' : esc(doc.rabNo)}</b>${baru ? '' : `<span class="sp"></span><button class="btn small" type="button" id="rRev">Riwayat revisi</button>`}</nav>
   <div class="trx">
     <div class="trx-top"><div><h2>Rencana Anggaran Biaya</h2><div class="trx-sub muted">Baris <b>Barang</b> memakai barang Zahir dan bisa diminta lewat PR. Baris <b>Jasa</b> memakai akun Zahir.</div></div>
       <div class="trx-no"><label><span>Nomor RAB</span><input id="rNo" value="${esc(baru ? '' : doc.rabNo)}" placeholder="Otomatis (RAB-0001)"${baru ? '' : ' disabled'} maxlength="40"></label>
@@ -1594,7 +1745,7 @@ async function pgRab(kode) {
       <label class="f" style="grid-column:span 3"><span>Keterangan</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
     </div>
     <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
-      <tfoot><tr><td colspan="11"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt" hidden>` : ''}</div></td></tr></tfoot></table>
+      <tfoot><tr><td colspan="11"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn" title="Kolom yang dikenali: Jenis, Kode, Nama/Uraian, WBS, Qty, Satuan, Harga satuan">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt,.tsv" hidden>` : ''}</div></td></tr></tfoot></table>
       <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>
       <datalist id="dl-rsat">${sat.map(o => `<option value="${esc(o.nama)}">${esc(o.kode && o.kode !== o.nama ? o.kode : '')}</option>`).join('')}</datalist><datalist id="dl-rak">${akun.map(o => `<option value="${esc(o.v)}">${esc(o.nama)}${o.tipe ? ' · ' + esc(o.tipe) : ''}</option>`).join('')}</datalist></div>
     <div class="trx-bot">
@@ -1627,6 +1778,15 @@ async function pgRab(kode) {
       if (o) { if (f === 'itemCode') b.material = o.v; else if (o.kode) b.itemCode = o.kode; if (!b.unit) b.unit = o.unit || ''; if (!N(b.unitPrice) && o.harga) b.unitPrice = o.harga; b.zahirProductId = o.zid || ''; } }
     if (tr) for (const k of ['itemCode', 'accountCode', 'material', 'unit', 'unitPrice']) { const el = tr.querySelector(`[data-f=${k}]`); if (el && el !== document.activeElement) el.value = b[k] ?? ''; }
   };
+  // impor dari Excel/CSV: baris ditambahkan ke form (belum tersimpan), dicocokkan ke barang & akun Zahir di server
+  const imporRab = async f => {
+    if (!f) return; const b = $('#rImpor'); busy(b, true, 'Membaca file…');
+    try {
+      const x = await fetch('/api/rabdoc/impor', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': encodeURIComponent(f.name) }, body: f }); const r = await x.json().catch(() => ({})); if (!x.ok) throw new Error(r.error || 'HTTP ' + x.status);
+      RAB.baris = RAB.baris.filter(b0 => String(b0.material || '').trim()).concat(r.items); gambar();
+      toast(`${r.items.length} baris diimpor (${r.cocok} cocok dengan Zahir). Periksa lalu klik Simpan.` + (r.peringatan.length ? ' ' + r.peringatan.slice(0, 3).join(' ') + (r.peringatan.length > 3 ? ` (+${r.peringatan.length - 3} peringatan lain)` : '') : ''), r.peringatan.length ? 'warn' : 'sukses');
+    } catch (x) { toast(x.message, 'galat'); } finally { busy(b, false); }
+  };
   gambar(); total(); muatBud();
   const pg = $('#page');
   pg.oninput = e => { const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = RAB.baris[+tr.dataset.i], f = e.target.dataset.f; if (!f || f === 'type') return; b[f] = e.target.value; if (['itemCode', 'accountCode', 'material'].includes(f)) cocok(b, f, tr); tr.querySelector('.jml').textContent = rp(N(b.budgetQty) * N(b.unitPrice)); total(); };
@@ -1654,10 +1814,13 @@ async function pgRab(kode) {
     if (e.target.closest('#rImpBtn')) { $('#rImpFile')?.click(); return; }
     const t = e.target.closest('[data-tambah]'); if (t) { RAB.baris.push({ type: t.dataset.tambah, unit: t.dataset.tambah === 'Jasa' ? SAT_JASA() : '' }); gambar(); return; }
     const d = e.target.closest('[data-del]'); if (d) { RAB.baris.splice(+d.dataset.del, 1); if (!RAB.baris.length) RAB.baris.push({ type: 'Barang' }); gambar(); return; }
+    if (e.target.closest('#rImpor')) { $('#rFile').value = ''; $('#rFile').click(); return; }
+    if (e.target.closest('#rRev')) return dlgRevisi(doc.rabNo, RAB.baris);
     if (e.target.closest('#rSimpan')) {
       const btn = $('#rSimpan'); $('#rErr').textContent = '';
       const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
       if (!body.projectCode) return void ($('#rErr').textContent = 'Pilih proyek.'); if (!body.items.length) return void ($('#rErr').textContent = 'Isi minimal satu baris.');
+      if (!baru) { body.alasan = await mintaAlasan('Alasan revisi RAB', 'Bila baris berubah, isi RAB sebelumnya disimpan di Riwayat revisi beserta alasan ini.'); if (!body.alasan) return; }
       busy(btn, true, 'Menyimpan…');
       try { const r = await api(baru ? '/api/rabdoc' : '/api/rabdoc/' + encodeURIComponent(doc.rabNo), { method: baru ? 'POST' : 'PUT', body }); toast(r.pesan); delete S.rows.rab; TAB.tab = 'data'; location.hash = '#/rab'; }
       catch (x) { $('#rErr').textContent = x.message; } finally { busy(btn, false); }
@@ -1677,13 +1840,13 @@ async function pgPengguna() {
     const ubah = meta.filter(([k]) => m[k]?.tambah || m[k]?.ubah || m[k]?.hapus).length;
     return `<span class="pill info">${esc(h.role || 'Standar')}</span><span class="sub">${n}/${meta.length} modul · ${ubah} tulis</span>`;
   };
-  const hakTeks = h => h.jenis.length ? h.jenis.map(j => `<span class="pill info">${esc(LABEL_JENIS[j] || j)}</span>`).join(' ') + `<span class="sub">${batasTeks(h.batas)}</span>` : '<span class="muted">Tidak bisa approve</span>';
+  const hakTeks = h => h.jenis.length ? h.jenis.map(j => `<span class="pill info">${esc(LABEL_JENIS[j] || j)}</span>`).join(' ') + `<span class="sub">${batasTeks(h.batas)} · tingkat ${N(h.tingkat) || 1}</span>` : '<span class="muted">Tidak bisa approve</span>';
   $('#page').innerHTML = `
     <div class="phead"><div><h2>Pengguna & Rules Akses</h2><p>Atur role ala Zahir Online dan matriks hak akses per modul untuk data CMS <b>${esc(S.boot.ruang?.nama || '')}</b>.</p></div>
       <div class="row">${t.kelola ? `<button class="btn primary" type="button" id="uTambah">${ik('plus')}Tambah pengguna</button>` : ''}</div></div>
     ${t.kelola ? '' : '<div class="hint">Hanya pemilik data CMS ini yang bisa menambah pengguna dan mengatur rules hak akses.</div>'}
     <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama</th><th>Username</th><th>Role & Hak Modul</th><th>Hak Approval</th><th></th></tr></thead><tbody>
-      ${t.pemilik ? `<tr><td><b>${esc(t.pemilik.nama)}</b>${t.pemilik.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}</td><td>@${esc(t.pemilik.username)}</td><td><span class="pill ok">Administrator</span><span class="sub">Pemilik data · akses penuh semua modul</span></td><td><span class="pill ok">Semua jenis</span><span class="sub">tanpa batas · kelola pengguna</span></td><td></td></tr>` : ''}
+      ${t.pemilik ? `<tr><td><b>${esc(t.pemilik.nama)}</b>${t.pemilik.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}</td><td>@${esc(t.pemilik.username)}</td><td><span class="pill ok">Administrator</span><span class="sub">Pemilik data · akses penuh semua modul</span></td><td><span class="pill ok">Semua jenis</span><span class="sub">tanpa batas · tingkat 3 · kelola pengguna</span></td><td></td></tr>` : ''}
       ${t.anggota.map(a => `<tr><td><b>${esc(a.nama)}</b>${a.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}${a.aktif ? '' : ' <span class="pill bad">Nonaktif</span>'}</td><td>@${esc(a.username)}</td><td>${ringkasMod(a.approval)}</td><td>${hakTeks(a.approval)}</td>
         <td class="act">${t.kelola ? `<button class="btn small" type="button" data-uubah="${a.id}">Atur Rules</button><button class="btn small danger ikon" type="button" data-uhapus="${a.id}" title="Keluarkan ${esc(a.nama)}" aria-label="Keluarkan ${esc(a.nama)}">${TONG}</button>` : ''}</td></tr>`).join('')}
       ${t.anggota.length ? '' : `<tr><td colspan="5"><div class="empty">Belum ada pengguna lain. ${t.kelola ? 'Klik "Tambah pengguna" untuk memberi akses ke rekan kerja.' : ''}</div></td></tr>`}
@@ -1716,7 +1879,8 @@ function dlgPengguna(a) {
     </div>
     <h4 style="margin:16px 0 6px">Preset Role (Zahir Online)</h4>
     <div class="fgrid"><label class="f"><span>Role</span><select id="uRole">${Object.keys(presets).map(r => `<option value="${esc(r)}"${r === roleNow ? ' selected' : ''}>${esc(r)}</option>`).join('')}<option value="Custom"${roleNow === 'Custom' ? ' selected' : ''}>Custom (diatur manual)</option></select><small id="uRoleKet">${esc(presets[roleNow]?.ket || 'Hak akses disesuaikan secara manual.')}</small></label>
-      <label class="f"><span>Batas nilai approval (Rp)</span><input id="uBatas" type="number" min="0" step="any" value="${N(h.batas) || ''}" placeholder="Kosongkan = tanpa batas"><small>Pengajuan di atas nilai ini tidak bisa di-approve.</small></label></div>
+      <label class="f"><span>Batas nilai approval (Rp)</span><input id="uBatas" type="number" min="0" step="any" value="${N(h.batas) || ''}" placeholder="Kosongkan = tanpa batas"><small>Pengajuan di atas nilai ini tidak bisa di-approve.</small></label>
+      <label class="f"><span>Tingkat approval</span><select id="uTingkat">${[1, 2, 3].map(t => `<option value="${t}"${N(h.tingkat || 1) === t ? ' selected' : ''}>Tingkat ${t}${t === 1 ? ' (mis. Site/Project Manager)' : t === 2 ? ' (mis. Manajer Proyek senior)' : ' (mis. Direktur)'}</option>`).join('')}</select><small>Pengajuan bernilai besar perlu persetujuan berurutan sesuai tingkat.</small></label></div>
     <h4 style="margin:14px 0 6px">Matriks Hak Akses per Modul</h4>
     <div class="tbl-wrap" style="max-height:260px;overflow:auto"><table class="tbl rules-tbl"><thead><tr><th>Modul</th><th style="text-align:center">Lihat</th><th style="text-align:center">Tambah</th><th style="text-align:center">Ubah</th><th style="text-align:center">Hapus</th><th style="text-align:center">Proses</th><th style="text-align:center">Cetak</th><th></th></tr></thead><tbody>${modRows}</tbody></table></div>
     <h4 style="margin:14px 0 6px">Hak approval (Approval Center)</h4>
@@ -1743,7 +1907,7 @@ function dlgPengguna(a) {
     const btn = $('#uOk'); $('#uErr').textContent = '';
     const modul = {};
     for (const c of bd.querySelectorAll('[data-mod]')) { modul[c.dataset.mod] = modul[c.dataset.mod] || {}; modul[c.dataset.mod][c.dataset.ak] = c.checked; }
-    const approval = { role: $('#uRole').value, modul, jenis: [...bd.querySelectorAll('[data-jenis]:checked')].map(x => x.dataset.jenis), batas: N($('#uBatas').value) };
+    const approval = { role: $('#uRole').value, modul, jenis: [...bd.querySelectorAll('[data-jenis]:checked')].map(x => x.dataset.jenis), batas: N($('#uBatas').value), tingkat: N($('#uTingkat').value) || 1 };
     const body = { approval }; const pw = $('#uPw')?.value || '';
     if (baru) { body.username = $('#uUser').value.trim().toLowerCase(); body.nama = $('#uNama').value.trim(); if (!body.username) return void ($('#uErr').textContent = 'Username wajib diisi.'); }
     else if (a.dibuat_di_sini) { body.nama = $('#uNama').value.trim(); body.aktif = $('#uAktif').checked; }
@@ -1765,7 +1929,10 @@ async function pgSetelan() {
     <div class="panel"><h3 style="margin-bottom:12px">Kontrol material budget</h3><div class="fgrid">
       <label class="f"><span>Ambang peringatan (%)</span><input id="sWarn" type="number" min="1" max="200" value="${N(s.warningAt)}"></label>
       <label class="f"><span>Ambang kritis (%)</span><input id="sCrit" type="number" min="1" max="200" value="${N(s.criticalAt)}"></label>
+      <label class="f full"><span>Akun pendapatan termin (kode akun Zahir)</span><input id="sAkunP" value="${esc(s.akunPendapatan || '')}" placeholder="mis. 410000" autocomplete="off"><small>Dipakai saat termin dikirim ke Zahir sebagai faktur penjualan.</small></label>
       <label class="f full"><span>Akun biaya proyek (awalan kode akun Zahir)</span><input id="sAkun" value="${esc(s.akunBiaya || '5,6')}" placeholder="5,6" autocomplete="off"><small>Baris buku besar proyek dengan akun berawalan ini (pisahkan dengan koma) dihitung sebagai Actual di Project Costing. Akun jasa di RAB selalu ikut.</small></label></div>
+      <div class="fgrid" style="margin-top:8px"><label class="f"><span>Approval tingkat 2 mulai (Rp)</span><input id="sT2" type="number" min="0" step="any" value="${N(s.tingkat2) || ''}" placeholder="0 = tidak dipakai"></label><label class="f"><span>Approval tingkat 3 mulai (Rp)</span><input id="sT3" type="number" min="0" step="any" value="${N(s.tingkat3) || ''}" placeholder="0 = tidak dipakai"></label></div>
+      <p class="muted small" style="margin:0">Pengajuan senilai batas ini atau lebih perlu disetujui berurutan oleh pengguna dengan tingkat approval yang cukup (menu Pengguna), dan tiap tingkat oleh orang berbeda.</p>
       <div class="set-row" style="margin-top:8px"><div><b>Kontrol budget ketat</b><small>Blokir PR dan pemakaian material yang melebihi sisa budget. Bila mati, transaksi overbudget diteruskan lewat approval khusus.</small></div><input id="sStrict" class="switch" type="checkbox"${s.strictBudget ? ' checked' : ''}></div></div>
   </div>
   <div class="panel"><h3 style="margin-bottom:4px">Penomoran dokumen</h3><p class="muted small" style="margin:0 0 12px">Nomor PR dan PO terisi otomatis di form dengan pola ini, dan masih bisa diganti manual. Token: <code>{YYYY}</code> tahun, <code>{YY}</code> 2 digit tahun, <code>{MM}</code> bulan, <code>{DD}</code> tanggal, <code>{####}</code> nomor urut (jumlah # = jumlah digit). Bila pola memuat tahun/bulan, nomor urut mulai lagi dari 1 tiap periode.</p>
@@ -1778,15 +1945,45 @@ async function pgSetelan() {
       <label class="f"><span>Password lama</span><input id="pwL" type="password" autocomplete="current-password"></label><label class="f"><span>Password baru (min. 8)</span><input id="pwB" type="password" autocomplete="new-password"></label></div>
       <div class="row"><button class="btn" type="button" data-aksi="gantiPw">Ganti password</button></div></div>
     <div class="panel"><h3 style="margin-bottom:12px">Akses dari komputer lain</h3>${akses ? (akses.lan ? `<p style="margin-top:0">Buka salah satu alamat ini dari komputer lain di jaringan kantor:</p>${akses.alamat.map(a => `<div class="srv-url" style="margin-bottom:6px"><code>${esc(a.url)}</code></div>`).join('') || '<p class="muted">Tidak ada alamat jaringan terdeteksi.</p>'}${akses.tanpa_enkripsi ? '<p class="hint warn">HTTP tanpa enkripsi: pakai hanya di jaringan kantor tepercaya, atau pasang TLS_CERT/TLS_KEY.</p>' : ''}` : `<p class="muted" style="margin-top:0">Aplikasi hanya bisa dibuka dari komputer ini (${esc(akses.lokal_url)}). Untuk server bersama, jalankan dengan <code>HOST=0.0.0.0</code>.</p>`) : ''}</div>
-  </div>`;
+  </div>
+  ${S.boot.pengguna.pemilik ? `<div class="panel" id="cadPanel"><h3 style="margin-bottom:4px">Cadangan data</h3><p class="muted small" style="margin:0 0 12px">Cadangan berisi seluruh isi data CMS ini (proyek, RAB, PR/PO, stok, biaya, approval, lampiran). Pemulihan selalu dibuat sebagai <b>data CMS baru</b>, data yang sedang dipakai tidak pernah ditimpa. Hanya pemilik data yang bisa membuat dan mengunduh cadangan.</p><div id="cadIsi" class="muted">Memuat…</div></div>` : ''}`;
   const contoh = () => { for (const [i, c] of [['#sNoPR', '#cNoPR'], ['#sNoPO', '#cNoPO']]) { const p = $(i).value.trim(); const ok = /\{#+\}/.test(p) && (p.match(/\{#+\}/g) || []).length === 1; $(c).textContent = ok ? contohNomor(p) : 'pola harus memuat satu {####}'; $(c).classList.toggle('neg', !ok); } };
   contoh(); $('#page').oninput = e => { if (e.target.id === 'sNoPR' || e.target.id === 'sNoPO') contoh(); };
-  $('#page').onclick = e => { const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); } };
+  $('#page').onclick = async e => { const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); }
+    const c = e.target.closest('[data-cad]'); if (!c) return;
+    if (c.dataset.cad === 'buat') { busy(c, true, 'Membuat cadangan…'); try { toast((await api('/api/cadangan', { body: {} })).pesan, 'sukses'); await gambarCadangan(); } catch (x) { toast(x.message, 'galat'); } finally { busy(c, false); } }
+    if (c.dataset.cad === 'pulih') dlgPulihkan(c.dataset.n);
+  };
+  if (S.boot.pengguna.pemilik) gambarCadangan();
+}
+const ukuranTeks = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+async function gambarCadangan() {
+  const el = $('#cadIsi'); if (!el) return; let c;
+  try { c = await api('/api/cadangan'); } catch (x) { el.innerHTML = `<p class="hint bad">${esc(x.message)}</p>`; return; }
+  el.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn primary" type="button" data-cad="buat">${ik('unduh')}Buat cadangan sekarang</button><span class="muted small">${c.otomatis ? `Cadangan otomatis harian aktif · ${c.simpan} file terakhir disimpan di <code>${esc(c.folder)}</code>` : 'Cadangan otomatis dimatikan (BACKUP_OTOMATIS=off).'}</span></div>
+    ${c.galat ? `<p class="hint bad">Cadangan otomatis terakhir gagal: ${esc(c.galat)}</p>` : ''}
+    ${c.daftar.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>File</th><th>Waktu</th><th class="num">Ukuran</th><th></th></tr></thead><tbody>${c.daftar.map(f => `<tr><td class="nw">${esc(f.nama)}</td><td>${waktu(f.waktu)}</td><td class="num">${ukuranTeks(f.ukuran)}</td><td class="act"><a class="btn small" href="/api/cadangan/${encodeURIComponent(f.nama)}" download>Unduh</a><button class="btn small" type="button" data-cad="pulih" data-n="${esc(f.nama)}">Pulihkan sebagai data baru</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada cadangan.</div>'}`;
+}
+function dlgPulihkan(sumber) {
+  bukaDlg(sumber ? 'Pulihkan cadangan' : 'Pulihkan dari file cadangan', `<p class="muted" style="margin-top:0">${sumber ? `Isi cadangan <b>${esc(sumber)}</b>` : 'Isi file cadangan (.dump)'} dipulihkan ke <b>data CMS baru</b>. Data yang ada tidak berubah.</p>
+    ${sumber ? '' : '<label class="f"><span>File cadangan <i>*</i></span><input id="plFile" type="file" accept=".dump"></label>'}
+    <label class="f"><span>Nama data CMS baru <i>*</i></span><input id="plNama" maxlength="80" value="${esc((S.boot?.ruang?.nama || 'Data') + ' (pulihan)')}"></label><p class="err" id="plErr"></p>`,
+  `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="plOk">Pulihkan</button>`);
+  $('#plOk').onclick = async () => {
+    const b = $('#plOk'), nama = $('#plNama').value.trim(); if (!nama) return void ($('#plErr').textContent = 'Nama wajib diisi.');
+    busy(b, true, 'Memulihkan…');
+    try {
+      let r;
+      if (sumber) r = await api('/api/ruang/pulihkan', { body: { sumber, nama } });
+      else { const f = $('#plFile').files[0]; if (!f) throw new Error('Pilih file cadangan.'); const x = await fetch('/api/ruang/pulihkan', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': encodeURIComponent(nama) }, body: f }); r = await x.json().catch(() => ({})); if (!x.ok) throw new Error(r.error || 'HTTP ' + x.status); }
+      tutupDlg(); toast(r.pesan, 'sukses'); if (!sumber) muatPilih();
+    } catch (x) { $('#plErr').textContent = x.message; } finally { busy(b, false); }
+  };
 }
 function contohNomor(p) { const [Y, M, D] = hariIni().split('-'); return p.replace(/\{YYYY\}/g, Y).replace(/\{YY\}/g, Y.slice(2)).replace(/\{MM\}/g, M).replace(/\{DD\}/g, D).replace(/\{(#+)\}/, (_, h) => '1'.padStart(h.length, '0')); }
 async function simpanSetelan(btn) {
   busy(btn, true, 'Menyimpan…');
-  try { await api('/api/pengaturan', { method: 'PUT', body: { companyName: $('#sNama').value, currency: $('#sCur').value, defaultApprover: $('#sAppr').value, poGudang: $('#sGud').value, nomorPR: $('#sNoPR').value, nomorPO: $('#sNoPO').value, akunBiaya: $('#sAkun').value, warningAt: $('#sWarn').value, criticalAt: $('#sCrit').value, strictBudget: $('#sStrict').checked } }); await muatBoot(); toast('Pengaturan disimpan.'); }
+  try { await api('/api/pengaturan', { method: 'PUT', body: { companyName: $('#sNama').value, currency: $('#sCur').value, defaultApprover: $('#sAppr').value, poGudang: $('#sGud').value, nomorPR: $('#sNoPR').value, nomorPO: $('#sNoPO').value, akunBiaya: $('#sAkun').value, akunPendapatan: $('#sAkunP').value, warningAt: $('#sWarn').value, criticalAt: $('#sCrit').value, strictBudget: $('#sStrict').checked, tingkat2: N($('#sT2').value), tingkat3: N($('#sT3').value) } }); await muatBoot(); toast('Pengaturan disimpan.'); }
   catch (x) { toast(x.message, 'galat'); } finally { busy(btn, false); }
 }
 async function gantiPassword(btn) {

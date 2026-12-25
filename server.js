@@ -93,6 +93,15 @@ app.use((req, res, next) => {
 });
 app.use(compression());
 app.use(express.json({ limit: '4mb' }));
+// Galat ke browser: galat yang sengaja dibuat aplikasi (punya status, mis. validasi 4xx atau penolakan Zahir 502) dikirim apa adanya.
+// Galat tak terduga (bug, galat PostgreSQL, dll.) TIDAK dikirim isinya: pengguna hanya mendapat kode rujukan, detail lengkap ada di log server.
+function kirimGalat(req, res, e) {
+  const terduga = Number.isInteger(e?.status) && e.status >= 400 && e.status < 600;
+  if (!terduga || e.status >= 500) console.error(`[error] ${req.method} ${req.originalUrl}${terduga ? '' : ' (tak terduga)'}\n${e?.stack || e}`);
+  if (res.headersSent) return;
+  if (!terduga) { const ref = crypto.randomBytes(4).toString('hex'); console.error(`[error] rujukan ${ref}`); return res.status(500).json({ error: `Terjadi kesalahan di server. Coba lagi; bila berulang, laporkan kode rujukan ${ref} ke admin.`, ref }); }
+  res.status(e.status).json({ error: e.message, ...(e.lebihBudget ? { lebihBudget: e.lebihBudget } : {}), ...(e.zahirLogin ? { zahirLogin: true } : {}), ...(e.needHostOk ? { needHostOk: true } : {}) });
+}
 let DATAVER = 0;   // naik tiap ada perubahan data → cache laporan dibuang
 const READ_CACHE = new Map();
 app.use('/api', (req, res, next) => { if (req.method !== 'GET') { READ_CACHE.clear(); res.on('finish', () => { DATAVER++; READ_CACHE.clear(); }); } next(); });
@@ -146,8 +155,39 @@ app.use(async (req, res, next) => {
       req.ruangId = req.sesi.ruang_id; return db.als.run({ schema: req.sesi.schema_name, db: req.sesi.db_name || null }, () => next());
     }
     next();
-  } catch (e) { console.error(`[error] ${req.method} ${req.originalUrl}\n${e.stack || e}`); res.status(500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
+// ---- hak akses per modul (anggota data CMS): dicek sebelum semua rute data ----
+app.use('/api', async (req, res, next) => {
+  try {
+    if (!req.sesi || !req.sesi.schema_name || /^\/(auth|ruang|pengguna|reset|tim|cadangan|boot)(\/|$)/.test(req.path)) return next();
+    const perlu = modulRute(req.method, req.path, req.body); if (!perlu) return next();
+    const akses = await aksesModul(req); const lvl = akses[perlu.modul] || 'tulis';
+    if (lvl === 'tidak' || (perlu.tulis && lvl !== 'tulis')) return res.status(403).json({ error: `Anda tidak punya hak ${perlu.tulis ? 'mengubah' : 'membuka'} ${NAMA_AKSES[perlu.modul] || perlu.modul}. Minta pemilik data CMS mengaturnya di menu Pengguna.` });
+    next();
+  } catch (e) { kirimGalat(req, res, e); }
+});
+// rute → { modul, tulis }. null = tidak dibatasi (mis. master Zahir untuk isian form, dashboard, nomor dokumen)
+function modulRute(method, p, body) {
+  const tulis = !['GET', 'HEAD'].includes(method); let m;
+  if ((m = /^\/m\/procurement\/[^/]+\/po$/.exec(p))) return { modul: 'po', tulis };
+  if ((m = /^\/m\/([a-z]+)/.exec(p))) { const k = { movement: 'inventory', opname: 'subkon' }[m[1]] || m[1]; return { modul: k, tulis }; }
+  if (/^\/rabdoc/.test(p)) return { modul: 'rab', tulis };
+  if (/^\/(approval)\//.test(p)) return { modul: 'approval', tulis: true };
+  if (/^\/(stok|grn)/.test(p)) return { modul: 'inventory', tulis };
+  if (/^\/(costing)/.test(p)) return { modul: 'cost', tulis };
+  if (/^\/zahir\/biaya/.test(p)) return { modul: 'cost', tulis: true };
+  if (/^\/laporan/.test(p)) return { modul: 'reports', tulis: false };
+  if (/^\/jejak/.test(p)) return { modul: 'integrasi', tulis: false };
+  if (/^\/zahir\/sinkron$/.test(p) && Array.isArray(body?.jenis) && body.jenis.length && body.jenis.every(j => ['gudang', 'satuan', 'barang'].includes(j))) return { modul: 'inventory', tulis: true };
+  if (/^\/zahir\/(sinkron|hubungkan|cek|impor)/.test(p)) return { modul: 'integrasi', tulis: true };
+  if (/^\/pengaturan$/.test(p) && tulis) return { modul: 'settings', tulis: true };
+  if (/^\/termin/.test(p)) return { modul: 'termin', tulis };
+  if (/^\/(spk|opname)/.test(p)) return { modul: 'subkon', tulis };
+  if (/^\/vo/.test(p)) return { modul: 'vo', tulis };
+  if (/^\/kurva-s/.test(p)) return { modul: 'progress', tulis: false };
+  return null;
+}
 
 // ---- tujuan yang diizinkan (cegah SSRF): kredensial hanya dikirim ke server Zahir ----
 function normServer(s) {
@@ -196,7 +236,7 @@ async function zfetch(url, headers = {}, method = 'GET', body) {
     const hdrs = { Accept: 'application/json', 'Content-Language': 'id', ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) };
     for (const k of Object.keys(hdrs)) if (hdrs[k] == null || hdrs[k] === '') delete hdrs[k];
     r = await fetch(url, { method, headers: hdrs, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(Number(process.env.ZAHIR_TIMEOUT_MS) || 600000) });
-  } catch (e) { throw new Error(explain(e, url)); }
+  } catch (e) { throw Object.assign(new Error(explain(e, url)), { status: 502 }); }
   const text = await r.text(); let json; try { json = JSON.parse(text); } catch { json = { raw: text.slice(0, 2000) }; }
   return { status: r.status, json, headers: r.headers };
 }
@@ -236,7 +276,7 @@ app.post('/auth/login', async (req, res) => {
     }
     LOGIN_OF.set(idOf(r.json.access_token), { host: hostOf(server), at: Date.now(), httpOk: !!httpPublic });
     res.json({ server, me: r.json, clientSaved, httpOk: !!httpPublic });
-  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
 
 // daftar perusahaan: bentuk balasan berbeda-beda antar server, cari daftarnya di mana pun
@@ -263,7 +303,7 @@ app.post('/auth/companies', async (req, res) => {
       notes.push(`${ep}: HTTP ${r.status}`);
     }
     res.json({ endpoint: null, results: [], notes });
-  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
 app.post('/auth/company', async (req, res) => {
   try {
@@ -273,7 +313,7 @@ app.post('/auth/company', async (req, res) => {
     const r = await zfetch(server + (endpoint || '/api/v2/user_companies') + '/' + encodeURIComponent(id), { Authorization: 'Bearer ' + token, client: clientB64(req.body.client) });
     try { const nt = r.json?.access_token; if (nt && nt !== token) { const prev = LOGIN_OF.get(idOf(token)); LOGIN_OF.set(idOf(nt), prev ? { ...prev, at: Date.now() } : { host: hostOf(server), at: Date.now() }); } } catch {}
     res.status(r.status).json(r.json);
-  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  } catch (e) { kirimGalat(req, res, e); }
 });
 
 function zahirHeaders(req) {
@@ -286,7 +326,7 @@ function zahirHeaders(req) {
 
 
 const errText = r => (r.json?.error?.detail?.message) || r.json?.error?.message || (typeof r.json?.error === 'string' ? r.json.error : '') || r.json?.message || ('HTTP ' + r.status);
-const wrap = fn => async (req, res) => { try { await fn(req, res); } catch (e) { if (!e.status || e.status >= 500) console.error(`[error] ${req.method} ${req.originalUrl}\n${e.stack || e}`); if (!res.headersSent) res.status(e.status || 500).json({ error: e.message, ...(e.lebihBudget ? { lebihBudget: e.lebihBudget } : {}) }); } };
+const wrap = fn => async (req, res) => { try { await fn(req, res); } catch (e) { kirimGalat(req, res, e); } };
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s));
 const sess = req => ({ server: req.body?.server, token: req.body?.token, client: req.body?.client });
@@ -464,11 +504,13 @@ const repo = require('./repo');
 const LAP = require('./laporan');
 const RULES = require('./public/rules');
 const ExcelJS = require('exceljs');
+const F = require('./fitur');   // VO, termin, subkon, revisi RAB, kurva S, lampiran (mendaftarkan kait ke logika)
 const { MODUL, LAPORAN } = require('./public/modul');
 const siapa = req => ({ nama: req.sesi.nama || req.sesi.username, username: req.sesi.username, id: req.sesi.pengguna_id });
 
 // ---- pengguna data CMS & rules hak akses per modul ala Zahir Online ----
 // Pemilik data CMS (pembuatnya) punya hak Administrator penuh. Anggota mengikuti role preset & matriks modul dari pengaturan k = 'approver'.
+const NAMA_AKSES = Object.fromEntries(require('./public/modul').AKSES);
 const JENIS_APPROVAL = MODUL.approval.fields.find(f => f[0] === 'docType')[4];
 const pemilikData = req => req.sesi.ruang_pemilik === req.sesi.pengguna_id || (req.sesi.ruang_pemilik == null && req.sesi.peran === 'admin');
 async function aturApproval() { const r = (await db.q(`SELECT v FROM pengaturan WHERE k = 'approver'`)).rows[0]; return r ? r.v : {}; }
@@ -476,10 +518,15 @@ async function hakApproval(req) {
   if (pemilikData(req)) return RULES.normAturan(null, true, JENIS_APPROVAL);
   return RULES.normAturan((await aturApproval())[req.sesi.pengguna_id], false, JENIS_APPROVAL);
 }
+async function aksesModul(req) {
+  if (req._akses) return req._akses;
+  return (req._akses = RULES.keAksesRingkas(await hakApproval(req)));
+}
 async function cekAkses(req, modul, aksi = 'lihat') {
   const h = await hakApproval(req);
   if (!RULES.punya(h, modul, aksi)) {
-    const mNama = (RULES.ATURAN_MODUL.find(x => x[0] === modul) || [])[1] || modul;
+    const mk = RULES.mapMod(modul);
+    const mNama = (RULES.ATURAN_MODUL.find(x => x[0] === mk) || [])[1] || mk;
     const aNama = RULES.AKSI_LABEL[aksi] || aksi;
     throw bad(`Akses ditolak: peran "${h.role}" tidak punya izin "${aNama}" pada modul ${mNama}.`, 403);
   }
@@ -490,10 +537,10 @@ app.get('/api/tim', wrap(async (req, res) => {
   const rid = req.sesi.ruang_id, atur = await aturApproval();
   const pem = (await db.pool.query(`SELECT p.id, p.username, p.nama FROM ruang r JOIN pengguna p ON p.id = r.dibuat_oleh WHERE r.id = $1`, [rid])).rows[0] || null;
   const ang = (await db.pool.query(`SELECT p.id, p.username, p.nama, p.aktif, a.dibuat_di_sini, a.ditambah FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 ORDER BY a.ditambah, p.id`, [rid])).rows
-    .map(x => ({ ...x, approval: RULES.normAturan(atur[x.id], false, JENIS_APPROVAL) }));
-  res.json({ pemilik: pem, anggota: ang, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL, modulMeta: RULES.ATURAN_MODUL, aksiLabel: RULES.AKSI_LABEL, presets: RULES.PRESET_ROLE });
+    .map(x => { const h = RULES.normAturan(atur[x.id], false, JENIS_APPROVAL); return { ...x, approval: h, akses: RULES.keAksesRingkas(h) }; });
+  res.json({ pemilik: pem, anggota: ang, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL, modul: require('./public/modul').AKSES, modulMeta: RULES.ATURAN_MODUL, aksiLabel: RULES.AKSI_LABEL, presets: RULES.PRESET_ROLE });
 }));
-const bersihHak = b => RULES.bersihAturan(b, JENIS_APPROVAL);
+const bersihHak = (b, akses) => RULES.bersihAturan({ ...(b || {}), ...(akses && !b?.modul ? { akses } : {}) }, JENIS_APPROVAL);
 async function simpanHak(id, hak) { const atur = await aturApproval(); atur[id] = hak; await db.q(`INSERT INTO pengaturan (k, v) VALUES ('approver', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [atur]); }
 app.post('/api/tim', wrap(async (req, res) => {
   needPemilik(req); const b = req.body || {}, rid = req.sesi.ruang_id;
@@ -507,13 +554,13 @@ app.post('/api/tim', wrap(async (req, res) => {
   } else if (b.password_enc) throw bad(`Username ${u} sudah terdaftar. Kosongkan password untuk menambahkan akun yang sudah ada ini ke data CMS.`, 409);
   const ada = (await db.pool.query(`INSERT INTO ruang_anggota (ruang_id, pengguna_id, dibuat_di_sini) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1`, [rid, x.id, baru])).rowCount;
   if (!ada) throw bad(`${x.nama} sudah menjadi pengguna data CMS ini.`, 409);
-  await simpanHak(x.id, bersihHak(b.approval)); await L.catat(db, siapa(req).nama, 'tambah pengguna', 'pengguna', u, baru ? 'akun baru' : 'akun yang sudah ada');
+  await simpanHak(x.id, bersihHak(b.approval, b.akses)); await L.catat(db, siapa(req).nama, 'tambah pengguna', 'pengguna', u, baru ? 'akun baru' : 'akun yang sudah ada');
   res.json({ ok: true, pesan: baru ? `Akun ${u} dibuat dan bisa membuka data CMS ini.` : `${x.nama} (${u}) sekarang bisa membuka data CMS ini.` });
 }));
 app.put('/api/tim/:id', wrap(async (req, res) => {
   needPemilik(req); const id = Number(req.params.id), b = req.body || {}, rid = req.sesi.ruang_id;
   const a = (await db.pool.query(`SELECT a.*, p.username, p.nama FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 AND a.pengguna_id = $2`, [rid, id])).rows[0]; if (!a) throw bad('Pengguna tidak ditemukan di data CMS ini.', 404);
-  if (b.approval) await simpanHak(id, bersihHak(b.approval));
+  if (b.approval || b.akses) { const lama = (await aturApproval())[id] || {}; await simpanHak(id, bersihHak(b.approval || lama, b.akses || lama.akses)); }
   if (a.dibuat_di_sini) {   // akun yang dibuat dari data ini: nama & password boleh diatur pemilik
     if (b.nama != null && String(b.nama).trim()) await db.pool.query(`UPDATE pengguna SET nama = $1 WHERE id = $2`, [String(b.nama).trim().slice(0, 80), id]);
     if (typeof b.aktif === 'boolean') { await db.pool.query(`UPDATE pengguna SET aktif = $1 WHERE id = $2`, [b.aktif, id]); if (!b.aktif) await db.pool.query(`DELETE FROM sesi WHERE pengguna_id = $1`, [id]); }
@@ -533,12 +580,47 @@ app.delete('/api/tim/:id', wrap(async (req, res) => {
 }));
 const N = L.N;
 
+// ---- cadangan (backup) & pemulihan: hanya pemilik data CMS ----
+const CAD = require('./cadangan');
+const ruangAktif = async req => (await db.pool.query(`SELECT * FROM ruang WHERE id = $1`, [req.sesi.ruang_id])).rows[0];
+const needPemilikCad = req => { if (!pemilikData(req)) throw bad('Hanya pemilik data CMS ini yang boleh membuat, mengunduh, atau memulihkan cadangan.', 403); };
+app.get('/api/cadangan', wrap(async (req, res) => { needPemilikCad(req); const r = await ruangAktif(req); res.json({ ...CAD.info(), daftar: CAD.daftar(r) }); }));
+app.post('/api/cadangan', wrap(async (req, res) => { needPemilikCad(req); const r = await ruangAktif(req); const nama = await CAD.buat(r); await L.catat(db, siapa(req).nama, 'buat cadangan', 'cadangan', nama); res.json({ nama, pesan: 'Cadangan dibuat: ' + nama }); }));
+app.get('/api/cadangan/:nama', wrap(async (req, res) => {
+  needPemilikCad(req); const f = CAD.berkas(await ruangAktif(req), req.params.nama);
+  await L.catat(db, siapa(req).nama, 'unduh cadangan', 'cadangan', req.params.nama);
+  res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Content-Disposition', `attachment; filename="${req.params.nama}"`); fs.createReadStream(f).pipe(res);
+}));
+// pulihkan → selalu ke data CMS BARU milik pengguna ini. Sumber: file cadangan otomatis data yang sedang dibuka ({ sumber }), atau unggahan file (octet-stream).
+async function pulihkanKeRuangBaru(req, file, nama) {
+  nama = String(nama || '').trim().slice(0, 80); if (!nama) throw bad('Nama data CMS baru wajib diisi.');
+  CAD.cekFile(file);
+  const dbName = await db.uniqueDbName(nama); await db.createDatabase(dbName); let id;
+  try {
+    await CAD.pulihkan(file, dbName);
+    id = (await db.pool.query(`INSERT INTO ruang (nama, schema_name, db_name, dibuat_oleh) VALUES ($1,'public',$2,$3) RETURNING id`, [nama, dbName, req.sesi.pengguna_id])).rows[0].id;
+    await db.runIn({ db: dbName, schema: 'public' }, () => L.catat(null, siapa(req).nama, 'pulihkan dari cadangan', 'cadangan', path.basename(file)));
+  } catch (e) { if (id) await db.pool.query(`DELETE FROM ruang WHERE id = $1`, [id]).catch(() => {}); await db.dropDatabase(dbName).catch(() => {}); throw e; }
+  return { id: Number(id), nama, pesan: `Cadangan dipulihkan sebagai data CMS baru "${nama}".` };
+}
+app.post('/api/ruang/pulihkan', express.raw({ type: 'application/octet-stream', limit: '1gb' }), wrap(async (req, res) => {
+  if (Buffer.isBuffer(req.body)) {   // unggahan file
+    if (!req.body.length) throw bad('File cadangan kosong.');
+    const tmp = path.join(os.tmpdir(), `dcms-pulih-${process.pid}-${Date.now()}.dump`); fs.writeFileSync(tmp, req.body);
+    try { res.json(await pulihkanKeRuangBaru(req, tmp, decodeURIComponent(String(req.get('x-nama-data') || '')))); } finally { fs.rmSync(tmp, { force: true }); }
+    return;
+  }
+  if (!req.sesi.ruang_id) throw bad('Pilih data CMS sumber dulu.', 409);
+  if (!pemilikData(req)) throw bad('Hanya pemilik data CMS ini yang boleh memulihkan cadangannya.', 403);
+  const f = CAD.berkas(await ruangAktif(req), req.body?.sumber); res.json(await pulihkanKeRuangBaru(req, f, req.body?.nama));
+}));
+
 app.get('/api/boot', wrap(async (req, res) => {
   const set = await L.pengaturan(db);
   const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
   const master = await repo.masterCounts(db);
   const menunggu = (await db.q(`SELECT count(*)::int AS n FROM approvals WHERE status = 'Menunggu'`)).rows[0].n;
-  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
+  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req), akses: await aksesModul(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
 }));
 app.get('/api/pengaturan', wrap(async (req, res) => { await cekAkses(req, 'settings', 'lihat'); res.json(await L.pengaturan(db)); }));
 app.put('/api/pengaturan', wrap(async (req, res) => {
@@ -550,6 +632,9 @@ app.put('/api/pengaturan', wrap(async (req, res) => {
   for (const k of ['warningAt', 'criticalAt']) if (b[k] != null) { const x = Number(b[k]); if (!(x >= 1 && x <= 200)) throw bad('Ambang peringatan harus 1–200%.'); v[k] = x; }
   if (v.warningAt > v.criticalAt) throw bad('Ambang peringatan harus lebih kecil dari ambang kritis.');
   if (b.strictBudget != null) v.strictBudget = !!b.strictBudget;
+  for (const k of ['tingkat2', 'tingkat3']) if (b[k] != null) { const x = Number(b[k]) || 0; if (x < 0) throw bad('Batas approval bertingkat tidak boleh negatif.'); v[k] = x; }
+  if (v.tingkat2 > 0 && v.tingkat3 > 0 && v.tingkat3 <= v.tingkat2) throw bad('Batas approval tingkat 3 harus lebih besar dari batas tingkat 2.');
+  if (b.akunPendapatan != null) v.akunPendapatan = String(b.akunPendapatan).trim().slice(0, 60);
   if (b.akunBiaya != null) v.akunBiaya = String(b.akunBiaya).replace(/[^\d,\s]/g, '').slice(0, 60) || '5,6';
   if (b.poGudang != null) { v.poGudang = String(b.poGudang).trim().slice(0, 120); const gz = (await db.q(`SELECT nama FROM master_warehouses`)).rows.map(x => x.nama); if (v.poGudang && gz.length && !gz.includes(v.poGudang)) throw bad(`Gudang "${v.poGudang}" tidak ada di Zahir.`); }
   for (const k of ['nomorPR', 'nomorPO']) if (b[k] != null) v[k] = L.cekPola(b[k]) || (k === 'nomorPR' ? 'PR-{####}' : 'PO-{####}');
@@ -558,17 +643,30 @@ app.put('/api/pengaturan', wrap(async (req, res) => {
 }));
 // nomor PR / PO berikutnya menurut pola di Pengaturan (diisi otomatis di form, bisa diganti)
 app.get('/api/nomor/:jenis', wrap(async (req, res) => { if (!['pr', 'po'].includes(req.params.jenis)) throw bad('Jenis nomor tidak dikenal.', 404); const tgl = /^\d{4}-\d{2}-\d{2}$/.test(req.query.tgl || '') ? req.query.tgl : undefined; res.json({ nomor: await L.nomorBerikut(db, req.params.jenis, tgl) }); }));
-app.get('/api/m/:modul', wrap(async (req, res) => { const m = req.params.modul === 'movement' ? 'inventory' : req.params.modul; await cekAkses(req, m, 'lihat'); res.json(await cachedRead(req, `m:${req.params.modul}`, () => L.daftar(req.params.modul))); }));
+// ?hal= → satu halaman dari SQL (filter/urut/total di server) untuk modul yang barisnya bisa sangat banyak; tanpa ?hal= → seluruh daftar (perilaku lama)
+app.get('/api/m/:modul', wrap(async (req, res) => {
+  await cekAkses(req, req.params.modul, 'lihat');
+  const q = req.query; if (q.hal != null && L.HAL_MODUL[req.params.modul]) return res.json(await L.daftarHal(req.params.modul, { hal: q.hal, per: q.per, q: String(q.q || ''), proyek: String(q.proyek || ''), status: String(q.status || ''), urut: String(q.urut || ''), arah: String(q.arah || ''), semua: q.semua === '1' }));
+  res.json(await cachedRead(req, `m:${req.params.modul}`, () => L.daftar(req.params.modul)));
+}));
 app.post('/api/m/:modul', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => { await cekAkses(req, req.params.modul, 'tambah'); res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req))); }));
 app.put('/api/m/:modul/:id', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => { await cekAkses(req, req.params.modul, 'ubah'); res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req), req.params.id)); }));
 app.delete('/api/m/:modul/:id', wrap(async (req, res) => { if (!MODUL[req.params.modul]) throw bad('Modul tidak dikenal.', 404); await cekAkses(req, req.params.modul, 'hapus'); await L.hapus(req.params.modul, req.params.id, siapa(req)); res.json({ ok: true }); }));
 app.post('/api/approval/:id/putus', wrap(async (req, res) => { const hak = await cekAkses(req, 'approval', 'proses'); res.json(await L.putuskan(req.params.id, req.body?.setuju === true, { ...siapa(req), hak }, req.body?.catatan)); }));
+// penerimaan barang / BAPP jasa dari PO
+app.get('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'lihat'); res.json(await L.infoTerima(req.params.prId)); }));
+app.post('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'proses'); res.json(await L.terimaBarang(req.params.prId, req.body || {}, siapa(req))); }));
+app.delete('/api/grn/:prId/:id', wrap(async (req, res) => { await cekAkses(req, 'po', 'hapus'); res.json(await L.batalTerima(req.params.id, siapa(req))); }));
 app.post('/api/stok', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'tambah'); res.json(await L.gerakStok(req.body || {}, siapa(req))); }));
 app.get('/api/dasbor', wrap(async (req, res) => { await cekAkses(req, 'dashboard', 'lihat'); const p = String(req.query.proyek || '').slice(0, 60); res.json(await cachedRead(req, `dasbor:${p}`, () => L.dasbor(p))); }));
 // ringkasan nilai budget proyek untuk form RAB / PR / PO (estimasi biaya, total RAB, komitmen PR + PO)
 app.get('/api/budget/:proyek', wrap(async (req, res) => res.json(await L.infoBudget(req.params.proyek, { kecualiPR: String(req.query.kecualiPR || ''), kecualiRab: String(req.query.kecualiRab || '') }))));
 app.get('/api/laporan/:jenis', wrap(async (req, res) => { await cekAkses(req, 'reports', 'lihat'); if (!LAPORAN.some(x => x[0] === req.params.jenis)) throw bad('Laporan tidak dikenal.', 404); res.json(await cachedRead(req, `lap:${req.params.jenis}`, () => L.laporan(req.params.jenis))); }));
-app.get('/api/jejak', wrap(async (req, res) => res.json((await db.q(`SELECT * FROM jejak ORDER BY waktu DESC, id DESC LIMIT $1`, [Math.min(500, Number(req.query.n) || 150)])).rows)));
+app.get('/api/jejak', wrap(async (req, res) => {
+  const n = Math.min(500, Number(req.query.n) || 150), dari = Math.max(0, Number(req.query.dari) || 0), cari = String(req.query.q || '').slice(0, 100);
+  const p = [n, dari]; let w = ''; if (cari) { p.push('%' + cari.replace(/[\\%_]/g, m => '\\' + m) + '%'); w = `WHERE x::text ILIKE $3`; } if (req.query.gagal === '1') w += (w ? ' AND' : 'WHERE') + ' NOT ok';
+  res.json((await db.q(`SELECT * FROM jejak x ${w} ORDER BY waktu DESC, id DESC LIMIT $1 OFFSET $2`, p)).rows);
+}));
 
 // ================= Integrasi Zahir =================
 // Token Zahir dari browser (header x-zahir-server/token/client). Perusahaan Zahir yang terhubung disimpan per data CMS.
@@ -868,7 +966,7 @@ app.post('/api/m/project/:id/zahir', zwrap(async (req, res) => {
   const ctx = await bukaZahir(req); const k = (await db.q(`SELECT kode FROM projects WHERE id = $1`, [Number(req.params.id) || 0])).rows[0]?.kode; if (!k) throw bad('Proyek tidak ditemukan.', 404);
   const z = await kirimProyekZahir(ctx, k, siapa(req).nama, String(req.body?.alasan || '').trim().slice(0, 500)); res.json({ ...z, pesan: `Proyek ${k} ${z.baru ? 'dibuat' : 'diperbarui'} di Zahir.` + (z.peringatan ? ' ' + z.peringatan : '') });
 }));
-// ---- dokumen RAB & Import Excel/CSV ----
+// ---- dokumen RAB, Import Excel/CSV, Revisi, Termin, Kurva S, Lampiran ----
 function parseCsvText(text) {
   const s = String(text || '').replace(/^\uFEFF/, '');
   const first = (s.split(/\r?\n/).find(l => l.trim()) || '');
@@ -899,6 +997,7 @@ app.get('/api/rabdoc/:kode', wrap(async (req, res) => { await cekAkses(req, 'rab
 app.post('/api/rabdoc', wrap(async (req, res) => { await cekAkses(req, 'rab', 'tambah'); res.json(await L.simpanRabDoc(req.body || {}, siapa(req))); }));
 app.put('/api/rabdoc/:kode', wrap(async (req, res) => { await cekAkses(req, 'rab', 'ubah'); res.json(await L.simpanRabDoc(req.body || {}, siapa(req), req.params.kode)); }));
 app.delete('/api/rabdoc/:kode', wrap(async (req, res) => { await cekAkses(req, 'rab', 'hapus'); await L.hapusRabDoc(req.params.kode, siapa(req)); res.json({ ok: true }); }));
+app.get('/api/rabdoc/:kode/revisi', wrap(async (req, res) => { await cekAkses(req, 'rab', 'lihat'); res.json(await F.revisiRab(req.params.kode)); }));
 app.get('/api/rab/template', wrap(async (req, res) => {
   await cekAkses(req, 'rab', 'lihat');
   const fmt = String(req.query.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
@@ -1005,6 +1104,59 @@ app.post('/api/rab/import', wrap(async (req, res) => {
   if (!rows.length) throw bad(warnings[0] || 'Tidak ada baris RAB valid yang bisa diimpor.');
   res.json({ rows, warnings: warnings.slice(0, 20), totalBaris: rows.length });
 }));
+app.post('/api/rabdoc/impor', express.raw({ type: 'application/octet-stream', limit: '10mb' }), wrap(async (req, res) => {
+  await cekAkses(req, 'rab', 'proses');
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw bad('File kosong.');
+  const IMP = require('./impor'); const hasil = IMP.barisRab(IMP.bacaTabel(req.body, decodeURIComponent(String(req.get('x-nama-file') || ''))));
+  let cocok = 0;
+  for (const it of hasil.items) {
+    if (it.type === 'Jasa') { const a = it.accountCode ? await cocokMaster('akun', [it.accountCode]) : null; if (a) { it.accountName = a.nama; it.zahirAccountId = a.zid; cocok++; } else hasil.peringatan.push(`"${it.material}": akun jasa "${it.accountCode || '-'}" tidak ditemukan di akun Zahir; pilih akun sebelum menyimpan.`); if (!it.unit) it.unit = 'Pcs'; continue; }
+    const b = await cocokMaster('barang', [it.itemCode, it.material]);
+    if (b) { it.itemCode = b.kode; it.material = b.nama; it.zahirProductId = b.zid; if (!it.unit) it.unit = b.data.unit || ''; if (!it.unitPrice && b.data.harga) it.unitPrice = b.data.harga; cocok++; }
+    else hasil.peringatan.push(`"${it.material}" tidak cocok dengan barang Zahir (kode/nama). Tetap diimpor; pastikan namanya sama dengan barang Zahir agar bisa dikirim di PO.`);
+  }
+  res.json({ ...hasil, cocok });
+}));
+// ---- termin: status manual & kirim ke Zahir sebagai faktur penjualan ----
+app.post('/api/termin/:id/status', wrap(async (req, res) => { await cekAkses(req, 'termin', 'proses'); res.json(await F.statusTermin(req.params.id, String(req.body?.status || ''), siapa(req))); }));
+// BELUM TERVERIFIKASI: endpoint & bentuk body faktur penjualan Zahir. Dicoba /api/v2/sales_invoices; satu baris akun pendapatan senilai DPP.
+const SI_EP = ['/api/v2/sales_invoices', '/api/v2/sales_invoice'];
+app.post('/api/termin/:id/zahir', zwrap(async (req, res) => {
+  await cekAkses(req, 'termin', 'proses');
+  const t = await repo.findById(db, 'termin', req.params.id); if (!t) throw bad('Termin tidak ditemukan.', 404); if (t.data.status !== 'Disetujui') throw bad('Hanya termin yang sudah disetujui yang bisa dikirim ke Zahir.');
+  const set = await L.pengaturan(db); const p = (await repo.findByKode(db, 'project', t.data.projectCode)).data;
+  const pel = await cocokMaster('kontak', [p.zahirCustomerId, p.customer]); if (!pel) throw bad(`Pelanggan "${p.customer}" tidak ditemukan di kontak Zahir.`);
+  const akun = await cocokMaster('akun', [set.akunPendapatan]); if (!akun) throw bad('Isi "Akun pendapatan termin" di Pengaturan dengan kode akun pendapatan Zahir.');
+  const ctx = await bukaZahir(req);
+  const body = { date: t.data.date || L.hariIni(), number: t.kode, description: `${t.data.jenis} ${t.data.jenis === 'Progress' ? t.data.progressPct + '% ' : ''}${p.projectName} · dari Dynamic CMS`.slice(0, 250), customer: { id: pel.zid }, ...(p.zahirId ? { project: { id: p.zahirId } } : {}),
+    line_items: [{ account: { id: akun.zid }, description: `${t.data.jenis} ${t.kode}`, quantity: 1, unit_price: t.data.dpp, ...(p.zahirId ? { project: { id: p.zahirId } } : {}) }] };
+  let last = '';
+  for (const ep of SI_EP) {
+    const r = await zfetch(ctx.base + ep, ctx.headers, 'POST', body);
+    if (r.status === 404 && ep !== SI_EP[SI_EP.length - 1]) { last = errText(r); continue; }
+    if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
+    if (r.status >= 300) { const msg = `Zahir menolak faktur penjualan (${ep}, HTTP ${r.status}): ${errText(r)}`; await L.catat(db, siapa(req).nama, 'kirim termin ke Zahir', 'termin', t.kode, msg, false); throw bad(msg, 502); }
+    let x = r.json?.results ?? r.json?.data ?? r.json; if (Array.isArray(x)) x = x[0] || {};
+    return res.json(await F.statusTermin(t.id, 'Ditagih', siapa(req), { id: String(x?.id ?? ''), number: String(x?.number ?? t.kode) }));
+  }
+  throw bad('Endpoint faktur penjualan Zahir tidak ditemukan: ' + last, 502);
+}));
+// ---- kurva S ----
+app.get('/api/kurva-s/:proyek', wrap(async (req, res) => { await cekAkses(req, 'progress', 'lihat'); res.json(await F.kurvaS(req.params.proyek)); }));
+// ---- lampiran: hak akses mengikuti modul dokumennya ----
+async function cekAksesLampiran(req, modul, tulis) { await cekAkses(req, modul, tulis ? 'ubah' : 'lihat'); }
+app.get('/api/lampiran', wrap(async (req, res) => { const m = String(req.query.modul || ''); await cekAksesLampiran(req, m, false); res.json(await F.daftarLampiran(m, String(req.query.ref || ''))); }));
+app.post('/api/lampiran', express.raw({ type: () => true, limit: '16mb' }), wrap(async (req, res) => {
+  const m = String(req.query.modul || ''); await cekAksesLampiran(req, m, true);
+  res.json(await F.simpanLampiran(m, String(req.query.ref || ''), decodeURIComponent(String(req.get('x-nama-file') || '')), String(req.get('content-type') || ''), Buffer.isBuffer(req.body) ? req.body : null, siapa(req)));
+}));
+app.get('/api/lampiran/:id', wrap(async (req, res) => {
+  const r = await F.ambilLampiran(req.params.id); await cekAksesLampiran(req, r.modul, false);
+  const gambar = /^image\/(png|jpeg|gif|webp)$/.test(r.mime) && req.query.unduh !== '1';
+  res.setHeader('Content-Type', gambar ? r.mime : 'application/octet-stream'); res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; sandbox");
+  res.setHeader('Content-Disposition', `${gambar ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(r.nama)}`); res.end(r.isi);
+}));
+app.delete('/api/lampiran/:id', wrap(async (req, res) => { const r = await F.ambilLampiran(req.params.id); await cekAksesLampiran(req, r.modul, true); await F.hapusLampiran(r.id, siapa(req)); res.json({ ok: true }); }));
 // ---- kirim PO ke Zahir (pesanan pembelian) ----
 // BELUM TERVERIFIKASI: nama endpoint & bentuk body pesanan pembelian. Dicoba /api/v2/purchases_orders lalu /api/v2/purchase_orders; body mengikuti pola faktur pembelian (supplier, warehouse, project, line_items).
 const PO_EP = ['/api/v2/purchases_orders', '/api/v2/purchase_orders'];
@@ -1252,13 +1404,15 @@ app.post('/api/zahir/receipt', zwrap(async (req, res) => {
 
 app.use(express.static(path.join(__dirname, 'public'), { etag: true, lastModified: true, setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));   // 'no-cache' = selalu cek, tapi 304 (tanpa unduh ulang) bila tidak berubah
 app.use('/api', (req, res) => res.status(404).json({ error: 'Tidak ditemukan' }));
+// galat dari middleware (mis. JSON rusak / terlalu besar) → format galat yang sama, tanpa membocorkan detail
+app.use((e, req, res, next) => { if (e && e.type && /^(entity|request)\./.test(e.type)) e.status = e.status || 400; if (e && e.type === 'entity.too.large') e.message = 'Data yang dikirim terlalu besar.'; else if (e && e.type === 'entity.parse.failed') e.message = 'Format data tidak valid.'; kirimGalat(req, res, e); });
 
 // start(): dipakai langsung (node server.js) maupun oleh pembungkus desktop (desktop/main.js) yang memanggilnya di proses yang sama.
 function start() {
   if (PLAIN_LAN) console.warn('[peringatan] Mode HTTP di jaringan lokal: hanya melayani alamat IP privat. Lalu lintas tidak terenkripsi di kabel/Wi-Fi; untuk keamanan penuh isi TLS_CERT+TLS_KEY atau pakai reverse proxy HTTPS (README: "Akses dari beberapa komputer").');
   const tls = TLS_CERT && TLS_KEY ? { cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) } : null;
-  return db.init().then(() => new Promise((ok, no) => { const srv = (tls ? require('https').createServer(tls, app) : require('http').createServer(app)); srv.once('error', no); srv.listen(PORT, HOST, () => { const sch = tls ? 'https' : 'http'; console.log(`Dynamic CMS v${APP_VERSION} → ${sch}://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` + (HOST === '0.0.0.0' ? ' (juga dari komputer lain lewat alamat/hostname server)' : '') + (TRUST_PROXY ? ' · di belakang reverse proxy' : '') + (DAFTAR_OPEN ? '' : ' · pendaftaran ditutup')); const ak = aksesInfo(); if (ak.alamat.length) console.log('Dari komputer lain di jaringan, buka: ' + ak.alamat.map(x => x.url).join('  atau  ')); ok(srv); }); }))
+  return db.init().then(() => new Promise((ok, no) => { const srv = (tls ? require('https').createServer(tls, app) : require('http').createServer(app)); srv.once('error', no); srv.listen(PORT, HOST, () => { CAD.mulaiOtomatis(); const sch = tls ? 'https' : 'http'; console.log(`Dynamic CMS v${APP_VERSION} → ${sch}://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` + (HOST === '0.0.0.0' ? ' (juga dari komputer lain lewat alamat/hostname server)' : '') + (TRUST_PROXY ? ' · di belakang reverse proxy' : '') + (DAFTAR_OPEN ? '' : ' · pendaftaran ditutup')); const ak = aksesInfo(); if (ak.alamat.length) console.log('Dari komputer lain di jaringan, buka: ' + ak.alamat.map(x => x.url).join('  atau  ')); ok(srv); }); }))
     .catch(e => { if (e && Array.isArray(e.errors) && e.errors.length) { const x = e.errors[0]; e = Object.assign(new Error(`${x.code || ''} ${x.message || ''}`.trim() + (e.errors.length > 1 ? ` (dan ${e.errors.length - 1} alamat lain)` : '')), { code: x.code }); } const m = String(e.message || e) + ' ' + (e.code || ''); const tip = /password must be a string|SASL/.test(m) ? 'Password PostgreSQL belum diisi. Isi DATABASE_URL (atau file .env), contoh: postgres://postgres:SANDI_ANDA@localhost:5432/zahir_cms' : /password authentication failed/.test(m) ? 'Password PostgreSQL salah. Periksa sandi pada DATABASE_URL / .env.' : /ECONNREFUSED|ETIMEDOUT/.test(m) ? `PostgreSQL tidak bisa dihubungi di ${process.env.DATABASE_URL ? 'alamat DATABASE_URL' : 'localhost:5432 (DATABASE_URL belum diisi)'}. Pastikan PostgreSQL terpasang dan service-nya berjalan (Windows: services.msc → postgresql-x64-NN → Start), dan port di DATABASE_URL sama dengan port PostgreSQL Anda.` : /EADDRINUSE/.test(m) ? `Port ${PORT} sudah dipakai program lain. Ganti dengan variabel PORT.` : 'Atur DATABASE_URL (contoh: postgres://user:sandi@localhost:5432/zahir_cms).'; e.tip = tip; throw e; });
 }
 if (require.main === module) start().catch(e => { console.error('\nGagal memulai: ' + (e.message || e) + '\n→ ' + e.tip + '\n'); process.exit(1); });
-module.exports = { app, start, plainLan, isPrivateAddr, isLoopbackAddr, MASTER };
+module.exports = { app, start, plainLan, isPrivateAddr, isLoopbackAddr, MASTER, kirimGalat };

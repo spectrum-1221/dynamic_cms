@@ -1,0 +1,179 @@
+// Uji integrasi: server sungguhan + PostgreSQL sungguhan + Zahir tiruan. Menguji alur yang mengubah data dalam transaksi
+// (proyek, RAB, PR, approval, PO, penerimaan barang, pemakaian, VO, termin, subkon, revisi RAB, hak akses, backup, lampiran).
+// Jalankan: npm run test:integrasi   (butuh npm install; memakai PostgreSQL bawaan di folder sementara, atau TEST_DATABASE_URL)
+'use strict';
+const { describe, it, before, after } = require('node:test');
+const assert = require('assert');
+const { siapkan, klien } = require('./bantu');
+
+let E, A;   // lingkungan & klien pemilik data
+const PRJ = 'PRJ-UJI-01';
+const ambil = async (m, f) => (await A.api('/api/m/' + m)).find(f);
+
+describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
+  before(async () => {
+    E = await siapkan(); A = klien(E.base, E.zahir);
+    await A.daftar('pemilik', 'rahasia123', 'Pemilik Data');
+    await A.api('/api/ruang', { body: { nama: 'PT Uji Konstruksi' } });
+    await A.masukZahir();
+    await A.api('/api/zahir/hubungkan', { body: { company_id: 'c1', nama: 'PT Mega Konstruksi (DEMO)' } });
+    const s = await A.api('/api/zahir/sinkron', { body: {} });
+    assert.deepStrictEqual(s.galat, {});
+  });
+  after(async () => { if (E) await E.tutup(); });
+
+  it('proyek dibuat di CMS dan dikirim ke Zahir', async () => {
+    const r = await A.api('/api/m/project', { body: { projectCode: PRJ, projectName: 'Gedung Uji', customer: 'PT Mitra Usaha', status: 'In Progress', startDate: '2026-01-01', endDate: '2026-12-31', contractValue: 1000000000, budget: 800000000, keZahir: true } });
+    assert.match(r.pesan, /Zahir/);
+  });
+
+  it('RAB → PR → approval → PO ke Zahir', async () => {
+    const rab = await A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-02-01', description: 'RAB awal', items: [
+      { type: 'Barang', material: 'Semen Portland 50kg', itemCode: 'SMN-PC50', budgetQty: 1000, unit: 'Zak', unitPrice: 65000 },
+      { type: 'Jasa', material: 'Upah tukang', accountCode: '611000', budgetQty: 1, unit: 'Ls', unitPrice: 100000000 }] } });
+    assert.ok(rab.kode);
+    const pr = await A.api('/api/m/procurement', { body: { projectCode: PRJ, rabDoc: rab.kode, vendor: 'CV Bahan Bangunan', warehouse: 'Gudang Proyek A', requestDate: '2026-02-05', items: [{ type: 'Barang', material: 'Semen Portland 50kg', requestQty: 200, unitPrice: 65000 }] } });
+    assert.match(pr.pesan, /approval/);
+    const apr = await ambil('approval', a => a.referenceId === pr.row.kode);
+    await A.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } });
+    const po = await A.api(`/api/m/procurement/${pr.row.id}/po`, { body: { po: {} } });
+    assert.ok(po.poNumber);
+  });
+
+  it('penerimaan barang dari PO → stok & reserved, pemakaian → actual, batal penerimaan', async () => {
+    const po = (await A.api('/api/m/procurement')).find(p => p.status === 'PO Issued');
+    const rab0 = await ambil('rab', r => r.material === 'Semen Portland 50kg' && r.projectCode === PRJ);
+    await assert.rejects(A.api('/api/grn/' + po.id, { body: { warehouse: 'Gudang Proyek A', items: [{ type: 'Barang', material: 'Semen Portland 50kg', qty: 999 }] } }), /melebihi sisa PO/);
+    const g = await A.api('/api/grn/' + po.id, { body: { warehouse: 'Gudang Proyek A', date: '2026-02-10', deliveryNo: 'SJ-01', items: [{ type: 'Barang', material: 'Semen Portland 50kg', qty: 120 }] } });
+    const rab1 = await ambil('rab', r => r.id === rab0.id);
+    assert.strictEqual(rab1.committedQty, rab0.committedQty - 120); assert.strictEqual(rab1.reservedQty, rab0.reservedQty + 120); assert.strictEqual(rab1.availableQty, rab0.availableQty);
+    const info = await A.api('/api/grn/' + po.id); assert.strictEqual(info.baris[0].diterima, 120); assert.strictEqual(info.baris[0].sisa, 80);
+    await assert.rejects(A.api(`/api/m/procurement/${po.id}/po`, { method: 'DELETE', body: { alasan: 'uji' } }), /penerimaan barang/);
+    // pemakaian 100 dari barang yang sudah diterima: reserved → actual, sisa budget tetap
+    await A.api('/api/stok', { body: { type: 'OUT', rabId: rab0.id, warehouse: 'Gudang Proyek A', qty: 100, date: '2026-02-12' } });
+    const rab2 = await ambil('rab', r => r.id === rab0.id);
+    assert.strictEqual(rab2.actualQty, rab0.actualQty + 100); assert.strictEqual(rab2.reservedQty, rab0.reservedQty + 20); assert.strictEqual(rab2.availableQty, rab0.availableQty);
+    await assert.rejects(A.api(`/api/grn/${po.id}/${info.penerimaan[0].id}`, { method: 'DELETE' }), /sudah (dipakai|terpakai)/);
+    const g2 = await A.api('/api/grn/' + po.id, { body: { warehouse: 'Gudang Proyek A', items: [{ type: 'Barang', material: 'Semen Portland 50kg', qty: 10 }] } });
+    const id2 = (await A.api('/api/grn/' + po.id)).penerimaan.find(x => x.kode === g2.kode).id;
+    await A.api(`/api/grn/${po.id}/${id2}`, { method: 'DELETE' });
+    assert.strictEqual((await ambil('rab', r => r.id === rab0.id)).reservedQty, rab2.reservedQty);
+    assert.ok(g.kode.startsWith('GR-'));
+  });
+
+  it('impor RAB dari CSV dan .xlsx', async () => {
+    const csv = 'Kode;Uraian Pekerjaan;Volume;Satuan;Harga Satuan;Jumlah Harga\n;PEKERJAAN STRUKTUR;;;;\nBSI-12;Besi Beton 12 mm;1.250;Kg;15.000;18.750.000\n;Upah besi;1;Ls;"2.500.000,00";\n;Subtotal;;;;\n';
+    const r = await A.api('/api/rabdoc/impor', { raw: true, body: Buffer.from(csv), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'rab.csv' } });
+    assert.strictEqual(r.items.length, 2); assert.strictEqual(r.items[0].budgetQty, 1250); assert.strictEqual(r.items[0].unitPrice, 15000); assert.strictEqual(r.items[0].zahirProductId, 'zb2'); assert.strictEqual(r.items[0].wbs, 'PEKERJAAN STRUKTUR'); assert.strictEqual(r.items[1].unitPrice, 2500000);
+    const x = await A.api('/api/rabdoc/impor', { raw: true, body: require('./xlsx-uji').buatXlsx([['Uraian', 'Vol', 'Sat', 'Harga satuan'], ['Pasir Beton', 4, 'M3', 250000]]), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'rab.xlsx' } });
+    assert.deepStrictEqual([x.items[0].material, x.items[0].budgetQty, x.items[0].itemCode], ['Pasir Beton', 4, 'PSR-BTN']);
+  });
+
+  const setuju = async ref => { const a = (await A.api('/api/m/approval')).find(x => x.referenceId === ref && x.status === 'Menunggu'); assert.ok(a, 'pengajuan ' + ref); return A.api(`/api/approval/${a.id}/putus`, { body: { setuju: true } }); };
+
+  it('Variation Order mengubah nilai kontrak & estimasi biaya setelah disetujui', async () => {
+    const v = await A.api('/api/m/vo', { body: { projectCode: PRJ, date: '2026-03-01', title: 'Tambah lantai mezanin', voType: 'Pekerjaan tambah', contractChange: 100000000, costChange: 50000000, reason: 'Permintaan owner' } });
+    assert.strictEqual((await ambil('project', p => p.projectCode === PRJ)).contractValue, 1000000000);
+    await setuju(v.row.kode);
+    const p = await ambil('project', x => x.projectCode === PRJ); assert.strictEqual(p.contractValue, 1100000000); assert.strictEqual(p.budget, 850000000);
+    assert.strictEqual((await ambil('vo', x => x.voNo === v.row.kode)).status, 'Disetujui');
+    await assert.rejects(A.api(`/api/m/vo/${v.row.id}`, { method: 'DELETE' }), /sudah disetujui/);
+  });
+
+  it('termin: uang muka, progress dengan potongan UM & retensi, kirim ke Zahir, lunas', async () => {
+    const um = await A.api('/api/m/termin', { body: { projectCode: PRJ, date: '2026-03-02', jenis: 'Uang Muka', dpPct: 20, ppnPct: 11 } });
+    assert.strictEqual(um.row.bruto, 220000000); await setuju(um.row.kode);
+    const t = await A.api('/api/m/termin', { body: { projectCode: PRJ, date: '2026-03-20', jenis: 'Progress', progressPct: 30, retensiPct: 5, ppnPct: 11 } });
+    assert.deepStrictEqual([t.row.bruto, t.row.potDp, t.row.retensi, t.row.dpp, t.row.ppn, t.row.tagihan], [330000000, 66000000, 16500000, 247500000, 27225000, 274725000]);
+    await assert.rejects(A.api('/api/m/termin', { body: { projectCode: PRJ, date: '2026-03-21', jenis: 'Progress', progressPct: 20, ppnPct: 11 } }), /lebih besar/);
+    await setuju(t.row.kode);
+    await A.api('/api/pengaturan', { method: 'PUT', body: { akunPendapatan: '410000' } });
+    const z = await A.api(`/api/termin/${t.row.id}/zahir`, { body: {} }); assert.match(z.pesan, /faktur/);
+    const mock = await (await fetch(E.zahir + '/__log')).json(); assert.strictEqual(mock.SI.at(-1).line_items[0].unit_price, 247500000);
+    await A.api(`/api/termin/${t.row.id}/status`, { body: { status: 'Lunas' } });
+    assert.strictEqual((await ambil('termin', x => x.id === t.row.id)).status, 'Lunas');
+  });
+
+  it('subkontraktor: SPK jadi komitmen pos jasa, opname jadi biaya actual', async () => {
+    const pos0 = await ambil('rab', r => r.material === 'Upah tukang' && r.projectCode === PRJ);
+    const s = await A.api('/api/m/subkon', { body: { projectCode: PRJ, vendor: 'CV Mitra Material', material: 'Upah tukang', contractValue: 40000000, retensiPct: 5 } });
+    await assert.rejects(A.api('/api/m/opname', { body: { spkNo: s.row.kode, date: '2026-03-10', progressPct: 10 } }), /SPK aktif/);
+    await setuju(s.row.kode);
+    assert.ok(Math.abs((await ambil('rab', r => r.id === pos0.id)).committedQty - (pos0.committedQty + 0.4)) < 1e-9);
+    const o = await A.api('/api/m/opname', { body: { spkNo: s.row.kode, date: '2026-03-15', progressPct: 50 } });
+    assert.deepStrictEqual([o.row.nilai, o.row.retensi, o.row.bayar], [20000000, 1000000, 19000000]);
+    await setuju(o.row.kode);
+    const pos1 = await ambil('rab', r => r.id === pos0.id); assert.ok(Math.abs(pos1.actualQty - (pos0.actualQty + 0.2)) < 1e-9);
+    const c = await A.api('/api/costing/' + PRJ); const ps = c.pos.find(x => x.id === pos0.id); assert.ok(ps.sumber.some(x => x.jenis === 'Opname subkon' && x.nilai === 20000000));
+    assert.strictEqual((await ambil('subkon', x => x.spkNo === s.row.kode)).opnamePct, 50);
+  });
+
+  it('revisi RAB tersimpan berversi', async () => {
+    const doc = (await A.api('/api/rabdoc')).find(d => d.projectCode === PRJ); const isi = await A.api('/api/rabdoc/' + doc.kode);
+    const items = isi.items.map(i => ({ ...i, budgetQty: i.material === 'Semen Portland 50kg' ? 1100 : i.budgetQty }));
+    await A.api('/api/rabdoc/' + doc.kode, { method: 'PUT', body: { projectCode: PRJ, date: isi.date, description: isi.description, items, alasan: 'Tambah volume VO-0001' } });
+    await A.api('/api/rabdoc/' + doc.kode, { method: 'PUT', body: { projectCode: PRJ, date: isi.date, description: 'hanya keterangan', items } });   // baris sama → tidak membuat revisi
+    const rev = await A.api(`/api/rabdoc/${doc.kode}/revisi`); assert.strictEqual(rev.length, 1); assert.strictEqual(rev[0].revisi, 0); assert.strictEqual(rev[0].alasan, 'Tambah volume VO-0001');
+    assert.strictEqual(rev[0].lines.find(l => l.material === 'Semen Portland 50kg').budgetQty, 1000);
+  });
+
+  it('kurva S dari laporan progress', async () => {
+    for (const [wp, pl, ac, d] of [['Struktur', 40, 30, '2026-03-01'], ['Arsitektur', 10, 5, '2026-03-01'], ['Struktur', 60, 50, '2026-04-01']]) await A.api('/api/m/progress', { body: { projectCode: PRJ, workPackage: wp, planPct: pl, actualPct: ac, date: d, status: 'Disetujui' } });
+    const k = await A.api('/api/kurva-s/' + PRJ); assert.strictEqual(k.titik.length, 2); assert.deepStrictEqual(k.titik[1], { tanggal: '2026-04-01', rencana: 35, aktual: 27.5 });
+    assert.ok(k.biaya.length >= 1);
+  });
+
+  it('lampiran: unggah, daftar, unduh, hapus', async () => {
+    const vo = (await A.api('/api/m/vo'))[0];
+    const r = await A.api(`/api/lampiran?modul=vo&ref=${encodeURIComponent(vo.voNo)}`, { raw: true, body: Buffer.from('isi berita acara'), headers: { 'Content-Type': 'text/plain', 'x-nama-file': encodeURIComponent('BA VO.txt') } });
+    const l = await A.api(`/api/lampiran?modul=vo&ref=${encodeURIComponent(vo.voNo)}`); assert.strictEqual(l.length, 1); assert.strictEqual(l[0].nama, 'BA VO.txt');
+    assert.strictEqual((await A.api('/api/lampiran/' + r.id)).toString(), 'isi berita acara');
+    await A.api('/api/lampiran/' + r.id, { method: 'DELETE' }); assert.strictEqual((await A.api(`/api/lampiran?modul=vo&ref=${encodeURIComponent(vo.voNo)}`)).length, 0);
+    await assert.rejects(A.api('/api/lampiran?modul=vo&ref=TIDAK-ADA', { raw: true, body: Buffer.from('x'), headers: { 'Content-Type': 'text/plain' } }), e => e.status === 404);
+  });
+
+  it('daftar per halaman dari server dan dashboard SQL', async () => {
+    for (let i = 0; i < 7; i++) await A.api('/api/m/cost', { body: { projectCode: PRJ, costCode: 'MAN', description: 'Biaya manual ' + i, costType: 'Actual', amount: 1000 * (i + 1), date: '2026-03-0' + (i + 1), status: 'Posted' } });
+    const h1 = await A.api('/api/m/cost?hal=1&per=3&urut=amount&arah=desc&q=manual');
+    assert.strictEqual(h1.total, 7); assert.strictEqual(h1.rows.length, 3); assert.strictEqual(h1.rows[0].amount, 7000); assert.strictEqual(h1.jumlah.amount, 28000);
+    const h3 = await A.api('/api/m/cost?hal=3&per=3&urut=amount&arah=desc&q=manual'); assert.strictEqual(h3.rows.length, 1);
+    assert.ok(h1.stat.actual >= 28000);
+    const d = await A.api('/api/dasbor'); assert.ok(d.proyek.find(p => p.projectCode === PRJ).actualCost >= 28000); assert.ok(d.kpi.total >= 1);
+    const ap = await A.api('/api/m/approval?hal=1&per=50&status=Disetujui'); assert.ok(ap.total >= 1);
+  });
+
+  it('hak akses per modul dan approval bertingkat', async () => {
+    await A.api('/api/tim', { body: { username: 'staf', nama: 'Staf Lapangan', password_enc: await A.enc('rahasia123'), approval: { jenis: ['Purchase Request'], batas: 0, tingkat: 1 }, akses: { cost: 'baca', tender: 'tidak' } } });
+    const B = klien(E.base, E.zahir); await B.masuk('staf');
+    const rid = (await B.api('/api/ruang')).ruang.find(r => r.nama === 'PT Uji Konstruksi').id; await B.api('/api/ruang/pilih', { body: { id: rid } });
+    const boot = await B.api('/api/boot'); assert.strictEqual(boot.pengguna.akses.tender, 'tidak'); assert.strictEqual(boot.pengguna.akses.cost, 'baca');
+    await assert.rejects(B.api('/api/m/tender'), e => e.status === 403);
+    await B.api('/api/m/cost?hal=1');   // lihat boleh
+    await assert.rejects(B.api('/api/m/cost', { body: { projectCode: PRJ, costCode: 'X', description: 'x', costType: 'Actual', amount: 1, date: '2026-03-01', status: 'Posted' } }), e => e.status === 403);
+    // approval bertingkat: nilai ≥ batas tingkat 2 perlu dua orang
+    await A.api('/api/pengaturan', { method: 'PUT', body: { tingkat2: 1000000 } });
+    const pr = await B.api('/api/m/procurement', { body: { projectCode: PRJ, vendor: 'CV Bahan Bangunan', warehouse: 'Gudang Proyek A', requestDate: '2026-03-05', items: [{ type: 'Barang', material: 'Semen Portland 50kg', requestQty: 50, unitPrice: 65000 }] } });
+    const apr = (await A.api('/api/m/approval')).find(a => a.referenceId === pr.row.kode); assert.strictEqual(apr.levels, 2);
+    const t1 = await B.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } }); assert.strictEqual(t1.status, 'Menunggu');
+    await assert.rejects(B.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } }), e => e.status === 403);
+    const t2 = await A.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } }); assert.strictEqual(t2.status, 'Disetujui');
+    assert.strictEqual((await ambil('procurement', p => p.kode === pr.row.kode)).status, 'Approved');
+    await A.api('/api/pengaturan', { method: 'PUT', body: { tingkat2: 0 } });
+  });
+
+  it('galat tak terduga tidak membocorkan detail', async () => {
+    await assert.rejects(A.api('/api/m/project', { method: 'POST', raw: true, body: '{rusak', headers: { 'Content-Type': 'application/json' } }), e => e.status === 400 && /Format data tidak valid/.test(e.message));
+  });
+
+  it('cadangan dibuat, diunduh, dan dipulihkan sebagai data baru', async () => {
+    const b = await A.api('/api/cadangan', { body: {} });
+    const l = await A.api('/api/cadangan'); assert.ok(l.daftar.some(x => x.nama === b.nama));
+    const file = await A.api('/api/cadangan/' + b.nama); assert.ok(file.slice(0, 5).toString() === 'PGDMP' || (file[0] === 0x1f && file[1] === 0x8b));
+    const p = await A.api('/api/ruang/pulihkan', { raw: true, body: file, headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': encodeURIComponent('Pulihan Uji') } });
+    const asal = (await A.api('/api/ruang')).aktif;
+    await A.api('/api/ruang/pilih', { body: { id: p.id } });
+    assert.ok((await A.api('/api/m/project')).some(x => x.projectCode === PRJ), 'proyek ikut terpulihkan');
+    await A.api('/api/ruang/pilih', { body: { id: asal } });
+    await assert.rejects(A.api('/api/ruang/pulihkan', { raw: true, body: Buffer.from('bukan dump'), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': 'x' } }), /bukan cadangan/);
+  });
+});
