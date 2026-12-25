@@ -451,6 +451,7 @@ function statistik(m, rows) {
   return [];
 }
 const TOMBOL_EKSTRA = {
+  rab: () => boleh('rab', 'tambah') ? `<button class="btn" type="button" data-aksi="imporRabDok">${ik('unduh')}Impor RAB</button>` : '',
   inventory: () => `${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
   cost: () => `<a class="btn" href="#/cost">${ik('cost')}Ringkasan biaya</a>${boleh('cost', 'proses') ? `<button class="btn" type="button" data-aksi="tarikBiaya">${ik('zahir')}Tarik biaya dari Zahir</button>` : ''}`,
 };
@@ -653,6 +654,7 @@ $('#page').addEventListener('click', async e => {
     if (a === 'tambah') { if (['procurement', 'po', 'project', 'rab', 'tender'].includes(HAL)) { location.hash = `#/${HAL}/baru`; return; } return formModul(HAL, null, AWAL_FORM[HAL] || {}); }
     if (a === 'csv') { const rows = modeServer(HAL) ? await semuaHal() : barisTersaring(), kol = kolomAktif(); return unduhCSV(`${HAL}-${hariIni()}`, kol, rows.map(x => ({ ...x, projectCode: x.projectCode ? `${x.projectCode}${namaProyek(x.projectCode) ? ' — ' + namaProyek(x.projectCode) : ''}` : x.projectCode }))); }
     if (a === 'cetak') { const kol = kolomAktif(), rows = modeServer(HAL) ? await semuaHal() : barisTersaring(); return cetak(MODUL[HAL].title, `<table><thead><tr>${kol.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'n' : ''}">${UANG.has(k) ? rp(x[k]) : QTY.has(k) ? angka(x[k]) : TGL.has(k) ? tgl(x[k]) : esc(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`); }
+    if (a === 'imporRabDok') return imprPilih();
     if (a === 'imporProyek') return dlgImpor('proyek');
     if (a === 'imporBarang') return dlgImpor('barang');
     if (a === 'sinkronBarang') { busy(t, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['gudang', 'satuan', 'barang'] } })); kosongkanMaster(); const g = Object.entries(r.galat || {}); const iv = r.inventori;
@@ -1991,3 +1993,111 @@ async function gantiPassword(btn) {
 }
 
 mulai();
+
+/* ---------- impor dokumen RAB dari Excel/CSV (banyak dokumen sekaligus) ---------- */
+// alur: pilih file → proses (unggah, baca, cocokkan Zahir, uji simpan per dokumen) → pratinjau & pilih → simpan per dokumen → ringkasan.
+// Kemajuan dibaca dari jawaban NDJSON server secara bertahap (XHR onprogress), jadi tampilan mengikuti pekerjaan yang sebenarnya.
+const IMPR = { docs: [], peringatan: [], nama: '' };
+function aliranXhr(url, body, headers, onPesan, onUnggah) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest(); let dibaca = 0, akhir = null;
+    x.open('POST', url); for (const [k, v] of Object.entries(headers || {})) x.setRequestHeader(k, v);
+    const olah = () => { const t = x.responseText; let i; while ((i = t.indexOf('\n', dibaca)) >= 0) { const baris = t.slice(dibaca, i).trim(); dibaca = i + 1; if (!baris) continue; try { const o = JSON.parse(baris); akhir = o; onPesan(o); } catch {} } };
+    if (onUnggah && x.upload) x.upload.onprogress = e => { if (e.lengthComputable) onUnggah(e.loaded / e.total); };
+    x.onprogress = () => { if (x.status === 200) olah(); };
+    x.onload = () => { if (x.status !== 200) { let m = 'HTTP ' + x.status; try { const j = JSON.parse(x.responseText); m = j.error || m; if (j.login) tampilkan('login'); } catch {} return no(new Error(m)); } olah(); ok(akhir); };
+    x.onerror = () => no(new Error('Koneksi ke server terputus.'));
+    x.send(body);
+  });
+}
+const IMPR_LANGKAH = { cek: [['unggah', 'Mengunggah file'], ['baca', 'Membaca isi file'], ['cocok', 'Mencocokkan barang & akun Zahir'], ['cek', 'Memeriksa proyek & budget']], simpan: [['simpan', 'Menyimpan dokumen RAB'], ['selesai', 'Merapikan daftar RAB']] };
+function imprLoader(jenis, judul) {
+  return `<div class="imp-load" role="status" aria-live="polite">
+    <div class="imp-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="52"/><circle class="val" id="ipArc" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><div class="pct"><b id="ipPct">0%</b><span>${esc(judul)}</span></div></div>
+    <div class="imp-info"><h3 id="ipJudul">${esc(judul)}…</h3><p class="muted" id="ipSub">${esc(IMPR.nama)}</p>
+      <ol class="imp-steps">${IMPR_LANGKAH[jenis].map(([k, l]) => `<li data-st="${k}"><i></i><span>${esc(l)}</span><em></em></li>`).join('')}</ol>
+      <div class="imp-bar"><span id="ipBar"></span></div></div></div>`;
+}
+function imprMaju(pct, sub, aktif, ket) {
+  const p = Math.max(0, Math.min(100, Math.round(pct)));
+  const arc = $('#ipArc'); if (arc) arc.style.strokeDashoffset = String(100 - p); const t = $('#ipPct'); if (t) t.textContent = p + '%'; const b = $('#ipBar'); if (b) b.style.width = p + '%';
+  if (sub != null && $('#ipSub')) $('#ipSub').textContent = sub;
+  if (aktif) { let lewat = true; for (const li of document.querySelectorAll('.imp-steps li')) { if (li.dataset.st === aktif) { lewat = false; li.className = 'on'; if (ket != null) li.querySelector('em').textContent = ket; } else li.className = lewat ? 'done' : ''; } }
+}
+function imprPilih(pesan) {
+  bukaDlg('Impor RAB dari Excel', `<div class="imp-drop" id="ipDrop" tabindex="0" role="button" aria-label="Pilih file Excel atau CSV RAB">
+      <div class="imp-ic">${ik('unduh')}</div><b>Tarik file Excel / CSV ke sini</b><span>atau klik untuk memilih file (.xlsx, .csv) — maks. 100 dokumen, 300 baris per dokumen</span>
+      <input type="file" id="ipFile" accept=".xlsx,.csv,.txt,text/csv" hidden></div>
+    <div class="imp-help"><div><b>Satu file, banyak dokumen RAB.</b> Baris dengan <b>No. RAB</b> sama menjadi satu dokumen; tanpa No. RAB, baris dikelompokkan per <b>Kode Proyek</b> dan nomor dibuat otomatis. Barang & akun jasa dicocokkan ke master Zahir, lalu tiap dokumen diperiksa (proyek terdaftar, baris dobel, batas estimasi biaya) sebelum disimpan.</div>
+      <div class="imp-dl"><a class="btn" href="/api/rabdoc/impor-dok/template" download>${ik('unduh')}Template kosong</a><a class="btn" href="/api/rabdoc/impor-dok/contoh" download>${ik('unduh')}Contoh terisi</a></div></div>
+    <p class="err" id="ipErr">${esc(pesan || '')}</p>`, `<button class="btn ghost" type="button" data-close>Batal</button>`, true);
+  const drop = $('#ipDrop'), inp = $('#ipFile');
+  drop.onclick = () => inp.click(); drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inp.click(); } };
+  inp.onchange = () => inp.files[0] && imprCek(inp.files[0]);
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) imprCek(f); };
+}
+async function imprCek(f) {
+  if (!/\.(xlsx|csv|txt)$/i.test(f.name)) return imprPilih('Format file belum didukung. Pakai .xlsx atau .csv (file .xls lama: simpan ulang sebagai .xlsx).');
+  if (f.size > 20 * 1024 * 1024) return imprPilih('File lebih dari 20 MB.');
+  IMPR.nama = f.name; bukaDlg('Impor RAB dari Excel', imprLoader('cek', 'Memeriksa file'), '', true); imprMaju(2, f.name, 'unggah');
+  try {
+    let n = 1; const akhir = await aliranXhr('/api/rabdoc/impor-dok/cek', f, { 'Content-Type': 'application/octet-stream', 'x-nama-file': encodeURIComponent(f.name) }, o => {
+      if (o.tahap === 'baca') { n = Math.max(1, o.n); imprMaju(15, `${o.n} dokumen · ${o.baris} baris ditemukan`, 'cocok'); }
+      else if (o.tahap === 'cocok') imprMaju(15 + (o.i / n) * 80, `${o.label} (${o.i + 1} dari ${n})`, 'cocok', `${o.i + 1}/${n}`);
+      else if (o.tahap === 'cek') imprMaju(15 + ((o.i + .5) / n) * 80, `${o.label} (${o.i + 1} dari ${n})`, 'cek', `${o.i + 1}/${n}`);
+      else if (o.tahap === 'selesai') imprMaju(100, 'Selesai diperiksa', 'cek', `${n}/${n}`);
+    }, p => imprMaju(p * 12, `Mengunggah ${f.name}`, 'unggah', Math.round(p * 100) + '%'));
+    if (!akhir || akhir.tahap !== 'selesai') throw new Error(akhir?.error || 'Pemeriksaan tidak selesai. Coba lagi.');
+    IMPR.docs = akhir.docs.map((d, i) => ({ ...d, _i: i, _pilih: d.status === 'siap', _buka: false })); IMPR.peringatan = akhir.peringatan || [];
+    setTimeout(imprPratinjau, 350);
+  } catch (e) { imprPilih(e.message); }
+}
+function imprPratinjau() {
+  const D = IMPR.docs, siap = D.filter(d => d.status === 'siap'), galat = D.filter(d => d.status !== 'siap');
+  const pr = D.reduce((s, d) => s + d.peringatan.length, 0) + IMPR.peringatan.length;
+  const isi = () => { const pilih = D.filter(d => d._pilih); return `
+    <div class="imp-sum"><div class="ok"><b>${siap.length}</b><span>dokumen siap</span></div><div class="${galat.length ? 'bad' : ''}"><b>${galat.length}</b><span>tidak bisa disimpan</span></div><div><b>${D.reduce((s, d) => s + d.items.length, 0)}</b><span>baris RAB</span></div><div><b>${esc(rpPendek(siap.reduce((s, d) => s + N(d.total), 0)))}</b><span>nilai siap disimpan</span></div></div>
+    <div class="tbl-wrap imp-tbl"><table class="tbl"><thead><tr><th><input type="checkbox" id="ipAll" aria-label="Pilih semua dokumen siap"${siap.length && siap.every(d => d._pilih) ? ' checked' : ''}></th><th>No. RAB</th><th>Proyek</th><th>Tanggal</th><th class="num">Baris</th><th class="num">Cocok Zahir</th><th class="num">Total</th><th>Status</th><th></th></tr></thead><tbody>
+    ${D.map(d => `<tr class="${d.status !== 'siap' ? 'x' : ''}"><td><input type="checkbox" data-ip="${d._i}"${d._pilih ? ' checked' : ''}${d.status !== 'siap' ? ' disabled' : ''} aria-label="Pilih ${esc(d.rabNo || d.projectCode)}"></td>
+      <td>${d.rabNo ? `<b>${esc(d.rabNo)}</b>` : '<span class="muted">(otomatis)</span>'}</td><td>${esc(d.projectCode)}${d.description ? `<div class="muted small">${esc(d.description)}</div>` : ''}</td><td>${esc(d.date ? tgl(d.date) : 'Hari ini')}</td>
+      <td class="num">${d.items.length}</td><td class="num">${d.cocok}/${d.items.length}</td><td class="num">${esc(rp(d.total))}</td>
+      <td>${d.status === 'siap' ? `<span class="imp-badge ${d.peringatan.length ? 'w' : 'g'}">${d.peringatan.length ? d.peringatan.length + ' catatan' : 'Siap'}</span>` : `<span class="imp-badge r">Tidak bisa disimpan</span><div class="imp-why">${esc(d.pesan)}</div>`}</td>
+      <td><button class="btn small ghost" type="button" data-ipb="${d._i}" aria-expanded="${d._buka}">${d._buka ? 'Tutup' : 'Rincian'}</button></td></tr>
+      ${d._buka ? `<tr class="imp-det"><td></td><td colspan="8">${d.peringatan.length ? `<ul class="imp-notes">${d.peringatan.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}<table class="tbl mini"><thead><tr><th>Jenis</th><th>Kode</th><th>Uraian</th><th>WBS</th><th class="num">Volume</th><th>Satuan</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead><tbody>${d.items.map(it => `<tr><td>${esc(it.type)}</td><td>${esc(it.type === 'Jasa' ? it.accountCode : it.itemCode)}</td><td>${esc(it.material)}</td><td>${esc(it.wbs)}</td><td class="num">${esc(N(it.budgetQty).toLocaleString('id-ID'))}</td><td>${esc(it.unit)}</td><td class="num">${esc(rp(it.unitPrice))}</td><td class="num">${esc(rp(N(it.budgetQty) * N(it.unitPrice)))}</td></tr>`).join('')}</tbody></table></td></tr>` : ''}`).join('')}
+    </tbody></table></div>
+    ${IMPR.peringatan.length ? `<details class="imp-gen"><summary>${IMPR.peringatan.length} catatan saat membaca file</summary><ul class="imp-notes">${IMPR.peringatan.map(p => `<li>${esc(p)}</li>`).join('')}</ul></details>` : ''}
+    <p class="muted small" style="margin:10px 0 0">${esc(IMPR.nama)} · ${pr ? pr + ' catatan perlu dicek, tetapi tidak menghalangi penyimpanan.' : 'Tidak ada catatan.'} Dokumen yang tidak bisa disimpan: perbaiki di file lalu impor ulang.</p>
+    <p class="err" id="ipErr"></p>`; };
+  const kaki = () => { const n = D.filter(d => d._pilih).length; return `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn" type="button" id="ipLain">Pilih file lain</button><button class="btn primary" type="button" id="ipOk"${n ? '' : ' disabled'}>Simpan ${n} dokumen RAB</button>`; };
+  bukaDlg('Pratinjau impor RAB', isi(), kaki(), true);
+  const segar = () => { const y = $('#dlgBody').scrollTop; $('#dlgBody').innerHTML = isi(); $('#dlgFoot').innerHTML = kaki(); $('#dlgBody').scrollTop = y; ikat(); };
+  const ikat = () => { $('#ipLain').onclick = () => imprPilih(); $('#ipOk').onclick = imprSimpan; };
+  $('#dlgBody').onchange = e => { const t = e.target; if (t.id === 'ipAll') { for (const d of D) if (d.status === 'siap') d._pilih = t.checked; segar(); } else if (t.dataset.ip != null) { D[+t.dataset.ip]._pilih = t.checked; segar(); } };
+  $('#dlgBody').onclick = e => { const b = e.target.closest('[data-ipb]'); if (b) { const d = D[+b.dataset.ipb]; d._buka = !d._buka; segar(); } };
+  ikat();
+}
+async function imprSimpan() {
+  const pilih = IMPR.docs.filter(d => d._pilih); if (!pilih.length) return;
+  bukaDlg('Impor RAB dari Excel', imprLoader('simpan', 'Menyimpan') + `<ul class="imp-live" id="ipLive">${pilih.map((d, i) => `<li data-li="${i}"><i></i><span>${esc(d.rabNo || d.projectCode + ' (nomor otomatis)')}</span><em>Menunggu</em></li>`).join('')}</ul>`, '', true);
+  $('#dlgBody').onchange = null; $('#dlgBody').onclick = null; imprMaju(3, `${pilih.length} dokumen`, 'simpan');
+  const n = pilih.length, li = i => document.querySelector(`[data-li="${i}"]`);
+  try {
+    const akhir = await aliranXhr('/api/rabdoc/impor-dok/simpan', JSON.stringify({ docs: pilih.map(({ _i, _pilih, _buka, cocok, total, status, pesan, peringatan, baris, ...d }) => d) }), { 'Content-Type': 'application/json' }, o => {
+      if (o.tahap === 'simpan') { imprMaju(3 + (o.i / n) * 92, `${o.label} (${o.i + 1} dari ${n})`, 'simpan', `${o.i + 1}/${n}`); const l = li(o.i); if (l) { l.className = 'on'; l.querySelector('em').textContent = 'Menyimpan…'; l.scrollIntoView({ block: 'nearest' }); } }
+      else if (o.tahap === 'hasil') { const l = li(o.i); if (l) { l.className = o.ok ? 'done' : 'bad'; l.querySelector('em').textContent = o.ok ? o.kode : o.pesan; } imprMaju(3 + ((o.i + 1) / n) * 92); }
+      else if (o.tahap === 'selesai') imprMaju(100, 'Selesai', 'selesai');
+    });
+    if (!akhir || akhir.tahap !== 'selesai') throw new Error('Penyimpanan terputus. Periksa daftar RAB sebelum mengimpor ulang.');
+    await new Promise(r => setTimeout(r, 300));
+    const okL = akhir.hasil.filter(h => h.ok), galL = akhir.hasil.filter(h => !h.ok);
+    bukaDlg('Impor RAB selesai', `<div class="imp-done"><div class="imp-check ${galL.length && !okL.length ? 'bad' : ''}">${galL.length && !okL.length ? '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'}</div>
+      <h3>${okL.length} dokumen RAB tersimpan${galL.length ? `, ${galL.length} gagal` : ''}</h3><p class="muted">${esc(IMPR.nama)}</p></div>
+      ${okL.length ? `<div class="imp-codes">${okL.map(h => `<button class="chip" type="button" data-r="bukaRab" data-k="${esc(h.kode)}">${esc(h.kode)}</button>`).join('')}</div>` : ''}
+      ${galL.length ? `<ul class="imp-notes bad">${galL.map(h => `<li><b>${esc(h.label)}</b>: ${esc(h.pesan)}</li>`).join('')}</ul>` : ''}`,
+    `<button class="btn primary" type="button" data-close>Tutup</button>`);
+    $('#dlgBody').onclick = e => { const b = e.target.closest('[data-r="bukaRab"]'); if (b) { tutupDlg(); location.hash = '#/rab/' + encodeURIComponent(b.dataset.k); } };
+    toast(`${okL.length} dokumen RAB diimpor${galL.length ? `, ${galL.length} gagal` : ''}.`, galL.length ? 'warn' : 'sukses');
+    await segarkan();
+  } catch (e) { toast(e.message, 'galat'); imprPratinjau(); }
+}

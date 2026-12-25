@@ -69,6 +69,33 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.deepStrictEqual([x.items[0].material, x.items[0].budgetQty, x.items[0].itemCode], ['Pasir Beton', 4, 'PSR-BTN']);
   });
 
+  it('impor banyak dokumen RAB sekaligus (pratinjau lalu simpan)', async () => {
+    const baca = buf => String(buf).trim().split('\n').map(l => JSON.parse(l));
+    const tpl = await A.api('/api/rabdoc/impor-dok/template'); assert.ok(Buffer.isBuffer(tpl) && tpl.length > 1000);
+    const contoh = await A.api('/api/rabdoc/impor-dok/contoh'); const cc = String((await A.api('/api/rabdoc/impor-dok/cek', { raw: true, body: contoh, headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'contoh.xlsx' } }))).trim().split('\n').map(l => JSON.parse(l)).at(-1);
+    assert.strictEqual(cc.docs.length, 2); assert.ok(cc.docs.every(d => d.projectCode === PRJ), 'contoh memakai proyek data ini'); assert.strictEqual(cc.docs.find(d => d.rabNo === 'RAB-CONTOH-01').items.length, 4);
+    const xl = require('./xlsx-uji').buatXlsx([['No. RAB', 'Kode Proyek', 'Tanggal', 'Keterangan', 'Jenis', 'Kode Barang', 'Kode Akun', 'Uraian', 'WBS', 'Volume', 'Satuan', 'Harga Satuan'],
+      ['RAB-IMP-01', PRJ, '25/12/2026', 'Impor uji', 'Barang', '', '', 'Pasir Beton', '', 2, 'M3', 250000],
+      ['', '', '', '', '', '', '', 'FINISHING', '', '', '', ''],
+      ['RAB-IMP-01', PRJ, '', '', 'Barang', '', '', 'Keramik 40x40 impor', '', 10, 'Dus', 90000],
+      ['', 'PRJ-TIDAK-ADA', '2026-12-25', 'Proyek salah', 'Barang', '', '', 'Batu bata', '', 100, 'Bh', 900]]);
+    const cek = baca(await A.api('/api/rabdoc/impor-dok/cek', { raw: true, body: xl, headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'impor.xlsx' } }));
+    assert.deepStrictEqual(cek.map(o => o.tahap).filter((t, i, a) => a.indexOf(t) === i), ['baca', 'cocok', 'cek', 'selesai']);
+    const docs = cek.at(-1).docs; assert.strictEqual(docs.length, 2);
+    const d1 = docs.find(d => d.rabNo === 'RAB-IMP-01'), d2 = docs.find(d => d.projectCode === 'PRJ-TIDAK-ADA');
+    assert.strictEqual(d1.status, 'siap', d1.pesan); assert.strictEqual(d1.items.length, 2); assert.strictEqual(d1.items[1].wbs, 'FINISHING'); assert.strictEqual(d1.date, '2026-12-25'); assert.strictEqual(d1.items[0].itemCode, 'PSR-BTN');
+    assert.strictEqual(d2.status, 'galat'); assert.match(d2.pesan, /proyek/i);
+    assert.ok(!(await A.api('/api/rabdoc')).some(d => d.kode === 'RAB-IMP-01'), 'pratinjau tidak menyimpan apa pun');
+    const sim = baca(await A.api('/api/rabdoc/impor-dok/simpan', { body: { docs: [d1, d2] } }));
+    const akhir = sim.at(-1); assert.strictEqual(akhir.tahap, 'selesai'); assert.strictEqual(akhir.ok, 1); assert.strictEqual(akhir.gagal, 1);
+    assert.strictEqual(akhir.hasil[0].kode, 'RAB-IMP-01');
+    const isi = await A.api('/api/rabdoc/RAB-IMP-01'); assert.strictEqual(isi.items.length, 2); assert.strictEqual(isi.projectCode, PRJ);
+    // impor ulang file yang sama → nomor sudah dipakai / baris dobel, ditandai di pratinjau
+    const ulang = baca(await A.api('/api/rabdoc/impor-dok/cek', { raw: true, body: xl, headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'impor.xlsx' } })).at(-1).docs.find(d => d.rabNo === 'RAB-IMP-01');
+    assert.strictEqual(ulang.status, 'galat');
+    await A.api('/api/rabdoc/RAB-IMP-01', { method: 'DELETE' });   // bersihkan supaya uji berikutnya memakai RAB awal proyek
+  });
+
   const setuju = async ref => { const a = (await A.api('/api/m/approval')).find(x => x.referenceId === ref && x.status === 'Menunggu'); assert.ok(a, 'pengajuan ' + ref); return A.api(`/api/approval/${a.id}/putus`, { body: { setuju: true } }); };
 
   it('Variation Order mengubah nilai kontrak & estimasi biaya setelah disetujui', async () => {

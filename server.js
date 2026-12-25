@@ -1117,6 +1117,121 @@ app.post('/api/rabdoc/impor', express.raw({ type: 'application/octet-stream', li
   }
   res.json({ ...hasil, cocok });
 }));
+// ---- impor banyak dokumen RAB sekaligus (halaman RAB) ----
+// Jawaban berupa aliran NDJSON (satu objek JSON per baris) supaya browser bisa menampilkan kemajuan per dokumen.
+function aliran(res) {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('X-Format', 'ndjson'); res.setHeader('Cache-Control', 'no-cache, no-transform'); res.setHeader('X-Accel-Buffering', 'no');
+  return o => { res.write(JSON.stringify(o) + '\n'); if (typeof res.flush === 'function') res.flush(); };
+}
+async function cocokkanBarisRab(items, peringatan, label) {
+  let cocok = 0;
+  for (const it of items) {
+    if (it.type === 'Jasa') { const a = it.accountCode ? await cocokMaster('akun', [it.accountCode]) : null; if (a) { it.accountName = a.nama; it.zahirAccountId = a.zid; cocok++; } else peringatan.push(`${label}: akun jasa "${it.accountCode || '-'}" untuk "${it.material}" tidak cocok dengan akun Zahir.`); continue; }
+    const b = await cocokMaster('barang', [it.itemCode, it.material]);
+    if (b) { it.itemCode = b.kode; it.zahirProductId = b.zid; if (!it.unit) it.unit = b.data.unit || ''; if (!it.unitPrice && b.data.harga) it.unitPrice = b.data.harga; cocok++; }
+    else peringatan.push(`${label}: "${it.material}" tidak cocok dengan barang Zahir (kode/nama). Tetap diimpor; samakan namanya dengan barang Zahir agar bisa dikirim di PO.`);
+    if (!it.unit) it.unit = 'Pcs';
+  }
+  return cocok;
+}
+app.get('/api/rabdoc/impor-dok/template', wrap(async (req, res) => {
+  await cekAkses(req, 'rab', 'tambah');
+  const prj = (await L.daftar('project').catch(() => [])).slice(0, 200);
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Impor RAB');
+  const H = ['No. RAB', 'Kode Proyek', 'Tanggal', 'Keterangan', 'Jenis', 'Kode Barang', 'Kode Akun', 'Uraian', 'WBS', 'Volume', 'Satuan', 'Harga Satuan'];
+  ws.addRow(H); ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1B74B5' } };
+  const p1 = prj[0]?.projectCode || 'PRJ-001', p2 = prj[1]?.projectCode || p1;
+  for (const r of [['RAB-IMP-001', p1, hariIniStr(), 'RAB pekerjaan struktur', 'Barang', '', '', 'Semen Portland 50kg', 'Struktur', 120, 'Sak', 65000],
+    ['RAB-IMP-001', p1, '', '', 'Barang', '', '', 'Besi beton 10mm', 'Struktur', 300, 'Batang', 82000],
+    ['RAB-IMP-001', p1, '', '', 'Jasa', '', '6101', 'Upah tukang', 'Struktur', 40, 'Hari', 150000],
+    ['', p2, hariIniStr(), 'RAB arsitektur', 'Barang', '', '', 'Cat tembok 25kg', 'Arsitektur', 12, 'Pail', 1250000]]) ws.addRow(r);
+  ws.columns = [14, 14, 12, 26, 9, 14, 12, 32, 16, 10, 10, 14].map(width => ({ width }));
+  const pt = wb.addWorksheet('Petunjuk'); pt.columns = [{ width: 110 }];
+  for (const t of ['Cara impor RAB', '• Satu baris = satu baris RAB (barang atau jasa). Baris dengan No. RAB yang sama digabung menjadi satu dokumen RAB.',
+    '• No. RAB boleh dikosongkan: nomor dibuat otomatis, dan baris dikelompokkan per Kode Proyek + Tanggal + Keterangan.',
+    '• Kode Proyek wajib dan harus sudah terdaftar di Dynamic CMS (lihat sheet "Daftar Proyek").',
+    '• Jenis: Barang atau Jasa. Barang dicocokkan ke barang Zahir lewat Kode Barang lalu nama; Jasa memakai Kode Akun Zahir.',
+    '• Volume wajib > 0. Baris tanpa volume dipakai sebagai judul kelompok (WBS) untuk baris di bawahnya.',
+    '• Tanggal: 25/12/2026 atau 2026-12-25. Harga boleh ditulis 1.250.000 atau 1250000.',
+    '• Total RAB per proyek tidak boleh melebihi estimasi biaya proyek; dokumen yang melanggar ditandai di pratinjau dan tidak disimpan.']) pt.addRow([t]);
+  pt.getRow(1).font = { bold: true, size: 13 };
+  const dp = wb.addWorksheet('Daftar Proyek'); dp.addRow(['Kode Proyek', 'Nama Proyek', 'Pelanggan', 'Status']); dp.getRow(1).font = { bold: true };
+  for (const p of prj) dp.addRow([p.projectCode, p.projectName || '', p.customer || '', p.status || '']);
+  dp.columns = [{ width: 16 }, { width: 40 }, { width: 30 }, { width: 14 }];
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="template-impor-rab.xlsx"');
+  res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+}));
+// contoh terisi: memakai proyek, barang & akun yang sudah ada di data ini, jadi bisa langsung dicoba diimpor
+app.get('/api/rabdoc/impor-dok/contoh', wrap(async (req, res) => {
+  await cekAkses(req, 'rab', 'tambah');
+  const prj = (await L.daftar('project').catch(() => [])).filter(p => p.projectCode);
+  const brg = (await repo.listMaster(db, 'barang').catch(() => [])).filter(b => b.nama);
+  const akun = (await repo.listMaster(db, 'akun').catch(() => [])).filter(a => a.kode && !a.data?.induk);
+  const p1 = prj[0]?.projectCode || 'PRJ-001', p2 = prj[1]?.projectCode || p1, t = hariIniStr();
+  const b = i => brg[i % Math.max(1, brg.length)] || null, a0 = akun.find(a => /upah|tenaga|jasa|beban/i.test(a.nama)) || akun[0] || null;
+  const B = (no, p, ket, i, wbs, vol, harga) => { const x = b(i); return [no, p, ket ? t : '', ket, 'Barang', x?.kode || '', '', x?.nama || ['Semen Portland 50kg', 'Besi beton 10mm', 'Pasir beton', 'Keramik 40x40'][i % 4], wbs, vol, x?.data?.unit || 'Pcs', x?.data?.harga > 0 ? Number(x.data.harga) : harga]; };
+  const rows = [
+    B('RAB-CONTOH-01', p1, 'Contoh RAB pekerjaan struktur', 0, 'Struktur', 100, 65000),
+    B('RAB-CONTOH-01', p1, '', 1, 'Struktur', 50, 82000),
+    ['RAB-CONTOH-01', p1, '', '', 'Jasa', '', a0?.kode || '6101', 'Upah tukang', 'Struktur', 20, 'Hari', 150000],
+    ['', '', '', '', '', '', '', 'FINISHING', '', '', '', ''],
+    B('RAB-CONTOH-01', p1, '', 2, '', 10, 250000),
+    B('', p2, 'Contoh RAB tanpa nomor (nomor dibuat otomatis)', 3, 'Arsitektur', 25, 90000),
+  ];
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Impor RAB');
+  ws.addRow(['No. RAB', 'Kode Proyek', 'Tanggal', 'Keterangan', 'Jenis', 'Kode Barang', 'Kode Akun', 'Uraian', 'WBS', 'Volume', 'Satuan', 'Harga Satuan']);
+  ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1B74B5' } };
+  for (const r of rows) ws.addRow(r);
+  ws.getRow(5).font = { bold: true, italic: true };
+  ws.columns = [16, 14, 12, 40, 9, 14, 12, 32, 16, 10, 10, 14].map(width => ({ width }));
+  const pt = wb.addWorksheet('Keterangan contoh'); pt.columns = [{ width: 110 }];
+  for (const x of ['Contoh ini memakai proyek, barang dan akun dari data Anda, jadi bisa langsung diimpor untuk dicoba.',
+    '• Baris 2–6 memakai No. RAB yang sama → menjadi satu dokumen RAB-CONTOH-01 (4 baris).',
+    '• Baris "FINISHING" tanpa volume = judul kelompok: baris di bawahnya mendapat WBS "FINISHING".',
+    '• Baris terakhir tanpa No. RAB → dokumen sendiri dengan nomor otomatis.',
+    `• Bila No. RAB-CONTOH-01 sudah dipakai, ganti nomornya sebelum diimpor ulang.`]) pt.addRow([x]);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="contoh-impor-rab.xlsx"');
+  res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+}));
+const hariIniStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// langkah 1: baca file → cocokkan ke master Zahir → uji simpan tiap dokumen (dibatalkan) → pratinjau
+app.post('/api/rabdoc/impor-dok/cek', express.raw({ type: 'application/octet-stream', limit: '20mb' }), wrap(async (req, res) => {
+  await cekAkses(req, 'rab', 'tambah');
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw bad('File kosong.');
+  const IMP = require('./impor'); const hasil = IMP.dokumenRab(IMP.bacaTabel(req.body, decodeURIComponent(String(req.get('x-nama-file') || ''))));
+  const kirim = aliran(res), n = hasil.docs.length, u = siapa(req);
+  kirim({ tahap: 'baca', n, baris: hasil.docs.reduce((s, d) => s + d.items.length, 0) });
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const d = hasil.docs[i], label = d.rabNo || `${d.projectCode} #${i + 1}`, pr = [];
+    kirim({ tahap: 'cocok', i, n, label });
+    const cocok = await cocokkanBarisRab(d.items, pr, label);
+    kirim({ tahap: 'cek', i, n, label });
+    let status = 'siap', pesan = '', total = d.items.reduce((s, it) => s + N(it.budgetQty) * N(it.unitPrice), 0);
+    try { const r = await L.simpanRabDoc({ ...d, rabNo: d.rabNo || undefined }, u, null, { uji: true }); total = r.total; }
+    catch (e) { status = 'galat'; pesan = e.status && e.status < 500 ? e.message : 'Gagal diperiksa: ' + e.message; }
+    out.push({ ...d, cocok, total, status, pesan, peringatan: pr });
+  }
+  kirim({ tahap: 'selesai', docs: out, peringatan: hasil.peringatan.slice(0, 50) });
+  res.end();
+}));
+// langkah 2: simpan dokumen yang dipilih satu per satu (dokumen yang gagal tidak menghentikan yang lain)
+app.post('/api/rabdoc/impor-dok/simpan', wrap(async (req, res) => {
+  await cekAkses(req, 'rab', 'tambah');
+  const docs = Array.isArray(req.body?.docs) ? req.body.docs.slice(0, 100) : []; if (!docs.length) throw bad('Tidak ada dokumen RAB yang dipilih.');
+  const kirim = aliran(res), u = siapa(req), hasil = [];
+  for (let i = 0; i < docs.length; i++) {
+    const d = docs[i], label = d.rabNo || `${d.projectCode} #${i + 1}`;
+    kirim({ tahap: 'simpan', i, n: docs.length, label });
+    try { const r = await L.simpanRabDoc({ projectCode: d.projectCode, date: d.date, description: d.description, rabNo: d.rabNo || undefined, items: Array.isArray(d.items) ? d.items.slice(0, 300) : [] }, u, null, { impor: true }); hasil.push({ label, ok: true, kode: r.kode }); }
+    catch (e) { hasil.push({ label, ok: false, pesan: e.status && e.status < 500 ? e.message : 'Gagal disimpan: ' + e.message }); }
+    kirim({ tahap: 'hasil', i, n: docs.length, ...hasil[hasil.length - 1] });
+  }
+  kirim({ tahap: 'selesai', ok: hasil.filter(h => h.ok).length, gagal: hasil.filter(h => !h.ok).length, hasil });
+  res.end();
+}));
 // ---- termin: status manual & kirim ke Zahir sebagai faktur penjualan ----
 app.post('/api/termin/:id/status', wrap(async (req, res) => { await cekAkses(req, 'termin', 'proses'); res.json(await F.statusTermin(req.params.id, String(req.body?.status || ''), siapa(req))); }));
 // BELUM TERVERIFIKASI: endpoint & bentuk body faktur penjualan Zahir. Dicoba /api/v2/sales_invoices; satu baris akun pendapatan senilai DPP.

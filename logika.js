@@ -834,7 +834,8 @@ async function rabDoc(kode) {
     return { ...d, rabNo: d.kode, items };
   } finally { c.release(); }
 }
-async function simpanRabDoc(body, user, kode) {
+// opt.uji: jalankan semua pemeriksaan (proyek, baris, dobel, budget) lalu dibatalkan — dipakai pratinjau impor RAB
+async function simpanRabDoc(body, user, kode, opt = {}) {
   const c = await db.connect();
   try {
     await c.query('BEGIN'); const set = await pengaturan(c);
@@ -869,7 +870,8 @@ async function simpanRabDoc(body, user, kode) {
     }
     // kunci nilai: total semua RAB proyek tidak boleh melebihi estimasi biaya proyek
     { const all = await ambilModul(c, ['project', 'rab', 'procurement'], projectCode); const r = ringkasBudget(all, projectCode); if (r.budget > 0 && r.rab > r.budget + 0.5) throw bad(`Total RAB proyek ${projectCode} menjadi ${rpS(r.rab)}, melebihi estimasi biaya proyek ${rpS(r.budget)} (lebih ${rpS(r.rab - r.budget)}). Kurangi RAB atau naikkan estimasi biaya di data proyek.`); }
-    await catat(c, user.nama, kode ? 'ubah RAB' : 'buat RAB', 'rab', doc.kode, `${items.length} baris`);
+    if (opt.uji) { await c.query('ROLLBACK'); return { kode: doc.kode, uji: true, baris: items.length, total: items.reduce((s, i) => s + N(i.budgetQty) * N(i.unitPrice), 0) }; }
+    await catat(c, user.nama, kode ? 'ubah RAB' : (opt.impor ? 'impor RAB' : 'buat RAB'), 'rab', doc.kode, `${items.length} baris`);
     await c.query('COMMIT'); return { kode: doc.kode, pesan: kode ? 'RAB diperbarui.' : `RAB ${doc.kode} disimpan.` };
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
