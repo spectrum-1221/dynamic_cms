@@ -196,7 +196,7 @@ async function denganZahir(fn) {
 
 /* ---------- dialog ---------- */
 const dlg = $('#dlg');
-function bukaDlg(judul, isi, kaki = '', lebar = false) { dlg.classList.remove('dlg-k'); $('#dlgTitle').textContent = judul; $('#dlgBody').innerHTML = isi; $('#dlgFoot').innerHTML = kaki; dlg.classList.toggle('wide', !!lebar); if (!dlg.open) dlg.showModal(); }
+function bukaDlg(judul, isi, kaki = '', lebar = false) { dlg.classList.remove('dlg-k', 'dlg-jj'); $('#dlgTitle').textContent = judul; $('#dlgBody').innerHTML = isi; $('#dlgFoot').innerHTML = kaki; dlg.classList.toggle('wide', !!lebar); if (!dlg.open) dlg.showModal(); }
 const tutupDlg = () => { if (dlg.open) dlg.close(); };
 dlg.addEventListener('click', e => { if (e.target.closest('[data-close]')) tutupDlg(); });
 function ask(teks, yaLabel = 'Lanjutkan') {
@@ -504,7 +504,7 @@ async function pgModul(m) {
         ${m === 'rab' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Dokumen RAB</button><button type="button" data-tab="baris" class="${TAB.tab === 'baris' ? 'on' : ''}">Kontrol budget per baris</button></div>` : ''}
         ${m === 'subkon' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">SPK</button><button type="button" data-tab="opname" class="${TAB.tab === 'opname' ? 'on' : ''}">Opname</button></div>` : ''}
         ${m === 'progress' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Catatan progress</button><button type="button" data-tab="kurva" class="${TAB.tab === 'kurva' ? 'on' : ''}">Kurva S</button></div>` : ''}
-        ${m === 'inventory' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Saldo stok</button><button type="button" data-tab="gerak" class="${TAB.tab === 'gerak' ? 'on' : ''}">Riwayat pergerakan</button></div>` : ''}
+        ${m === 'inventory' ? `` : ''}
         <div class="tools"><input type="search" id="fq" placeholder="Cari di ${esc(def.title)}…" value="${esc(S.q)}">
           ${m === 'inventory' && TAB.tab !== 'gerak' ? `<select id="fg" aria-label="Filter gudang"><option value="">All warehouse</option>${[...new Set(invZahir(S.rows.inventory || []).map(r => r.warehouse).filter(Boolean))].sort().map(g => `<option${TAB.filterG === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
           ${pakaiProyek ? `<select id="fp"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${TAB.filterP === p.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>` : ''}
@@ -2137,42 +2137,57 @@ function pilihLacak() {
 }
 async function dlgJejak(material, kode, proyek = '') {
   JJ.jenis = ''; JJ.proyek = proyek;
-  bukaDlg('Lacak barang', `<div class="jj-muat"><span class="spin"></span>Mengumpulkan transaksi ${esc(material || kode)}…</div>`, '', true);
+  bukaDlg('Lacak barang', `<div class="jj-muat"><span class="spin"></span>Mengumpulkan transaksi ${esc(material || kode)}…</div>`, '', true); dlg.classList.add('dlg-jj');
   try {
     JJ.data = await api(`/api/stok/jejak?material=${encodeURIComponent(material || '')}&kode=${encodeURIComponent(kode || '')}&proyek=${encodeURIComponent(proyek)}`);
   } catch (e) { $('#dlgBody').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   gambarJejak();
 }
+const JJ_TAHAP = [['RAB', 'Anggaran RAB', 'rab'], ['PR', 'Diminta (PR)', 'procurement'], ['PO', 'Sudah PO', 'po'], ['Penerimaan', 'Diterima', 'inventory'], ['Pemakaian', 'Dipakai proyek', 'site']];
 function gambarJejak() {
   const d = JJ.data, k = d.ringkas, sat = esc(k.satuan || '');
   const proyekAda = [...new Set(d.baris.map(x => x.proyek).filter(Boolean))].sort();
   const pct = (a, b) => b > 0 ? Math.min(100, Math.round(a / b * 100)) : 0;
-  const tahap = [
-    ['RAB', 'Anggaran', k.rab, ''],
-    ['PR', 'Diminta (PR)', k.pr, k.rab ? `${pct(k.pr, k.rab)}% dari RAB` : ''],
-    ['PO', 'Sudah PO', k.po, k.pr ? `${jq(k.po)} dari ${jq(k.pr)} PR` : ''],
-    ['Penerimaan', 'Diterima', k.diterima, k.po ? `${pct(k.diterima, k.po)}% dari PO` : ''],
-    ['Pemakaian', 'Dipakai proyek', k.dipakai, ''],
-  ];
+  const nilai = { RAB: k.rab, PR: k.pr, PO: k.po, Penerimaan: k.diterima, Pemakaian: k.dipakai };
+  const dasar = { RAB: [k.rab, k.rab, ''], PR: [k.pr, k.rab, 'dari RAB'], PO: [k.po, k.pr, 'dari PR'], Penerimaan: [k.diterima, k.po, 'dari PO'], Pemakaian: [k.dipakai, k.diterima, 'dari diterima'] };
   const cnt = j => d.baris.filter(x => x.jenis === j).length;
   const baris = d.baris.filter(x => !JJ.jenis || x.jenis === JJ.jenis);
   const sisa = [];
-  if (k.prBelumPo > 0) sisa.push(`<span><b>${jq(k.prBelumPo)} ${sat}</b> masih di PR, belum dibuat PO</span>`);
-  if (k.poBelumDiterima > 0) sisa.push(`<span><b>${jq(k.poBelumDiterima)} ${sat}</b> sudah PO, belum diterima</span>`);
-  if (k.rab > 0 && k.pr < k.rab) sisa.push(`<span><b>${jq(k.rab - k.pr)} ${sat}</b> anggaran RAB belum diminta</span>`);
-  if (k.rab > 0 && k.pr > k.rab) sisa.push(`<span class="jj-lebih">PR melebihi RAB ${jq(k.pr - k.rab)} ${sat}</span>`);
+  if (k.rab > 0 && k.pr > k.rab) sisa.push(['merah', `PR melebihi RAB <b>${jq(k.pr - k.rab)} ${sat}</b>`]);
+  if (k.prBelumPo > 0) sisa.push(['kuning', `<b>${jq(k.prBelumPo)} ${sat}</b> masih di PR, belum dibuat PO`]);
+  if (k.poBelumDiterima > 0) sisa.push(['biru', `<b>${jq(k.poBelumDiterima)} ${sat}</b> sudah PO, menunggu diterima`]);
+  if (k.rab > 0 && k.pr < k.rab) sisa.push(['abu', `<b>${jq(k.rab - k.pr)} ${sat}</b> anggaran belum diminta`]);
+  // kelompokkan per tanggal untuk linimasa
+  const grup = []; for (const x of baris) { const g = grup[grup.length - 1]; if (g && g.t === x.tanggal) g.isi.push(x); else grup.push({ t: x.tanggal, isi: [x] }); }
+  const ikJ = j => ik((JJ_TAHAP.find(t => t[0] === j) || [])[2] || 'stok');
   $('#dlgTitle').textContent = 'Lacak barang';
-  $('#dlgBody').innerHTML = `
-    <div class="jj-kepala"><div><h3>${esc(d.material || d.kode)}</h3>${d.kode ? `<span class="muted small">${esc(d.kode)}</span>` : ''}</div>
-      <select id="jjProyek" aria-label="Filter proyek"><option value="">Semua proyek</option>${proyekAda.concat(JJ.proyek && !proyekAda.includes(JJ.proyek) ? [JJ.proyek] : []).map(p => `<option value="${esc(p)}"${p === JJ.proyek ? ' selected' : ''}>${esc(p)}${namaProyek(p) ? ' — ' + esc(namaProyek(p)) : ''}</option>`).join('')}</select></div>
-    <ol class="jj-alur">${tahap.map(([j, l, v, sub]) => `<li class="jj-${j.toLowerCase()}${JJ.jenis === j ? ' on' : ''}" data-jj="${j}" tabindex="0" role="button" aria-pressed="${JJ.jenis === j}"><span class="jj-l">${l}</span><b>${jq(v)}</b><span class="jj-s">${sat}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</li>`).join('')}
-      <li class="jj-stok"><span class="jj-l">Stok sekarang</span><b>${jq(k.stok)}</b><span class="jj-s">${sat}</span>${k.gudang.length ? `<small>${k.gudang.slice(0, 3).map(g => `${esc(g.gudang || '-')}: ${jq(g.qty)}`).join(' · ')}${k.gudang.length > 3 ? ' …' : ''}</small>` : ''}</li></ol>
-    ${sisa.length ? `<div class="jj-sisa">${sisa.join('<span class="jj-sep"></span>')}</div>` : ''}
-    <div class="tabs jj-tabs"><button type="button" data-jj="" class="${JJ.jenis ? '' : 'on'}">Semua <small>${d.baris.length}</small></button>${['RAB', 'PR', 'PO', 'Penerimaan', 'Pemakaian'].map(j => `<button type="button" data-jj="${j}" class="${JJ.jenis === j ? 'on' : ''}">${j} <small>${cnt(j)}</small></button>`).join('')}</div>
-    ${baris.length ? `<div class="tbl-wrap jj-tbl"><table><thead><tr><th>Tanggal</th><th>Transaksi</th><th>Nomor</th><th>Proyek</th><th class="num">Qty</th><th>Status / keterangan</th></tr></thead><tbody>
-      ${baris.map(x => `<tr class="${x.mati ? 'jj-mati' : ''}"><td>${x.tanggal ? tgl(x.tanggal) : '-'}</td><td><span class="jj-tag jj-${x.jenis.toLowerCase()}">${esc(x.jenis)}</span></td><td><b>${esc(x.nomor || '')}</b></td><td>${esc(x.proyek || '')}${x.gudang ? `<span class="sub">${esc(x.gudang)}</span>` : ''}</td><td class="num">${jq(x.qty)} <span class="muted">${esc(x.satuan || '')}</span></td><td>${x.status ? pill(x.status) : ''}${x.ket ? `<span class="sub">${esc(x.ket)}</span>` : ''}</td></tr>`).join('')}
-    </tbody></table></div>` : `<p class="muted jj-kosong">${d.baris.length ? 'Tidak ada transaksi jenis ini.' : 'Barang ini belum muncul di RAB, PR, PO, penerimaan maupun pemakaian.'}</p>`}`;
-  $('#dlgBody').querySelectorAll('[data-jj]').forEach(b => { const f = () => { JJ.jenis = JJ.jenis === b.dataset.jj && b.tagName === 'LI' ? '' : b.dataset.jj; gambarJejak(); }; b.onclick = f; b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f(); } }; });
+  $('#dlgBody').innerHTML = `<div class="jj">
+    <header class="jj-kepala">
+      <div class="jj-id"><span class="jj-ikon">${ik('inventory')}</span><div><h3>${esc(d.material || d.kode)}</h3>
+        <div class="jj-meta">${d.kode ? `<span class="jj-kode">${esc(d.kode)}</span>` : ''}<span>${d.baris.length} transaksi</span>${proyekAda.length ? `<span>${proyekAda.length} proyek</span>` : ''}</div></div></div>
+      <label class="jj-filter"><select id="jjProyek" aria-label="Filter proyek"><option value="">Semua proyek</option>${proyekAda.concat(JJ.proyek && !proyekAda.includes(JJ.proyek) ? [JJ.proyek] : []).map(p => `<option value="${esc(p)}"${p === JJ.proyek ? ' selected' : ''}>${esc(p)}${namaProyek(p) ? ' — ' + esc(namaProyek(p)) : ''}</option>`).join('')}</select></label>
+    </header>
+    <div class="jj-atas">
+      <ol class="jj-alur" aria-label="Alur barang">${JJ_TAHAP.map(([j, l]) => { const [a, b, ket] = dasar[j], p = j === 'RAB' ? (k.rab > 0 ? 100 : 0) : pct(a, b), aktif = N(nilai[j]) > 0;
+        return `<li class="jj-t jj-${j.toLowerCase()}${aktif ? ' isi' : ''}${JJ.jenis === j ? ' on' : ''}" data-jj="${j}" tabindex="0" role="button" aria-pressed="${JJ.jenis === j}">
+          <span class="jj-dot">${ik((JJ_TAHAP.find(t => t[0] === j))[2])}</span>
+          <span class="jj-l">${l}</span><span class="jj-v"><b>${jq(nilai[j])}</b> ${sat}</span>
+          <span class="jj-bar"><i style="width:${p}%"></i></span><span class="jj-p">${ket && b > 0 ? `${p}% ${ket}` : j === 'RAB' ? (k.rab > 0 ? 'batas anggaran' : 'tidak ada di RAB') : '&nbsp;'}</span></li>`; }).join('')}</ol>
+      <aside class="jj-stok"><span class="jj-l">Stok sekarang</span><span class="jj-v"><b>${jq(k.stok)}</b> ${sat}</span>
+        ${k.gudang.length ? `<ul>${k.gudang.slice(0, 4).map(g => `<li><span>${esc(g.gudang || '-')}</span><b>${jq(g.qty)}</b></li>`).join('')}${k.gudang.length > 4 ? `<li class="muted">+${k.gudang.length - 4} gudang lain</li>` : ''}</ul>` : '<p class="muted small">Belum ada di gudang mana pun</p>'}</aside>
+    </div>
+    ${sisa.length ? `<div class="jj-sisa">${sisa.map(([w, t]) => `<span class="jj-chip ${w}">${t}</span>`).join('')}</div>` : (d.baris.length ? `<div class="jj-sisa"><span class="jj-chip hijau">${ik('sukses')}Semua permintaan sudah PO dan diterima</span></div>` : '')}
+    <div class="jj-seg" role="tablist"><button type="button" role="tab" data-jj="" class="${JJ.jenis ? '' : 'on'}">Semua<small>${d.baris.length}</small></button>${JJ_TAHAP.map(([j]) => `<button type="button" role="tab" data-jj="${j}" class="${JJ.jenis === j ? 'on' : ''}"${cnt(j) ? '' : ' disabled'}>${j}<small>${cnt(j)}</small></button>`).join('')}</div>
+    ${grup.length ? `<div class="jj-lini">${grup.map(g => `<section><h4>${g.t ? tgl(g.t) : 'Tanpa tanggal'}</h4>${g.isi.map(x => `
+      <article class="jj-item jj-${x.jenis.toLowerCase()}${x.mati ? ' mati' : ''}">
+        <span class="jj-dot kecil">${ikJ(x.jenis)}</span>
+        <div class="jj-isi"><div class="jj-baris1"><span class="jj-jenis">${esc(x.jenis)}</span><b class="jj-no">${esc(x.nomor || '')}</b>${x.status ? pill(x.status) : ''}</div>
+          <div class="jj-baris2">${[x.proyek ? esc(x.proyek) + (namaProyek(x.proyek) ? ' · ' + esc(namaProyek(x.proyek)) : '') : '', x.gudang ? esc(x.gudang) : '', x.ket ? esc(x.ket) : ''].filter(Boolean).map(t => `<span>${t}</span>`).join('')}</div></div>
+        <div class="jj-qty"><b>${jq(x.qty)}</b><span>${esc(x.satuan || '')}</span></div>
+      </article>`).join('')}</section>`).join('')}</div>`
+    : `<div class="jj-kosong">${ik('cari')}<p>${d.baris.length ? 'Tidak ada transaksi jenis ini.' : 'Barang ini belum muncul di RAB, PR, PO, penerimaan maupun pemakaian.'}</p></div>`}
+  </div>`;
+  $('#dlgBody').querySelectorAll('[data-jj]').forEach(b => { const f = () => { if (b.disabled) return; JJ.jenis = JJ.jenis === b.dataset.jj && b.tagName === 'LI' ? '' : b.dataset.jj; gambarJejak(); }; b.onclick = f; b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f(); } }; });
   $('#jjProyek').onchange = e => dlgJejak(d.material, d.kode, e.target.value);
 }
 
