@@ -141,19 +141,22 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
       receipts: [{ id: 'rc1', number: 'RCV-001', date: '2026-02-11', status: 'approved', supplier: sup, exchange_rate: 1, orders: [{ number: noPo }], line_items: [baris(150, { order: { transaction: { number: noPo, type: 'purchases_orders' } } })] },
         { id: 'rc9', number: 'RCV-VOID', date: '2026-02-11', status: 'void', supplier: sup, line_items: [baris(999)] }],
       invoices: [{ id: 'iv1', number: 'PI-001', date: '2026-02-12', status: 'approved', supplier: sup, exchange_rate: 1, receipts: [{ number: 'RCV-001' }], line_items: [baris(150, { receipt: { transaction: { number: 'RCV-001', type: 'purchases_receipts' } } })] },
-        { id: 'iv2', number: 'PI-002', date: '2026-02-13', status: 'approved', supplier: sup, exchange_rate: 1, line_items: [baris(5)] }] }) });
+        { id: 'iv2', number: 'PI-002', date: '2026-02-13', status: 'approved', supplier: sup, exchange_rate: 1, project: { code: 'N/A' }, line_items: [baris(5, { order: null, project: { code: 'N/A', name: 'N/A' } })] },
+        // bentuk asli Zahir: faktur dari receipt menaruh receipt di line_items[].order.transaction (type purchases_receipts)
+        { id: 'iv3', number: 'PI-003', date: '2026-02-14', status: 'approved', supplier: sup, exchange_rate: 1, orders: [], receipts: [{ number: 'RCV-001' }], line_items: [baris(150, { order: { transaction: { number: 'RCV-001', type: 'purchases_receipts' } } })] }] }) });
     const t = await A.api('/api/zahir/receipt', { body: { dari: '2026-01-01', sampai: '2026-12-31' } });
-    assert.strictEqual(t.baris, 2); assert.match(t.ep, /1 baris dari receipt dilewati/);
+    assert.strictEqual(t.baris, 2); assert.match(t.ep, /2 baris dari receipt dilewati/);
     const rec = await A.api('/api/laporan/receipt');
     assert.deepStrictEqual(rec.map(r => [r['No. Receipt'], r.Sumber, r['No. PO'], r.Qty]).sort(), [['PI-002', 'Faktur (tanpa receipt)', '', 5], ['RCV-001', 'Receipt', noPo, 150]]);
     // diterima: Zahir menggantikan penerimaan CMS (120) untuk PO yang sama, faktur langsung ikut dihitung
     const j = await A.api(`/api/stok/jejak?material=${encodeURIComponent('Semen Portland 50kg')}&proyek=${PRJ}`);
-    assert.deepStrictEqual([j.ringkas.diterima, j.ringkas.poBelumDiterima], [155, 50]);
-    assert.deepStrictEqual(j.baris.filter(x => x.jenis === 'Penerimaan').map(x => x.status).sort(), ['Zahir · Faktur', 'Zahir · Receipt']);
+    assert.deepStrictEqual([j.ringkas.diterima, j.ringkas.poBelumDiterima], [150, 50]);   // faktur langsung PI-002 berproyek N/A → tidak masuk proyek ini
+    assert.deepStrictEqual(j.baris.filter(x => x.jenis === 'Penerimaan').map(x => x.status).sort(), ['Zahir · Receipt']);
+    assert.strictEqual((await A.api('/api/laporan/jejak')).find(x => x.Proyek === '(tanpa proyek)' && x.Material === 'Semen Portland 50kg').Diterima, 5);
     const lap = (await A.api('/api/laporan/jejak')).find(x => x.Proyek.startsWith(PRJ + ' ') && x.Material === 'Semen Portland 50kg');
-    assert.deepStrictEqual([lap.Diterima, lap['Belum diterima'], lap['% diterima']], [155, 50, 75]);
+    assert.deepStrictEqual([lap.Diterima, lap['Belum diterima'], lap['% diterima']], [150, 50, 75]);
     const bud = (await A.api('/api/laporan/budget')).find(x => x.Proyek.startsWith(PRJ + ' ') && x.Material === 'Semen Portland 50kg');
-    assert.deepStrictEqual([bud['Receipt qty'], bud['Actual Receipt']], [155, 155 * 65000]);
+    assert.deepStrictEqual([bud['Receipt qty'], bud['Actual Receipt']], [150, 150 * 65000]);
     // kembalikan supaya uji lain tidak terpengaruh
     await fetch(E.zahir + '/__set', { method: 'POST', body: JSON.stringify({ receipts: [], invoices: [] }) }); await A.api('/api/zahir/receipt', { body: {} });
   });
@@ -283,6 +286,24 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     const t2 = await A.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } }); assert.strictEqual(t2.status, 'Disetujui');
     assert.strictEqual((await ambil('procurement', p => p.kode === pr.row.kode)).status, 'Approved');
     await A.api('/api/pengaturan', { method: 'PUT', body: { tingkat2: 0 } });
+  });
+
+  it('pajak per baris: RAB → PR → PO ke Zahir (line_items.taxes), harga sebelum pajak', async () => {
+    const pj = await A.api('/api/zahir/master/pajak'); assert.deepStrictEqual(pj.map(x => [x.kode, x.data.rate, x.data.beli]).sort(), [['PPN', 11, true], ['PPNK', 11, false]]);
+    await assert.rejects(A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-03-01', items: [{ type: 'Barang', material: 'Semen Portland 50kg', itemCode: 'SMN-PC50', budgetQty: 1, unit: 'Zak', unitPrice: 1, taxCode: 'PPN', taxRate: 150 }] } }), /tarif pajak 0–100%/);
+    const rab = await A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-03-01', description: 'RAB berpajak', items: [{ type: 'Barang', material: 'Besi Beton 12 mm', itemCode: 'BSI-12', budgetQty: 100, unit: 'Kg', unitPrice: 60000, taxCode: 'PPN', taxRate: 11, zahirTaxId: 'tx1' }] } });
+    const it = (await A.api('/api/rabdoc/' + rab.kode)).items[0];
+    assert.deepStrictEqual([it.taxCode, it.taxRate, it.budgetAmount, it.taxAmount, it.amountAfterTax], ['PPN', 11, 6000000, 660000, 6660000]);
+    const pr = await A.api('/api/m/procurement', { body: { projectCode: PRJ, rabDoc: rab.kode, vendor: 'CV Bahan Bangunan', warehouse: 'Gudang Proyek A', requestDate: '2026-03-02', items: [{ type: 'Barang', material: 'Besi Beton 12 mm', itemCode: 'BSI-12', requestQty: 10, unit: 'Kg', unitPrice: 60000, taxCode: 'PPN', taxRate: 11, zahirTaxId: 'tx1' }] } });
+    const row = (await A.api('/api/m/procurement')).find(x => x.kode === pr.row.kode);
+    assert.deepStrictEqual([row.totalAmount, row.taxAmount, row.totalAfterTax, row.items[0].taxCode], [600000, 66000, 666000, 'PPN']);
+    const apr = (await A.api('/api/m/approval')).find(a => a.referenceId === pr.row.kode); if (apr) await A.api(`/api/approval/${apr.id}/putus`, { body: { setuju: true } });
+    const po = await A.api(`/api/m/procurement/${pr.row.id}/po`, { body: { po: {} } });
+    const lg = await (await fetch(E.zahir + '/__log')).json(); const b = lg.PO.find(x => x.number === po.poNumber);
+    assert.strictEqual(b.is_unit_price_after_tax, false);
+    assert.deepStrictEqual([b.line_items[0].unit_price, b.line_items[0].taxes], [60000, [{ id: 'tx1', code: 'PPN', name: 'Pajak Pertambahan Nilai', rate: 11 }]]);
+    // bersihkan: PO & PR & RAB uji ini
+    await A.api(`/api/m/procurement/${pr.row.id}`, { method: 'DELETE' }).catch(() => {}); await A.api('/api/rabdoc/' + rab.kode, { method: 'DELETE' }).catch(() => {});
   });
 
   it('galat tak terduga tidak membocorkan detail', async () => {

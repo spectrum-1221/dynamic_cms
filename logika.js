@@ -62,6 +62,10 @@ async function cariKode(c, modul, kode, kunci = false) { return repo.findByKode(
 // baris barang PR (PR lama satu barang tetap terbaca)
 const itemsPR = d => Array.isArray(d.items) && d.items.length ? d.items : d.material ? [{ material: d.material, requestQty: d.requestQty, unit: d.unit, unitPrice: d.unitPrice, discount: 0, zahirProductId: d.zahirProductId }] : [];
 const nilaiBaris = i => N(i.requestQty) * N(i.unitPrice) * (1 - Math.min(100, Math.max(0, N(i.discount))) / 100);
+// pajak baris: harga satuan selalu SEBELUM pajak; pajak = DPP × tarif
+const pajakBaris = i => Math.round(nilaiBaris(i) * Math.min(100, Math.max(0, N(i.taxRate))) / 100 * 100) / 100;
+const bersihPajak = (i, n) => { const r = Number(i.taxRate || 0); if (!(r >= 0 && r <= 100)) throw bad(`Baris ${n + 1}: tarif pajak 0–100%.`);
+  const kode = String(i.taxCode || '').trim().slice(0, 40); return { taxCode: kode, taxRate: kode ? r : 0, zahirTaxId: kode ? String(i.zahirTaxId || '').slice(0, 80) : '' }; };
 const rpTeks = v => 'Rp ' + Math.round(N(v)).toLocaleString('id-ID');
 const totalPR = d => itemsPR(d).reduce((s, i) => s + nilaiBaris(i), 0);
 // sidik isi PR: baris (jenis, barang, qty, harga, diskon) — dipakai untuk menentukan perlu approval ulang atau tidak
@@ -85,7 +89,7 @@ function metrik(r, prs) {
   const requested = (indeksPR(prs).get(kunciPR(r.projectCode, r.type, r.material)) || []).reduce((a, x) => a + (!x.rabDoc || !r.rabDoc || x.rabDoc === r.rabDoc ? x.qty : 0), 0);
   const actual = N(r.actualQty), committed = N(r.committedQty), reserved = N(r.reservedQty), bq = N(r.budgetQty);
   const available = bq - actual - committed - reserved - requested;
-  return { requested, actual, committed, reserved, available, utilized: bq ? (actual + committed + reserved + requested) / bq * 100 : 0, budgetAmount: bq * N(r.unitPrice) };
+  return { requested, actual, committed, reserved, available, utilized: bq ? (actual + committed + reserved + requested) / bq * 100 : 0, budgetAmount: bq * N(r.unitPrice), taxAmount: Math.round(bq * N(r.unitPrice) * N(r.taxRate) / 100 * 100) / 100 };
 }
 function statusRab(r, prs, set) {
   const m = metrik(r, prs);
@@ -144,8 +148,8 @@ function tanganiLebihPO(over, set, po) {
 }
 // kolom hitungan untuk tabel
 function hitung(modul, rows, all, set) {
-  if (modul === 'rab') return rows.map(r => { const m = metrik(r, all.procurement); return { ...r, type: r.type || 'Barang', availableQty: m.available, budgetAmount: m.budgetAmount, utilized: m.utilized, status: statusRab(r, all.procurement, set) }; });
-  if (modul === 'procurement') return rows.map(r => { const it = itemsPR(r); return { ...r, items: it, material: it.length ? it[0].material + (it.length > 1 ? ` (+${it.length - 1})` : '') : '', itemCount: it.length, totalAmount: totalPR(r), zahirPo: r.zahirPoNumber || '' }; });
+  if (modul === 'rab') return rows.map(r => { const m = metrik(r, all.procurement); return { ...r, type: r.type || 'Barang', availableQty: m.available, budgetAmount: m.budgetAmount, taxAmount: m.taxAmount, amountAfterTax: m.budgetAmount + m.taxAmount, utilized: m.utilized, status: statusRab(r, all.procurement, set) }; });
+  if (modul === 'procurement') return rows.map(r => { const it = itemsPR(r); return { ...r, items: it, material: it.length ? it[0].material + (it.length > 1 ? ` (+${it.length - 1})` : '') : '', itemCount: it.length, totalAmount: totalPR(r), taxAmount: it.reduce((a, i) => a + pajakBaris(i), 0), totalAfterTax: totalPR(r) + it.reduce((a, i) => a + pajakBaris(i), 0), zahirPo: r.zahirPoNumber || '' }; });
   if (modul === 'inventory') return rows.map(r => ({ ...r, stockStatus: N(r.stock) < N(r.minStock) ? 'Stok Rendah' : 'Tersedia' }));
   if (modul === 'progress') return rows.map(r => ({ ...r, variance: N(r.actualPct) - N(r.planPct) }));
   if (modul === 'subkon') return rows.map(r => { const o = (all.opname || []).filter(x => x.spkNo === r.spkNo && x.status === 'Disetujui'); return { ...r, opnamePct: o.reduce((m, x) => Math.max(m, N(x.progressPct)), 0), dibayar: o.reduce((s, x) => s + N(x.nilai), 0) }; });
@@ -235,7 +239,7 @@ function bersihkanItems(raw) {
   return arr.map((i, n) => {
     const o = { type: i.type === 'Jasa' ? 'Jasa' : 'Barang', accountCode: String(i.accountCode || '').trim().slice(0, 60), zahirAccountId: String(i.zahirAccountId || '').slice(0, 80), itemCode: String(i.itemCode || '').trim().slice(0, 80), material: String(i.material).trim().slice(0, 200), requestQty: Number(i.requestQty), unit: String(i.unit || '').trim().slice(0, 40), unitPrice: Number(i.unitPrice || 0), discount: Number(i.discount || 0), zahirProductId: i.zahirProductId ? String(i.zahirProductId).slice(0, 80) : '' };
     if (!(o.requestQty > 0)) throw bad(`Baris ${n + 1}: kuantitas harus lebih dari 0.`); if (!(o.unitPrice >= 0)) throw bad(`Baris ${n + 1}: harga tidak boleh negatif.`); if (!(o.discount >= 0 && o.discount <= 100)) throw bad(`Baris ${n + 1}: diskon 0–100%.`);
-    return o;
+    return { ...o, ...bersihPajak(i, n) };
   });
 }
 async function simpan(modul, body, user, id) {
@@ -896,7 +900,7 @@ function bersihkanBarisRab(raw, set) {
   return arr.map((i, n) => {
     const type = i.type === 'Jasa' ? 'Jasa' : 'Barang';
     const o = { id: i.id ? String(i.id) : '', type, itemCode: String(i.itemCode || '').trim().slice(0, 80), material: String(i.material).trim().slice(0, 200), accountCode: String(i.accountCode || '').trim().slice(0, 60), accountName: String(i.accountName || '').trim().slice(0, 200),
-      kelompok: String(i.kelompok || '').trim().slice(0, 120), wbs: String(i.wbs || '').trim().slice(0, 120), budgetQty: Number(i.budgetQty), unit: String(i.unit || '').trim().slice(0, 40) || (type === 'Jasa' ? 'Pcs' : ''), unitPrice: Number(i.unitPrice || 0),
+      ...bersihPajak(i, n), kelompok: String(i.kelompok || '').trim().slice(0, 120), wbs: String(i.wbs || '').trim().slice(0, 120), budgetQty: Number(i.budgetQty), unit: String(i.unit || '').trim().slice(0, 40) || (type === 'Jasa' ? 'Pcs' : ''), unitPrice: Number(i.unitPrice || 0),
       warningAt: Number(i.warningAt) || N(set.warningAt) || 80, zahirProductId: String(i.zahirProductId || '').slice(0, 80), zahirAccountId: String(i.zahirAccountId || '').slice(0, 80) };
     if (!(o.budgetQty > 0)) throw bad(`Baris ${n + 1}: kuantitas harus lebih dari 0.`); if (!(o.unitPrice >= 0)) throw bad(`Baris ${n + 1}: harga tidak boleh negatif.`);
     if (type === 'Barang' && !o.unit) throw bad(`Baris ${n + 1}: satuan wajib diisi.`);
@@ -1060,4 +1064,4 @@ async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
     return { material, kode, proyek, ringkas, baris };
   } finally { c.release(); }
 }
-module.exports = { rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+module.exports = { pajakBaris, rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
