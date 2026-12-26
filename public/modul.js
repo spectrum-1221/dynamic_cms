@@ -89,6 +89,7 @@
     ['budget', 'Material Budget vs Actual', 'Budget control', 'Budget, actual, komitmen, reservasi, dan sisa per material.'],
     ['procurement', 'Procurement Status', 'Procurement', 'PR, PO, vendor, dan status kirim ke Zahir.'],
     ['inventory', 'Material Stock', 'Inventory', 'Saldo item, gudang, dan stok minimum.'],
+    ['jejak', 'Lacak Persediaan', 'Inventory', 'Per barang dan proyek: anggaran RAB, diminta (PR), sudah PO, diterima, dipakai, stok, serta sisa yang belum PO atau belum diterima.'],
     ['site', 'Daily Site Report', 'Operasional', 'Laporan harian dan aktivitas lapangan.'],
     ['progress', 'Project Progress', 'Proyek', 'Rencana dibanding progress aktual.'],
     ['cost', 'Project Cost Summary', 'Keuangan', 'Biaya actual, komitmen, accrual, dan actual Purchase Receipt Zahir per proyek.'],
