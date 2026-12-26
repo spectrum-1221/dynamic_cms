@@ -339,7 +339,9 @@ async function rute() {
   if ($('#app').classList.contains('hide')) return;
   const seg = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0].split('/'); const k = seg[0];
   if (k === 'ganti') return muatPilih();
-  HAL = JUDUL[k] ? k : 'dashboard';
+  const halLama = HAL; HAL = JUDUL[k] ? k : 'dashboard';
+  // kata pencarian milik satu menu: pindah menu → kotak cari dikosongkan (tidak terbawa dari PR ke PO, dst.)
+  if (halLama !== HAL) { S.q = ''; const c = $('#cari'); if (c) c.value = ''; }
   for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === HAL);
   $('#pageTitle').textContent = JUDUL[HAL]; if ($('#pageSec')) $('#pageSec').textContent = SEC_OF[HAL] || 'Ringkasan'; const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
   if (!boleh(navMod(HAL), 'lihat')) { pg.innerHTML = `<div class="hint bad">Akses ditolak: peran "${esc(S.boot?.pengguna?.hak?.role || '')}" tidak punya izin melihat ${esc(JUDUL[HAL])}. Minta pemilik data CMS mengaturnya di menu Pengguna.</div>`; return; }
@@ -512,7 +514,7 @@ async function pgModul(m) {
         ${m === 'subkon' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">SPK</button><button type="button" data-tab="opname" class="${TAB.tab === 'opname' ? 'on' : ''}">Opname</button></div>` : ''}
         ${m === 'progress' ? `<div class="tabs page-tabs"><button type="button" data-tab="data" class="${TAB.tab === 'data' ? 'on' : ''}">Catatan progress</button><button type="button" data-tab="kurva" class="${TAB.tab === 'kurva' ? 'on' : ''}">Kurva S</button></div>` : ''}
         ${m === 'inventory' ? `` : ''}
-        <div class="tools"><input type="search" id="fq" placeholder="Cari di ${esc(def.title)}…" value="${esc(S.q)}">
+        <div class="tools"><input type="search" autocomplete="off" id="fq" placeholder="Cari di ${esc(def.title)}…" value="${esc(S.q)}">
           ${m === 'inventory' && TAB.tab !== 'gerak' ? `<select id="fg" aria-label="Filter gudang"><option value="">All warehouse</option>${[...new Set(invZahir(S.rows.inventory || []).map(r => r.warehouse).filter(Boolean))].sort().map(g => `<option${TAB.filterG === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select>` : ''}
           ${pakaiProyek ? `<select id="fp"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${TAB.filterP === p.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>` : ''}
           ${statusOpt.length ? `<select id="fs"><option value="">Semua status</option>${statusOpt.map(s => `<option${TAB.filterS === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
@@ -906,7 +908,7 @@ async function dlgImpor(jenis) {
     $('#iSync').onclick = async () => { const b = $('#iSync'); busy(b, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: [jenis] } })); if (r.galat?.[jenis]) throw new Error(r.galat[jenis]); await muatBoot(); await dlgImpor(jenis); } catch (x) { $('#iErr').textContent = x.message; busy(b, false); } };
     return;
   }
-  bukaDlg(judul, `<div class="tools"><input type="search" id="iQ" placeholder="Cari kode atau nama">${jenis === 'barang' ? `<input id="iGud" list="dl-ig" placeholder="Gudang tujuan" value="${esc(S.boot.pengaturan.poGudang || 'Gudang Proyek')}" style="max-width:220px;height:38px"><datalist id="dl-ig">${(await sumber('@gudang')).map(o => `<option value="${esc(o.v)}">`).join('')}</datalist><label class="chk small"><input type="checkbox" id="iStok"><span>Pakai stok Zahir sebagai saldo awal</span></label>` : ''}</div>
+  bukaDlg(judul, `<div class="tools"><input type="search" autocomplete="off" id="iQ" placeholder="Cari kode atau nama">${jenis === 'barang' ? `<input id="iGud" list="dl-ig" placeholder="Gudang tujuan" value="${esc(S.boot.pengaturan.poGudang || 'Gudang Proyek')}" style="max-width:220px;height:38px"><datalist id="dl-ig">${(await sumber('@gudang')).map(o => `<option value="${esc(o.v)}">`).join('')}</datalist><label class="chk small"><input type="checkbox" id="iStok"><span>Pakai stok Zahir sebagai saldo awal</span></label>` : ''}</div>
     <div class="tbl-wrap pickt" id="iT">${gambar()}</div><p class="muted small">${rows.length} ${jenis} Zahir · yang sudah ada di CMS dilewati.</p><p class="err" id="iErr"></p>`,
   `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="iOk">Tambahkan ke CMS</button>`, true);
   const body = $('#dlgBody');
@@ -1111,7 +1113,7 @@ function pgLapKategori(k) {
 // dialog filter sebelum laporan ditampilkan (Tanggal, Proyek, Status)
 async function dlgFilterLap(j, diLaporan = false) {
   const d = LAPORAN.find(x => x[0] === j); if (!d) return; await muat('project');
-  if (LAP.j !== j) { LAP.sort = null; LAP.dir = 1; LAP.f.status = ''; }
+  if (LAP.j !== j) { LAP.sort = null; LAP.dir = 1; LAP.f.status = ''; LAP.f.q = ''; }
   let rows = LAP.rows[j]; if (!rows) { try { rows = LAP.rows[j] = await api('/api/laporan/' + j); } catch (x) { return toast(x.message, 'galat'); } }
   const f = { ...LAP.f }, kol = rows.length ? Object.keys(rows[0]) : [], kt = kolomTgl(rows), kS = kol.find(k => /^status( stok)?$/i.test(k));
   const st = kS ? [...new Set(rows.map(r => r[kS]).filter(Boolean))].sort() : [];
@@ -1133,7 +1135,7 @@ async function dlgFilterLap(j, diLaporan = false) {
 }
 async function pgLapLihat(j) {
   if (!LAPORAN.some(x => x[0] === j)) { location.hash = '#/reports'; return; }
-  if (LAP.j !== j) { LAP.sort = null; LAP.dir = 1; LAP.f.status = ''; LAP.hal = 1; } LAP.j = j;
+  if (LAP.j !== j) { LAP.sort = null; LAP.dir = 1; LAP.f.status = ''; LAP.f.q = ''; LAP.hal = 1; } LAP.j = j;
   await muat('project'); const g = grupLap(j), d = LAPORAN.find(x => x[0] === j);
   const recLap = ['receipt', 'cost', 'budget', 'profit', 'jejak'].includes(j), cCetak = boleh('reports', 'cetak');
   $('#page').innerHTML = `<div class="lap-top">${lapCrumb([g.nama, '#/reports/k/' + g.k], [d[1]])}
@@ -1178,7 +1180,7 @@ function gambarLaporan() {
   $('#lapMain').innerHTML = `<article class="lap-doc">
     <header class="ld-head"><div><span class="ld-co">${esc(S.boot.pengaturan.companyName || S.boot.ruang.nama)}</span><h2>${esc(def[1])}</h2>
       <dl class="ld-ket">${ket.map(([a, b]) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl></div>
-      <div class="ld-side"><button class="btn small" type="button" id="ldUbah">Ubah filter</button><label class="ld-q"><span class="sr">Cari di laporan</span><input type="search" id="lfQ" value="${esc(f.q)}" placeholder="Cari di laporan"></label></div></header>
+      <div class="ld-side"><button class="btn small" type="button" id="ldUbah">Ubah filter</button><label class="ld-q"><span class="sr">Cari di laporan</span><input type="search" autocomplete="off" id="lfQ" value="${esc(f.q)}" placeholder="Cari di laporan"></label></div></header>
     ${kpi.length ? `<div class="lap-kpi">${kpi.map(([l, v, sub, lv]) => `<div class="lk ${lv || ''}"><span>${esc(l)}</span><b title="${esc(v)}">${/^-?Rp /.test(v) && v.length > 14 ? rpRingkas(angkaMentah(v.replace(/^-?Rp /, ''))) : v}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`).join('')}</div>` : ''}
     ${cfg.chart && rows.length ? `<details class="ld-chart"${keep.get('lapGrafik') === false ? '' : ' open'}><summary>${esc(cfg.chart.judul)}</summary><div class="ld-chart-b">${grafikBatang(rows, cfg.chart)}</div></details>` : ''}
     ${rows.length ? `<div class="tbl-wrap ld-wrap"><table class="tbl lap-t ld-t"><thead><tr>${kol.map(k => `<th class="${typeof semua[0][k] === 'number' ? 'num' : ''}" aria-sort="${LAP.sort === k ? (LAP.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" data-sort="${esc(k)}">${esc(k)}<i>${LAP.sort === k ? (LAP.dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`).join('')}</tr></thead>
@@ -1574,7 +1576,7 @@ async function pilihKontak(awal = 'semua', judul = 'Pilih kontak') {
     };
     const sorot = i => { aktif = Math.max(0, Math.min(rows.length - 1, i)); for (const el of document.querySelectorAll('#kList .kc')) { const on = +el.dataset.i === aktif; el.classList.toggle('on', on); el.setAttribute('aria-selected', on); if (on) el.scrollIntoView({ block: 'nearest' }); } };
     bukaDlg(judul, `<div class="kpick">
-      <div class="ksearch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input type="search" id="kQ" placeholder="Cari nama atau kode kontak…" autocomplete="off" aria-label="Cari kontak"><button type="button" class="ksync" id="kSync" title="Ambil ulang kontak dari Zahir">${ik('sinkron')}<span>Ambil dari Zahir</span></button></div>
+      <div class="ksearch"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input type="search" autocomplete="off" id="kQ" placeholder="Cari nama atau kode kontak…" aria-label="Cari kontak"><button type="button" class="ksync" id="kSync" title="Ambil ulang kontak dari Zahir">${ik('sinkron')}<span>Ambil dari Zahir</span></button></div>
       ${kunci ? `<div class="kjenis">Hanya kontak bertipe <i class="t-${awal}">${JENIS_KONTAK[awal]}</i> <span id="kJml"></span></div>` : `<div class="kseg" id="kSeg" role="tablist">${Object.entries(JENIS_KONTAK).map(([j, l]) => `<button type="button" data-j="${j}" role="tab">${l}<em>0</em></button>`).join('')}</div>`}
       <div class="klist" id="kList" role="listbox"></div>
       <div class="kfoot"><span id="kInfo"></span><span><kbd>↑</kbd><kbd>↓</kbd> pilih · <kbd>Enter</kbd> pakai · <kbd>Esc</kbd> tutup</span></div><p class="err" id="kErr"></p></div>`, '');
@@ -2455,7 +2457,7 @@ async function dlgDaftarKelompok(segar = false) {
     const q = st.q.toLowerCase(), daftar = kel.filter(k => !q || k.nama.toLowerCase().includes(q));
     const nKurang = kel.filter(k => kelKurang(k).length).length;
     return `<div class="kl">
-      <div class="kl-atas"><input type="search" id="klQ" placeholder="Cari kelompok produk" value="${esc(st.q)}" autocomplete="off">
+      <div class="kl-atas"><input type="search" autocomplete="off" id="klQ" placeholder="Cari kelompok produk" value="${esc(st.q)}">
         <span class="kl-ring"><b>${kel.length}</b> kelompok${nKurang ? `<span class="kl-warn">${ik('peringatan')}${nKurang} akunnya belum lengkap</span>` : ''}</span></div>
       ${daftar.length ? `<ul class="kl-list">${daftar.map(k => { const kurang = kelKurang(k), buka = st.buka === k.zid, n = nProduk(k);
         return `<li class="kl-i${buka ? ' buka' : ''}${k.data.aktif === false ? ' mati' : ''}">
