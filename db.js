@@ -117,6 +117,9 @@ const DATA = [
      kategori text NOT NULL DEFAULT '', min_stok numeric(18,4) NOT NULL DEFAULT 0,
      persediaan boolean NOT NULL DEFAULT true, aktif boolean NOT NULL DEFAULT true, diambil timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS master_products_kode ON master_products (kode)`,
+  `CREATE TABLE IF NOT EXISTS master_taxes (
+     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '', rate numeric(8,4) NOT NULL DEFAULT 0,
+     beli boolean NOT NULL DEFAULT true, jual boolean NOT NULL DEFAULT true, aktif boolean NOT NULL DEFAULT true, akun jsonb NOT NULL DEFAULT '{}'::jsonb, diambil timestamptz NOT NULL DEFAULT now())`,
   // kelompok produk Zahir (/api/v2/product_categories): saklar kontrol stok / beli / jual + akun bawaan (default_account)
   `CREATE TABLE IF NOT EXISTS master_product_categories (
      zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
@@ -176,7 +179,7 @@ const DATA = [
      warning_at numeric(8,2) NOT NULL DEFAULT 80,
      zahir_product_id text NOT NULL DEFAULT '', zahir_account_id text NOT NULL DEFAULT '',
      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
-  `ALTER TABLE rab_items ADD COLUMN IF NOT EXISTS kelompok text NOT NULL DEFAULT ''`,   // kelompok produk Zahir (kolom Jenis di form RAB)
+  `ALTER TABLE rab_items ADD COLUMN IF NOT EXISTS kelompok text NOT NULL DEFAULT ''`,
   `CREATE INDEX IF NOT EXISTS rab_items_proyek ON rab_items (project_code)`,
   `CREATE INDEX IF NOT EXISTS rab_items_rabdoc ON rab_items (rab_doc)`,
 
@@ -224,6 +227,11 @@ const DATA = [
      account_code text NOT NULL DEFAULT '', zahir_account_id text NOT NULL DEFAULT '', zahir_product_id text NOT NULL DEFAULT '',
      request_qty numeric(18,4) NOT NULL DEFAULT 0, unit text NOT NULL DEFAULT '',
      unit_price numeric(18,2) NOT NULL DEFAULT 0, discount numeric(8,2) NOT NULL DEFAULT 0)`,
+  // pajak per baris (master /api/v2/taxes): kode, tarif %, id Zahir. Harga satuan selalu SEBELUM pajak.
+  ...['rab_items', 'purchase_request_items', 'purchase_order_items'].flatMap(t => [
+    `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS tax_code text NOT NULL DEFAULT ''`,
+    `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS tax_rate numeric(8,4) NOT NULL DEFAULT 0`,
+    `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS zahir_tax_id text NOT NULL DEFAULT ''`]),
   `CREATE INDEX IF NOT EXISTS purchase_order_items_po ON purchase_order_items (po_id, line_no)`,
 
   `CREATE TABLE IF NOT EXISTS inventory_items (

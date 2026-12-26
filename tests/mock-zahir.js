@@ -42,6 +42,8 @@ http.createServer((req, res) => {
     if (p === '/api/v2/user_companies') return J(200, { results: [{ id: 'c1', name: 'PT Mega Konstruksi (DEMO)', slug: '', edition: 'Enterprise', membership: { status: 'ACTIVE', expired_at: '2027-12-31' } }] });
     if (p === '/api/v2/user_companies/c1') return J(200, { access_token: 'tok', id: 'c1' });
     if (p === '/api/v2/accounts') return J(200, halaman(AKUN, q));
+    if (p === '/api/v2/taxes') return J(200, halaman([{ id: 'tx1', code: 'PPN', name: 'Pajak Pertambahan Nilai', rate: 11, is_active: true, sales: { is_applicable: true }, purchases: { is_applicable: true, account: { id: 'a12', code: '116200010', name: 'PPN Masukan' } } },
+      { id: 'tx2', code: 'PPNK', name: 'PPN Keluaran saja', rate: 11, is_active: true, sales: { is_applicable: true }, purchases: { is_applicable: false } }], q));
     if (p === '/__set' && req.method === 'POST') { const b = JSON.parse(body || '{}'); if (b.receipts) RECEIPTS = b.receipts; if (b.invoices) INVOICES = b.invoices; return J(200, { ok: true }); }
     for (const [ep, arr] of [['/api/v2/purchases_receipts', () => RECEIPTS], ['/api/v2/purchases_invoices', () => INVOICES]]) {
       if (p === ep) return J(200, halaman(arr().map(({ line_items, ...h }) => ({ ...h, total_item: 0 })), q));

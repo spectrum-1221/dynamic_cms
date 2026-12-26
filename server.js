@@ -711,6 +711,9 @@ const MASTER = {
   gudang: { ep: '/api/v2/warehouses', map: () => ({ data: {} }) },
   satuan: { ep: '/api/v2/units', map: () => ({ data: {} }) },   // satuan Zahir; jasa memakai satuan "Pcs" bawaan
   // kelompok produk: saklar is_tracked_as_inventory / is_purchasable / is_salable + default_account{inventory, partial_deliveries, partial_receipts, cogs, purchases_return, sales, sales_return}
+  // pajak (/api/v2/taxes): tarif %, berlaku untuk pembelian (purchases.is_applicable) / penjualan
+  pajak: { ep: '/api/v2/taxes', opsional: true, map: x => ({ data: { rate: N(x.rate), beli: x.purchases?.is_applicable !== false, jual: x.sales?.is_applicable !== false, aktif: x.is_active !== false,
+    akun: { beli: x.purchases?.account?.id ? { id: String(x.purchases.account.id), code: String(x.purchases.account.code || ''), name: String(x.purchases.account.name || '') } : null } } }) },
   kelompok: { ep: '/api/v2/product_categories', opsional: true, query: { 'isort[name]': '1' }, map: x => ({ data: { stok: x.is_tracked_as_inventory !== false, beli: x.is_purchasable !== false, jual: x.is_salable !== false, aktif: x.is_active !== false,
     akun: Object.fromEntries(Object.entries(x.default_account || {}).filter(([, v]) => v && v.id).map(([k, v]) => [k, { id: String(v.id), code: String(v.code_formatted || v.code || ''), name: String(v.name || '') }])) } }) },
   // bentuk /api/v2/products: code, name, unit{id,name}, unit_cost, minimum_stock, category{name}, is_tracked_as_inventory, is_service, is_active
@@ -1389,6 +1392,10 @@ async function kirimPOZahir(ctx, pr, kode, nomor, ubah = false, alasan = '') {
   const proj = (await db.q(`SELECT zahir_id FROM projects WHERE kode = $1`, [pr.projectCode])).rows[0] || {};
   const zp = proj.zahir_id ? { zid: proj.zahir_id } : null;
   const lines = [];
+  // pajak baris → line_items[].taxes [{ id, code, name, rate }] (bentuk sama dengan GET purchases_orders)
+  const pajakZ = async (it, rab, n) => { const kode = it.taxCode || ''; if (!kode) return {};
+    const t = await cocokMaster('pajak', [it.zahirTaxId, kode]); if (!t) throw bad(`Baris ${n + 1}: pajak "${kode}" tidak ditemukan di Zahir. Sinkronkan pajak di Integrasi Zahir.`);
+    return { taxes: [{ id: t.zid, code: t.kode, name: t.nama, rate: N(t.data.rate) }] }; };
   for (const [n, it] of L.itemsPR(pr).entries()) {
     const rabRow = (await db.q(`SELECT * FROM rab_items WHERE project_code = $1 AND material = $2 AND type = $3 AND ($4 = '' OR rab_doc = $4)`, [pr.projectCode, it.material, it.type === 'Jasa' ? 'Jasa' : 'Barang', pr.rabDoc || ''])).rows[0];
     const rab = rabRow ? repo.rowToDoc('rab', rabRow) : {};
@@ -1396,14 +1403,14 @@ async function kirimPOZahir(ctx, pr, kode, nomor, ubah = false, alasan = '') {
       const akun = await cocokMaster('akun', [it.zahirAccountId, rab.zahirAccountId, it.accountCode, rab.accountCode]);
       if (!akun) throw bad(`Baris ${n + 1}: akun jasa "${it.accountCode || rab.accountCode || ''}" tidak ditemukan di akun Zahir. Sinkronkan akun di Integrasi Zahir.`);
       const sat = await cocokMaster('satuan', [it.unit, 'Pcs']);
-      lines.push({ account: { id: akun.zid }, ...(sat ? { unit: { id: sat.zid } } : {}), description: it.material, quantity: N(it.requestQty), unit_price: N(it.unitPrice), ...(N(it.discount) ? { discount: { rate: N(it.discount) } } : {}), ...(zp ? { project: { id: zp.zid } } : {}) });
+      lines.push({ account: { id: akun.zid }, ...(sat ? { unit: { id: sat.zid } } : {}), description: it.material, quantity: N(it.requestQty), unit_price: N(it.unitPrice), ...(N(it.discount) ? { discount: { rate: N(it.discount) } } : {}), ...(zp ? { project: { id: zp.zid } } : {}), ...(await pajakZ(it, rab, n)) });
       continue;
     }
     const barang = await cocokMaster('barang', [it.zahirProductId, rab.zahirProductId, it.itemCode, rab.itemCode, it.material]);
     if (!barang) throw bad(`Baris ${n + 1}: "${it.material}" tidak ditemukan di barang Zahir. Sinkronkan barang, lalu pilih barang dari daftar.`);
-    lines.push({ product: { id: barang.zid }, quantity: N(it.requestQty), unit_price: N(it.unitPrice), ...(N(it.discount) ? { discount: { rate: N(it.discount) } } : {}), ...(barang.data.unit_id ? { unit: { id: barang.data.unit_id } } : {}), description: it.material, ...(zp ? { project: { id: zp.zid } } : {}) });
+    lines.push({ product: { id: barang.zid }, quantity: N(it.requestQty), unit_price: N(it.unitPrice), ...(N(it.discount) ? { discount: { rate: N(it.discount) } } : {}), ...(barang.data.unit_id ? { unit: { id: barang.data.unit_id } } : {}), description: it.material, ...(zp ? { project: { id: zp.zid } } : {}), ...(await pajakZ(it, rab, n)) });
   }
-  const body = { status: 'approved', date: pr.poDate || L.hariIni(), number: nomor, description: (pr.poNotes || pr.notes || '').slice(0, 250) || `${kode} · ${pr.projectCode} · dari Dynamic CMS`, supplier: { id: vendor.zid }, ...(gudang ? { warehouse: { id: gudang.zid } } : {}), ...(zp ? { project: { id: zp.zid } } : {}), ...(peminta ? { employees: [{ contact: { id: peminta.zid, code: peminta.kode, name: peminta.nama } }] } : {}), line_items: lines };
+  const body = { status: 'approved', is_unit_price_after_tax: false, date: pr.poDate || L.hariIni(), number: nomor, description: (pr.poNotes || pr.notes || '').slice(0, 250) || `${kode} · ${pr.projectCode} · dari Dynamic CMS`, supplier: { id: vendor.zid }, ...(gudang ? { warehouse: { id: gudang.zid } } : {}), ...(zp ? { project: { id: zp.zid } } : {}), ...(peminta ? { employees: [{ contact: { id: peminta.zid, code: peminta.kode, name: peminta.nama } }] } : {}), line_items: lines };
   let last = '';
   const eps = ubah && pr.zahirPoEp ? [pr.zahirPoEp, ...PO_EP.filter(e => e !== pr.zahirPoEp)] : PO_EP;
   for (const ep of eps) {

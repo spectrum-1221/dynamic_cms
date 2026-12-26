@@ -17,6 +17,7 @@ const MASTER_TBL = {
   barang: 'master_products',
   kontak: 'master_contacts',
   kelompok: 'master_product_categories',
+  pajak: 'master_taxes',
 };
 
 const MODUL_TBL = {
@@ -48,6 +49,7 @@ function mapMasterRow(jenis, r) {
     kategori: r.kategori || '', minStok: N(r.min_stok),
     persediaan: r.persediaan !== false, aktif: r.aktif !== false,
   };
+  else if (jenis === 'pajak') data = { rate: N(r.rate), beli: r.beli !== false, jual: r.jual !== false, aktif: r.aktif !== false, akun: r.akun || {} };
   else if (jenis === 'kelompok') data = { stok: r.stok !== false, beli: r.beli !== false, jual: r.jual !== false, aktif: r.aktif !== false, akun: r.akun || {} };
   else if (jenis === 'kontak') data = {
     vendor: typeof r.is_vendor === 'boolean' ? r.is_vendor : null,
@@ -89,6 +91,9 @@ async function simpanMasterBaris(c, jenis, tbl, zid, x, d) {
     } else if (jenis === 'barang') {
       await c.query(`INSERT INTO master_products (zid, kode, nama, unit, unit_id, harga, stok, kategori, min_stok, persediaan, aktif) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (zid) DO UPDATE SET kode=EXCLUDED.kode, nama=EXCLUDED.nama, unit=EXCLUDED.unit, unit_id=EXCLUDED.unit_id, harga=EXCLUDED.harga, stok=EXCLUDED.stok, kategori=EXCLUDED.kategori, min_stok=EXCLUDED.min_stok, persediaan=EXCLUDED.persediaan, aktif=EXCLUDED.aktif, diambil=now()`,
         [String(zid), kode, nama, S(d.unit), d.unit_id ? S(d.unit_id) : null, d.harga == null ? null : N(d.harga), d.stok == null ? null : N(d.stok), S(d.kategori), N(d.minStok), d.persediaan !== false, d.aktif !== false]);
+    } else if (jenis === 'pajak') {
+      await c.query(`INSERT INTO master_taxes (zid, kode, nama, rate, beli, jual, aktif, akun) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (zid) DO UPDATE SET kode=EXCLUDED.kode, nama=EXCLUDED.nama, rate=EXCLUDED.rate, beli=EXCLUDED.beli, jual=EXCLUDED.jual, aktif=EXCLUDED.aktif, akun=EXCLUDED.akun, diambil=now()`,
+        [String(zid), kode, nama, N(d.rate), d.beli !== false, d.jual !== false, d.aktif !== false, JSON.stringify(d.akun || {})]);
     } else if (jenis === 'kelompok') {
       await c.query(`INSERT INTO master_product_categories (zid, kode, nama, stok, beli, jual, aktif, akun) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (zid) DO UPDATE SET kode=EXCLUDED.kode, nama=EXCLUDED.nama, stok=EXCLUDED.stok, beli=EXCLUDED.beli, jual=EXCLUDED.jual, aktif=EXCLUDED.aktif, akun=EXCLUDED.akun, diambil=now()`,
         [String(zid), kode, nama, d.stok !== false, d.beli !== false, d.jual !== false, d.aktif !== false, JSON.stringify(d.akun || {})]);
@@ -136,6 +141,7 @@ const mapItemRow = i => ({
   unit: i.unit || '',
   unitPrice: N(i.unit_price),
   discount: N(i.discount),
+  taxCode: i.tax_code || '', taxRate: N(i.tax_rate), zahirTaxId: i.zahir_tax_id || '',
 });
 
 function rowToDoc(modul, r) {
@@ -144,7 +150,7 @@ function rowToDoc(modul, r) {
     case 'tender': return { ...base, tenderNo: r.kode, projectName: r.project_name, customer: r.customer, manager: r.manager, contactPerson: r.contact_person, projectType: r.project_type, location: r.location, estimatedValue: N(r.estimated_value), estimatedCost: N(r.estimated_cost), deadline: DSTR(r.deadline), startDate: DSTR(r.start_date), endDate: DSTR(r.end_date), status: r.status, notes: r.notes, projectCode: r.project_code || '', zahirCustomerId: r.zahir_customer_id || '', zahirManagerId: r.zahir_manager_id || '' };
     case 'project': return { ...base, projectCode: r.kode, projectName: r.project_name, customer: r.customer, manager: r.manager, contactPerson: r.contact_person, projectType: r.project_type, location: r.location, startDate: DSTR(r.start_date), endDate: DSTR(r.end_date), estFinishDate: DSTR(r.est_finish_date), status: r.status, jobOrder: !!r.job_order, orderNumber: r.order_number, contractValue: N(r.contract_value), budget: N(r.budget), isActive: r.is_active !== false, tenderNo: r.tender_no || '', zahirId: r.zahir_id || '', zahirCustomerId: r.zahir_customer_id || '', zahirManagerId: r.zahir_manager_id || '', zahirStatusId: r.zahir_status_id || '', isParent: !!r.is_parent, parentCode: r.parent_code || '', ...(r.zahir_error ? { zahirError: r.zahir_error } : {}), ...(r.zahir_tried ? { zahirTried: r.zahir_tried } : {}), ...(r.zahir_sync ? { zahirSync: r.zahir_sync } : {}) };
     case 'rabdoc': return { ...base, projectCode: r.project_code, date: DSTR(r.date), description: r.description, parentRab: r.parent_rab || '' };
-    case 'rab': return { ...base, rabDoc: r.rab_doc, projectCode: r.project_code, line: N(r.line), type: r.type || 'Barang', kelompok: r.kelompok || '', itemCode: r.item_code, material: r.material, accountCode: r.account_code, accountName: r.account_name, wbs: r.wbs, budgetQty: N(r.budget_qty), unit: r.unit, unitPrice: N(r.unit_price), actualQty: N(r.actual_qty), committedQty: N(r.committed_qty), reservedQty: N(r.reserved_qty), warningAt: N(r.warning_at || 80), zahirProductId: r.zahir_product_id || '', zahirAccountId: r.zahir_account_id || '' };
+    case 'rab': return { ...base, rabDoc: r.rab_doc, projectCode: r.project_code, line: N(r.line), type: r.type || 'Barang', kelompok: r.kelompok || '', taxCode: r.tax_code || '', taxRate: N(r.tax_rate), zahirTaxId: r.zahir_tax_id || '', itemCode: r.item_code, material: r.material, accountCode: r.account_code, accountName: r.account_name, wbs: r.wbs, budgetQty: N(r.budget_qty), unit: r.unit, unitPrice: N(r.unit_price), actualQty: N(r.actual_qty), committedQty: N(r.committed_qty), reservedQty: N(r.reserved_qty), warningAt: N(r.warning_at || 80), zahirProductId: r.zahir_product_id || '', zahirAccountId: r.zahir_account_id || '' };
     case 'inventory': return { ...base, itemCode: r.item_code, material: r.material, kategori: r.kategori, warehouse: r.warehouse, stock: N(r.stock), unit: r.unit, minStock: N(r.min_stock), zahirProductId: r.zahir_product_id || '', zahirCode: r.zahir_code || '', zahirWarehouseId: r.zahir_warehouse_id || '', zahirNonaktif: !!r.zahir_nonaktif, ...(r.stok_zahir ? { stokZahir: r.stok_zahir } : {}) };
     case 'movement': return { ...base, type: r.type, projectCode: r.project_code, material: r.material, warehouse: r.warehouse, qty: N(r.qty), unit: r.unit, date: DSTR(r.date), reference: r.reference, notes: r.notes };
     case 'site': return { ...base, reportNo: r.kode, projectCode: r.project_code, date: DSTR(r.date), author: r.author, activity: r.activity, workerCount: N(r.worker_count), equipment: r.equipment, status: r.status };
@@ -243,8 +249,8 @@ async function insertItems(c, tbl, fkCol, parentId, items) {
   for (let i = 0; i < (items || []).length; i++) {
     const it = items[i];
     await c.query(
-      `INSERT INTO ${tbl} (${fkCol}, line_no, type, item_code, material, account_code, zahir_account_id, zahir_product_id, request_qty, unit, unit_price, discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-      [parentId, i + 1, it.type === 'Jasa' ? 'Jasa' : 'Barang', S(it.itemCode), S(it.material), S(it.accountCode), S(it.zahirAccountId), S(it.zahirProductId), N(it.requestQty), S(it.unit), N(it.unitPrice), N(it.discount)]
+      `INSERT INTO ${tbl} (${fkCol}, line_no, type, item_code, material, account_code, zahir_account_id, zahir_product_id, request_qty, unit, unit_price, discount, tax_code, tax_rate, zahir_tax_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      [parentId, i + 1, it.type === 'Jasa' ? 'Jasa' : 'Barang', S(it.itemCode), S(it.material), S(it.accountCode), S(it.zahirAccountId), S(it.zahirProductId), N(it.requestQty), S(it.unit), N(it.unitPrice), N(it.discount), S(it.taxCode), N(it.taxRate), S(it.zahirTaxId)]
     );
   }
 }
@@ -254,7 +260,7 @@ function valsFor(modul, d) {
     case 'tender': return ['tenderNo', ['project_name', S(d.projectName)], ['customer', S(d.customer)], ['manager', S(d.manager)], ['contact_person', S(d.contactPerson)], ['project_type', S(d.projectType)], ['location', S(d.location)], ['estimated_value', N(d.estimatedValue)], ['estimated_cost', N(d.estimatedCost)], ['deadline', D(d.deadline)], ['start_date', D(d.startDate)], ['end_date', D(d.endDate)], ['status', S(d.status || 'Draft')], ['notes', S(d.notes)], ['project_code', S(d.projectCode)], ['zahir_customer_id', S(d.zahirCustomerId)], ['zahir_manager_id', S(d.zahirManagerId)]];
     case 'project': return ['projectCode', ['project_name', S(d.projectName)], ['customer', S(d.customer)], ['manager', S(d.manager)], ['contact_person', S(d.contactPerson)], ['project_type', S(d.projectType)], ['location', S(d.location)], ['start_date', D(d.startDate)], ['end_date', D(d.endDate)], ['est_finish_date', D(d.estFinishDate)], ['status', S(d.status || 'Not Started')], ['job_order', !!d.jobOrder], ['order_number', S(d.orderNumber)], ['contract_value', N(d.contractValue)], ['budget', N(d.budget)], ['is_active', d.isActive !== false], ['tender_no', S(d.tenderNo)], ['zahir_id', S(d.zahirId)], ['zahir_customer_id', S(d.zahirCustomerId)], ['zahir_manager_id', S(d.zahirManagerId)], ['zahir_status_id', S(d.zahirStatusId)], ['is_parent', !!d.isParent], ['parent_code', S(d.parentCode)], ['zahir_error', S(d.zahirError)], ['zahir_tried', TS(d.zahirTried)], ['zahir_sync', TS(d.zahirSync)]];
     case 'rabdoc': return [null, ['project_code', S(d.projectCode)], ['date', D(d.date)], ['description', S(d.description)], ['parent_rab', S(d.parentRab)]];
-    case 'rab': return [null, ['rab_doc', S(d.rabDoc)], ['project_code', S(d.projectCode)], ['line', Math.trunc(N(d.line))], ['type', d.type === 'Jasa' ? 'Jasa' : 'Barang'], ['kelompok', S(d.kelompok)], ['item_code', S(d.itemCode)], ['material', S(d.material)], ['account_code', S(d.accountCode)], ['account_name', S(d.accountName)], ['wbs', S(d.wbs)], ['budget_qty', N(d.budgetQty)], ['unit', S(d.unit)], ['unit_price', N(d.unitPrice)], ['actual_qty', N(d.actualQty)], ['committed_qty', N(d.committedQty)], ['reserved_qty', N(d.reservedQty)], ['warning_at', N(d.warningAt || 80)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_account_id', S(d.zahirAccountId)]];
+    case 'rab': return [null, ['rab_doc', S(d.rabDoc)], ['project_code', S(d.projectCode)], ['line', Math.trunc(N(d.line))], ['type', d.type === 'Jasa' ? 'Jasa' : 'Barang'], ['kelompok', S(d.kelompok)], ['tax_code', S(d.taxCode)], ['tax_rate', N(d.taxRate)], ['zahir_tax_id', S(d.zahirTaxId)], ['item_code', S(d.itemCode)], ['material', S(d.material)], ['account_code', S(d.accountCode)], ['account_name', S(d.accountName)], ['wbs', S(d.wbs)], ['budget_qty', N(d.budgetQty)], ['unit', S(d.unit)], ['unit_price', N(d.unitPrice)], ['actual_qty', N(d.actualQty)], ['committed_qty', N(d.committedQty)], ['reserved_qty', N(d.reservedQty)], ['warning_at', N(d.warningAt || 80)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_account_id', S(d.zahirAccountId)]];
     case 'procurement': return ['docNo', ['project_code', S(d.projectCode)], ['rab_doc', S(d.rabDoc)], ['vendor', S(d.vendor)], ['warehouse', S(d.warehouse)], ['request_date', D(d.requestDate)], ['needed_date', D(d.neededDate)], ['requester', S(d.requester)], ['requested_by', S(d.requestedBy)], ['notes', S(d.notes)], ['over_reason', S(d.overReason)], ['status', S(d.status || 'Menunggu Approval')], ['zahir_vendor_id', S(d.zahirVendorId)], ['zahir_warehouse_id', S(d.zahirWarehouseId)], ['zahir_requester_id', S(d.zahirRequesterId)]];
     case 'inventory': return [null, ['item_code', S(d.itemCode)], ['material', S(d.material)], ['kategori', S(d.kategori)], ['warehouse', S(d.warehouse)], ['stock', N(d.stock)], ['unit', S(d.unit)], ['min_stock', N(d.minStock)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_code', S(d.zahirCode)], ['zahir_warehouse_id', S(d.zahirWarehouseId)], ['zahir_nonaktif', !!d.zahirNonaktif], ['stok_zahir', TS(d.stokZahir)]];
     case 'movement': return [null, ['type', S(d.type || 'Penerimaan')], ['project_code', S(d.projectCode)], ['material', S(d.material)], ['warehouse', S(d.warehouse)], ['qty', N(d.qty)], ['unit', S(d.unit)], ['date', D(d.date)], ['reference', S(d.reference)], ['notes', S(d.notes)]];

@@ -1203,7 +1203,7 @@ function gambarLaporan() {
 }
 
 /* ---------- integrasi Zahir ---------- */
-const JML_LABEL = { kontak: 'Kontak (pelanggan, vendor, karyawan)', barang: 'Barang', kelompok: 'Kelompok produk', akun: 'Akun (untuk jasa)', gudang: 'Gudang', satuan: 'Satuan', status: 'Status proyek' };
+const JML_LABEL = { kontak: 'Kontak (pelanggan, vendor, karyawan)', barang: 'Barang', kelompok: 'Kelompok produk', pajak: 'Pajak', akun: 'Akun (untuk jasa)', gudang: 'Gudang', satuan: 'Satuan', status: 'Status proyek' };
 const INT = { ganti: false, co: null, coMsg: '' };
 async function pgIntegrasi() {
   await muatBoot(); const b = S.boot, z = zs.get(), ik0 = b.zahir; const log = await api('/api/jejak?n=80');
@@ -1313,10 +1313,10 @@ const TRX = { baris: [], src: [], mode: '', row: null };
 async function sumberBarisPR(projectCode, rabDoc) {
   const [rab, brg] = await Promise.all([muat('rab', true), master('barang')]);
   return rab.filter(r => r.projectCode === projectCode && (rabDoc ? r.rabDoc === rabDoc : r.type !== 'Jasa')).map(r => { const jasa = r.type === 'Jasa'; const z = jasa ? null : brg.find(b => (r.zahirProductId && b.zid === r.zahirProductId) || b.nama.toLowerCase() === String(r.material).toLowerCase());
-    return { type: jasa ? 'Jasa' : 'Barang', material: r.material, kode: jasa ? r.accountCode || '' : r.itemCode || z?.kode || '', accountCode: r.accountCode || '', zahirAccountId: r.zahirAccountId || '', unit: r.unit, harga: N(r.unitPrice), sisa: N(r.availableQty), zid: jasa ? '' : r.zahirProductId || z?.zid || '', wbs: r.wbs || '', line: N(r.line) }; }).sort((a, b) => a.line - b.line);
+    return { type: jasa ? 'Jasa' : 'Barang', material: r.material, kode: jasa ? r.accountCode || '' : r.itemCode || z?.kode || '', accountCode: r.accountCode || '', zahirAccountId: r.zahirAccountId || '', unit: r.unit, harga: N(r.unitPrice), taxCode: r.taxCode || '', taxRate: N(r.taxRate), zahirTaxId: r.zahirTaxId || '', sisa: N(r.availableQty), zid: jasa ? '' : r.zahirProductId || z?.zid || '', wbs: r.wbs || '', line: N(r.line) }; }).sort((a, b) => a.line - b.line);
 }
 // isi baris PR dari RAB: semua baris yang masih punya sisa, qty = sisa budget
-function barisDariRab() { return TRX.src.filter(x => x.sisa > 0).map(x => ({ type: x.type, kode: x.kode, material: x.material, accountCode: x.accountCode, zahirAccountId: x.zahirAccountId, zahirProductId: x.zid, unit: x.unit, unitPrice: x.harga, requestQty: x.sisa, _src: x })); }
+function barisDariRab() { return TRX.src.filter(x => x.sisa > 0).map(x => ({ type: x.type, kode: x.kode, material: x.material, accountCode: x.accountCode, zahirAccountId: x.zahirAccountId, zahirProductId: x.zid, unit: x.unit, unitPrice: x.harga, requestQty: x.sisa, taxCode: x.taxCode, taxRate: x.taxRate, zahirTaxId: x.zahirTaxId, _src: x })); }
 const nilaiB = b => N(b.requestQty) * N(b.unitPrice) * (1 - Math.min(100, Math.max(0, N(b.discount))) / 100);
 async function pgTransaksi(id, modePO) {
   const baru = id === 'baru'; await muat('project');
@@ -1333,7 +1333,7 @@ async function pgTransaksi(id, modePO) {
   const pr = row ? (!PO && st === 'PO Issued' ? { ...row, vendor: row.prVendor ?? row.vendor, warehouse: row.prWarehouse ?? row.warehouse, requester: row.prRequester ?? row.requester, overReason: row.prOverReason ?? row.overReason ?? '' } : { ...row, overReason: row.poOverReason ?? row.overReason ?? '' }) : { requestDate: hariIni(), projectCode: TAB.filterP || '', warehouse: '', overReason: '' };
   const [ven, gud, kar] = await Promise.all([sumber('@vendor'), sumber('@gudang'), sumber('@karyawan')]); SRC.ven = ven; SRC.gud = gud; SRC.kar = kar;
   const docs = (await api('/api/rabdoc').catch(() => [])); TRX.docs = docs;
-  TRX.src = pr.projectCode ? await sumberBarisPR(pr.projectCode, pr.rabDoc) : [];
+  await muatPajak(); TRX.src = pr.projectCode ? await sumberBarisPR(pr.projectCode, pr.rabDoc) : [];
   TRX.rabDoc = pr.rabDoc || '';
   const isPO = PO;   // halaman PR (termasuk PR yang sudah ditarik PO) selalu tampil sebagai PR
   const judul = isPO ? 'Pesanan Pembelian' : 'Purchase Request';
@@ -1355,8 +1355,8 @@ async function pgTransaksi(id, modePO) {
       ${isPO ? '' : `<label class="f"><span>Tanggal dibutuhkan</span><input id="tButuh" type="date" value="${esc(pr.neededDate || '')}"${dis(kunciBaris)}></label>`}
     </div>
     <div class="bud" id="tBud" hidden></div>
-    <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th class="num">Diskon %</th><th class="num">Jumlah</th><th class="bcol">Status budget</th><th class="x"></th></tr></thead><tbody id="tBody"></tbody>
-      ${kunciBaris ? '' : '<tfoot><tr><td colspan="11"><button class="btn ghost small" type="button" id="tAdd">' + ik('plus') + 'Tambah baris</button></td></tr></tfoot>'}</table>
+    <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th class="num">Diskon %</th><th>Pajak</th><th class="num">Jumlah</th><th class="bcol">Status budget</th><th class="x"></th></tr></thead><tbody id="tBody"></tbody>
+      ${kunciBaris ? '' : '<tfoot><tr><td colspan="12"><button class="btn ghost small" type="button" id="tAdd">' + ik('plus') + 'Tambah baris</button></td></tr></tfoot>'}</table>
       <datalist id="dl-tkode"></datalist><datalist id="dl-tnama"></datalist></div>
     <div class="hint warn" id="tOverWrap" style="margin-top:12px" hidden>
       <b id="tOverTitle">Peringatan: Harga atau nilai material melebihi RAB</b>
@@ -1366,7 +1366,7 @@ async function pgTransaksi(id, modePO) {
     <div class="trx-bot">
       <div><label class="f"><span>Keterangan</span><textarea id="tKet" rows="4"${dis(kunciBaris)}>${esc(isPO ? (row.poNotes || '') : pr.notes || '')}</textarea></label>
       ${mode === 'ubah' ? `<small class="muted" style="display:block;margin-top:6px">${st === 'PO Issued' ? `PR ini sudah terkait PO ${esc(row.poNumber || '')}. Anda tetap dapat mengubah data & baris PR; baris PO dapat diubah lewat menu Purchase Order.` : st === 'Approved' ? 'PR ini sudah disetujui. Mengubah isi barang/qty/harga/RAB akan mengajukan ulang ke Approval Center; mengubah nomor PR, pemasok, gudang, atau catatan tidak memerlukan approval ulang.' : 'Anda dapat mengubah nomor PR, header, maupun baris barang.'}</small>` : PO ? '<small class="muted" style="display:block;margin-top:6px">Nomor PO, tanggal, pemasok, gudang, barang/jasa, qty, harga, dan diskon dapat diedit. Jika harga di atas RAB, cukup beri alasan di kotak peringatan.</small>' : ''}</div>
-      <div class="trx-sum"><div><span>Subtotal</span><b id="sSub">0</b></div><div><span>Diskon</span><b id="sDisk">0</b></div><div class="tot"><span>Total</span><b id="sTot">0</b></div></div>
+      <div class="trx-sum"><div><span>Subtotal</span><b id="sSub">0</b></div><div><span>Diskon</span><b id="sDisk">0</b></div><div class="tot"><span>Total (sebelum pajak)</span><b id="sTot">0</b></div><div><span>Pajak</span><b id="sPj">0</b></div><div class="tot pj-tot"><span>Total termasuk pajak</span><b id="sTotPj">0</b></div></div>
     </div>
     <p class="err" id="tErr"></p>
   </div>
@@ -1379,7 +1379,7 @@ async function pgTransaksi(id, modePO) {
   TRX.saran = ''; if (baru || mode === 'po') isiNomor(baru ? 'pr' : 'po');
   muatBudgetTrx(pr.projectCode);
   const pg = $('#page');
-  pg.oninput = e => { if (e.target.id === 'tAlasan' || e.target.id === 'tVen' || e.target.id === 'tOverAlasan') $('#tErr').textContent = ''; const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = TRX.baris[+tr.dataset.i]; const f = e.target.dataset.f; b[f] = e.target.value; if (f === 'kode' || f === 'material') cocokkanBaris(b, f, tr); hitungBaris(tr, b); hitungTotal(); };
+  pg.oninput = e => { if (e.target.id === 'tAlasan' || e.target.id === 'tVen' || e.target.id === 'tOverAlasan') $('#tErr').textContent = ''; const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = TRX.baris[+tr.dataset.i]; const f = e.target.dataset.f; if (f === 'taxCode') pasangPajak(b, e.target.value); else b[f] = e.target.value; if (f === 'kode' || f === 'material') cocokkanBaris(b, f, tr); hitungBaris(tr, b); hitungTotal(); };
   pg.onclick = async e => {
     const pk = e.target.closest('[data-pilih]'); if (pk) { const x = await pilihKontak(pk.dataset.jenis, pk.title); if (x) { const daftar = pk.dataset.pilih === 'tMinta' ? SRC.kar : SRC.ven; $('#' + pk.dataset.pilih).value = x.nama; if (!daftar.some(o => o.zid === x.zid)) daftar.push({ v: x.nama, zid: x.zid }); } return; }
     if (e.target.closest('#tAdd')) { TRX.baris.push({}); gambarBaris(); return; }
@@ -1435,6 +1435,7 @@ function cocokkanBaris(b, dari, tr) {
   if (dari === 'kode') b.material = s.material; else b.kode = s.kode;
   b.type = s.type; b.accountCode = s.accountCode; b.zahirAccountId = s.zahirAccountId;
   if (!b.unit) b.unit = s.unit; if (!N(b.unitPrice)) b.unitPrice = s.harga; b.zahirProductId = s.zid;
+  if (!b.taxCode && s.taxCode) { b.taxCode = s.taxCode; b.taxRate = s.taxRate; b.zahirTaxId = s.zahirTaxId; if (tr) { const ps = tr.querySelector('[data-f=taxCode]'); if (ps) ps.value = s.taxCode; } }   // pajak ikut dari baris RAB
   if (tr) for (const k of ['kode', 'material', 'unit', 'unitPrice']) { const el = tr.querySelector(`[data-f=${k}]`); if (el && el !== document.activeElement) el.value = b[k] ?? ''; }
 }
 function gambarBaris() {
@@ -1449,7 +1450,8 @@ function gambarBaris() {
     <td><input data-f="unit" value="${esc(b.unit || '')}" class="s"${kunci ? ' disabled' : ''}></td>
     <td class="num"><input data-f="unitPrice" type="number" step="any" min="0" value="${esc(b.unitPrice ?? '')}"${harga ? ' disabled' : ''}></td>
     <td class="num"><input data-f="discount" type="number" step="any" min="0" max="100" value="${esc(b.discount || '')}" class="s"${harga ? ' disabled' : ''}></td>
-    <td class="num jml">${rp(nilaiB(b))}</td><td class="sisa bcol">${sisaTeks(b)}</td>
+    <td>${selPajak(b, harga)}</td>
+    <td class="num jml">${jmlHtml(nilaiB(b), b)}</td><td class="sisa bcol">${sisaTeks(b)}</td>
     <td class="x">${kunci ? '' : `<button type="button" class="icon-btn" data-del="${i}" aria-label="Hapus baris"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`}</td></tr>`).join('');
   for (const tr of $('#tBody').querySelectorAll('tr[data-i]')) warnaLebih(tr, TRX.baris[+tr.dataset.i]);
   hitungTotal();
@@ -1477,7 +1479,7 @@ function sisaTeks(b) {
   const pillH = lebih ? `<span class="pill bad" title="Kuantitas melebihi sisa budget RAB">Melebihi qty</span>` : lebihN ? `<span class="pill bad" title="Nilai baris melebihi sisa nilai budget (harga RAB ${esc(rp(hargaRab))})">Melebihi nilai</span>` : hargaLebih ? `<span class="pill warn" title="Harga input melebihi harga RAB (warning)">Harga &gt; RAB</span>` : !isi ? '<span class="pill abu">Isi kuantitas</span>' : sesQ < -1e-9 || sesV < -0.5 ? '<span class="pill warn" title="Tidak melebihi qty/nilai yang sudah diajukan sebelumnya, tetapi sisa RAB sudah terpakai dokumen lain">Sesuai pengajuan</span>' : '<span class="pill ok">Aman</span>';
   return `<div class="bstat ${lebih || lebihN ? 'bad' : hargaLebih ? 'warn' : !isi ? '' : sesQ < -1e-9 || sesV < -0.5 ? 'warn' : 'ok'}">${pillH}<span class="bl" title="Sisa budget RAB: ${angka(Math.max(0, sisa))} ${u} · ${esc(rp(sn))}">Sisa: <b>${angka(Math.max(0, sisa))} ${u}</b> <i>· ${rpPendek(sn)}</i></span>${infoHarga || infoLebih}${isi && !infoLebih && !infoHarga ? `<span class="bl" title="Sisa budget setelah ${dok} ini: ${angka(sesQ)} ${u} · ${esc(rp(sesV))}">Setelah ${dok}: <b class="${sesQ < -1e-9 || sesV < -0.5 ? 'neg' : ''}">${angka(sesQ)} ${u}</b> <i>· ${rpPendek(sesV)}</i></span>` : ''}</div>`;
 }
-function hitungBaris(tr, b) { tr.querySelector('.jml').textContent = rp(nilaiB(b)); const j = tr.querySelector('.jenis'); if (j) j.innerHTML = b.type === 'Jasa' ? '<span class="pill info">Jasa</span>' : b.material ? '<span class="pill">Barang</span>' : ''; const s = tr.querySelector('.sisa'); if (s) s.innerHTML = sisaTeks(b); warnaLebih(tr, b); }
+function hitungBaris(tr, b) { tr.querySelector('.jml').innerHTML = jmlHtml(nilaiB(b), b); const j = tr.querySelector('.jenis'); if (j) j.innerHTML = b.type === 'Jasa' ? '<span class="pill info">Jasa</span>' : b.material ? '<span class="pill">Barang</span>' : ''; const s = tr.querySelector('.sisa'); if (s) s.innerHTML = sisaTeks(b); warnaLebih(tr, b); }
 function warnaLebih(tr, b) { tr.classList.toggle('lebih', !!b._lebih); tr.classList.toggle('warn-row', !b._lebih && !!b._hargaLebih); tr.querySelector('[data-f=requestQty]')?.classList.toggle('lebih', b._lebih === 'q'); tr.querySelector('[data-f=unitPrice]')?.classList.toggle('warn-in', !!b._hargaLebih); tr.querySelector('.jml')?.classList.toggle('lebih', b._lebih === 'v'); }
 function updateOverBox() {
   const wrap = $('#tOverWrap'); if (!wrap) return;
@@ -1486,7 +1488,8 @@ function updateOverBox() {
   wrap.hidden = !msgs.length && !existing;
   if ($('#tOverList')) $('#tOverList').innerHTML = msgs.length ? msgs.map(m => `<div>• ${esc(m)}</div>`).join('') : '';
 }
-function hitungTotal() { let sub = 0, disk = 0; for (const b of TRX.baris) { const k = N(b.requestQty) * N(b.unitPrice); sub += k; disk += k - nilaiB(b); } $('#sSub').textContent = rp(sub); $('#sDisk').textContent = disk ? '− ' + rp(disk) : rp(0); $('#sTot').textContent = rp(sub - disk); TRX.nilai = sub - disk; gambarBudget($('#tBud'), TRX.bud, TRX.jenisBud, TRX.nilai); updateOverBox(); }
+function hitungTotal() { let sub = 0, disk = 0, pj = 0; for (const b of TRX.baris) { const k = N(b.requestQty) * N(b.unitPrice); sub += k; disk += k - nilaiB(b); pj += pajakNilai(nilaiB(b), b); } $('#sSub').textContent = rp(sub); $('#sDisk').textContent = disk ? '− ' + rp(disk) : rp(0); $('#sTot').textContent = rp(sub - disk);
+  if ($('#sPj')) { $('#sPj').textContent = rp(pj); $('#sTotPj').textContent = rp(sub - disk + pj); } TRX.nilai = sub - disk; gambarBudget($('#tBud'), TRX.bud, TRX.jenisBud, TRX.nilai); updateOverBox(); }
 // ---- informasi nilai budget proyek (estimasi biaya) di form RAB / PR / PO ----
 async function muatBudget(projectCode, q = {}) { if (!projectCode) return null; try { return await api(`/api/budget/${encodeURIComponent(projectCode)}?${new URLSearchParams(q)}`); } catch { return null; } }
 async function muatBudgetTrx(projectCode) { TRX.bud = await muatBudget(projectCode, TRX.row ? { kecualiPR: TRX.row.id } : {}); gambarBudget($('#tBud'), TRX.bud, TRX.jenisBud, N(TRX.nilai)); }
@@ -1504,7 +1507,7 @@ function gambarBudget(el, info, jenis, nilai) {
     ${lebih > 0.5 ? `<p class="bud-m">Melebihi estimasi biaya sebesar <b>${rp(lebih)}</b>. ${akibat}</p>` : lv === 'warn' ? `<p class="bud-m">Sudah ${Math.round(pct)}% dari estimasi biaya proyek.</p>` : ''}
     ${jenis === 'rab' && info.pendapatan > 0 && total > info.pendapatan ? `<p class="bud-m">Total RAB juga melebihi budget pendapatan / nilai kontrak ${rp(info.pendapatan)}.</p>` : ''}`;
 }
-const barisIsi = () => TRX.baris.filter(b => String(b.material || '').trim()).map(b => ({ type: b.type || 'Barang', accountCode: b.type === 'Jasa' ? (b.accountCode || b.kode || '') : '', zahirAccountId: b.zahirAccountId || '', itemCode: b.type === 'Jasa' ? '' : (b.kode || ''), material: b.material, requestQty: b.requestQty, unit: b.unit, unitPrice: b.unitPrice || 0, discount: b.discount || 0, zahirProductId: b.zahirProductId || '' }));
+const barisIsi = () => TRX.baris.filter(b => String(b.material || '').trim()).map(b => ({ type: b.type || 'Barang', accountCode: b.type === 'Jasa' ? (b.accountCode || b.kode || '') : '', zahirAccountId: b.zahirAccountId || '', itemCode: b.type === 'Jasa' ? '' : (b.kode || ''), material: b.material, requestQty: b.requestQty, unit: b.unit, unitPrice: b.unitPrice || 0, discount: b.discount || 0, zahirProductId: b.zahirProductId || '', taxCode: b.taxCode || '', taxRate: N(b.taxRate), zahirTaxId: b.zahirTaxId || '' }));
 const zidDari = (list, v) => (list || []).find(o => o.v === v)?.zid || '';
 async function simpanPR(btn) {
   const row = TRX.row; $('#tErr').textContent = '';
@@ -1780,7 +1783,7 @@ const SAT_JASA = () => (SATUAN.find(x => /^pcs$/i.test(x.nama) || /^pcs$/i.test(
 async function pgRab(kode) {
   const baru = kode === 'baru'; await muat('project');
   const doc = baru ? { date: hariIni(), projectCode: TAB.filterP || '', description: '', items: [] } : await api('/api/rabdoc/' + encodeURIComponent(kode));
-  const [brg, akun, sat, kelAll, mb] = await Promise.all([sumber('@barang'), sumber('@akun'), master('satuan'), master('kelompok'), master('barang')]); SATUAN = sat; SRC.rbrg = brg; SRC.rakun = akun;
+  const [brg, akun, sat, kelAll, mb] = await Promise.all([sumber('@barang'), sumber('@akun'), master('satuan'), master('kelompok'), master('barang'), muatPajak()]); SATUAN = sat; SRC.rbrg = brg; SRC.rakun = akun;
   // kolom Jenis = kelompok produk Zahir: kelompok kontrol stok → baris barang (disaring per kelompok), selain itu → baris jasa (akun)
   const KEL = kelAll.filter(k => k.data.aktif !== false), katBrg = new Map(mb.map(x => [x.nama.toLowerCase(), x.data.kategori || '']));
   const kelDari = nama => KEL.find(k => k.nama.toLowerCase() === String(nama || '').toLowerCase());
@@ -1806,14 +1809,14 @@ async function pgRab(kode) {
         <ul>${doc.subRab.map(x => `<li style="--lv:${x.tingkat - 1}"><a href="#/rab/${encodeURIComponent(x.kode)}"><b>${esc(x.kode)}</b></a><span class="muted">${esc(x.projectCode)}${x.description ? ' · ' + esc(x.description) : ''}</span><b class="num">${rp(x.total)}</b></li>`).join('')}</ul>
         <div class="rab-str-tot"><span>RAB ini <b>${rp(doc.rekap.sendiri)}</b></span><span>Sub-RAB <b>${rp(doc.rekap.sub)}</b></span><span class="tot">Total gabungan <b>${rp(doc.rekap.total)}</b></span></div></div>` : ''}
     </div>` : ''}
-    <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
-      <tfoot><tr><td colspan="11"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn" title="Kolom yang dikenali: Jenis, Kode, Nama/Uraian, WBS, Qty, Satuan, Harga satuan">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt,.tsv" hidden>` : ''}</div></td></tr></tfoot></table>
+    <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th>Pajak</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
+      <tfoot><tr><td colspan="12"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn" title="Kolom yang dikenali: Jenis, Kode, Nama/Uraian, WBS, Qty, Satuan, Harga satuan">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt,.tsv" hidden>` : ''}</div></td></tr></tfoot></table>
       <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>${KEL.filter(k => k.data.stok).map(k => { const isi = brg.filter(o => (katBrg.get(o.v.toLowerCase()) || '').toLowerCase() === k.nama.toLowerCase());
         return `<datalist id="${dlKel(k)}">${isi.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist><datalist id="${dlKelK(k)}">${isi.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist>`; }).join('')}
       <datalist id="dl-rsat">${sat.map(o => `<option value="${esc(o.nama)}">${esc(o.kode && o.kode !== o.nama ? o.kode : '')}</option>`).join('')}</datalist><datalist id="dl-rak">${akun.map(o => `<option value="${esc(o.v)}">${esc(o.nama)}${o.tipe ? ' · ' + esc(o.tipe) : ''}</option>`).join('')}</datalist></div>
     <div class="trx-bot">
       <div>${!akun.length ? '<p class="hint warn">Daftar akun Zahir belum disinkronkan. Buka Integrasi Zahir → Sinkronkan "Akun" agar baris jasa bisa memilih akun.</p>' : ''}<div class="bud" id="rBud" hidden></div></div>
-      <div class="trx-sum"><div><span>Total barang</span><b id="rTB">0</b></div><div><span>Total jasa</span><b id="rTJ">0</b></div><div class="tot"><span>Total RAB</span><b id="rTot">0</b></div></div>
+      <div class="trx-sum"><div><span>Total barang</span><b id="rTB">0</b></div><div><span>Total jasa</span><b id="rTJ">0</b></div><div class="tot"><span>Total RAB (sebelum pajak)</span><b id="rTot">0</b></div><div><span>Pajak</span><b id="rTP">0</b></div><div class="tot pj-tot"><span>Total termasuk pajak</span><b id="rTPT">0</b></div></div>
     </div>
     <p class="err" id="rErr"></p>
   </div>
@@ -1828,11 +1831,13 @@ async function pgRab(kode) {
       <td class="num"><input data-f="budgetQty" type="number" step="any" min="0" value="${esc(b.budgetQty ?? '')}"></td>
       <td><input data-f="unit" class="s" list="dl-rsat" value="${esc(b.unit || '')}"></td>
       <td class="num"><input data-f="unitPrice" type="number" step="any" min="0" value="${esc(b.unitPrice ?? '')}"></td>
-      <td class="num jml">${rp(N(b.budgetQty) * N(b.unitPrice))}</td>${baru ? '' : `<td class="num">${used ? `${angka(used)} ${esc(b.unit || '')}` : '—'}</td>`}
+      <td>${selPajak(b, false)}</td>
+      <td class="num jml">${jmlHtml(N(b.budgetQty) * N(b.unitPrice), b)}</td>${baru ? '' : `<td class="num">${used ? `${angka(used)} ${esc(b.unit || '')}` : '—'}</td>`}
       <td class="x">${used ? '' : `<button type="button" class="icon-btn" data-del="${i}" aria-label="Hapus baris"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`}</td></tr>`; }).join('');
     total();
   };
-  const total = () => { let tb = 0, tj = 0; for (const b of RAB.baris) { const j = N(b.budgetQty) * N(b.unitPrice); if (b.type === 'Jasa') tj += j; else tb += j; } $('#rTB').textContent = rp(tb); $('#rTJ').textContent = rp(tj); $('#rTot').textContent = rp(tb + tj);
+  const total = () => { let tb = 0, tj = 0, tp = 0; for (const b of RAB.baris) { const j = N(b.budgetQty) * N(b.unitPrice); tp += pajakNilai(j, b); if (b.type === 'Jasa') tj += j; else tb += j; } $('#rTB').textContent = rp(tb); $('#rTJ').textContent = rp(tj); $('#rTot').textContent = rp(tb + tj);
+    $('#rTP').textContent = rp(tp); $('#rTPT').textContent = rp(tb + tj + tp);
     RAB.nilai = tb + tj; gambarBudget($('#rBud'), RAB.bud, 'rab', RAB.nilai); };
   const muatBud = async () => { RAB.bud = await muatBudget($('#rProj').value, baru ? {} : { kecualiRab: doc.rabNo }); total(); };
   // pilihan RAB induk: RAB proyek ini atau proyek induk di atasnya; bukan dirinya dan bukan sub-RAB-nya
@@ -1861,7 +1866,7 @@ async function pgRab(kode) {
   };
   gambar(); total(); muatBud();
   const pg = $('#page');
-  pg.oninput = e => { const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = RAB.baris[+tr.dataset.i], f = e.target.dataset.f; if (!f || f === 'type') return; b[f] = e.target.value; if (['itemCode', 'accountCode', 'material'].includes(f)) cocok(b, f, tr); tr.querySelector('.jml').textContent = rp(N(b.budgetQty) * N(b.unitPrice)); total(); };
+  pg.oninput = e => { const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = RAB.baris[+tr.dataset.i], f = e.target.dataset.f; if (!f || f === 'type') return; if (f === 'taxCode') pasangPajak(b, e.target.value); else b[f] = e.target.value; if (['itemCode', 'accountCode', 'material'].includes(f)) cocok(b, f, tr); tr.querySelector('.jml').innerHTML = jmlHtml(N(b.budgetQty) * N(b.unitPrice), b); total(); };
   pg.onchange = async e => {
     if (e.target.id === 'rProj') { isiInduk(); return muatBud(); }
     if (e.target.id === 'rImpFile') {
@@ -1894,7 +1899,7 @@ async function pgRab(kode) {
     if (e.target.closest('#rRev')) return dlgRevisi(doc.rabNo, RAB.baris);
     if (e.target.closest('#rSimpan')) {
       const btn = $('#rSimpan'); $('#rErr').textContent = '';
-      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, parentRab: $('#rInduk').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', kelompok: b.kelompok || '', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
+      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, parentRab: $('#rInduk').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', kelompok: b.kelompok || '', taxCode: b.taxCode || '', taxRate: N(b.taxRate), zahirTaxId: b.zahirTaxId || '', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
       if (!body.projectCode) return void ($('#rErr').textContent = 'Pilih proyek.'); if (!body.items.length) return void ($('#rErr').textContent = 'Isi minimal satu baris.');
       if (!baru) { body.alasan = await mintaAlasan('Alasan revisi RAB', 'Bila baris berubah, isi RAB sebelumnya disimpan di Riwayat revisi beserta alasan ini.'); if (!body.alasan) return; }
       busy(btn, true, 'Menyimpan…');
@@ -2473,3 +2478,16 @@ async function dlgDaftarKelompok(segar = false) {
   $('#klBaru')?.addEventListener('click', () => dlgKelompok(() => dlgDaftarKelompok(true)));
   $('#klSync').onclick = async () => { const b = $('#klSync'); busy(b, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['kelompok'] } })); if (r.galat?.kelompok) throw new Error(r.galat.kelompok); delete MASTER.kelompok; toast('Kelompok produk disinkronkan.'); await dlgDaftarKelompok(true); } catch (x) { toast(x.message, 'galat'); busy(b, false); } };
 }
+
+
+// ---------- Pajak per baris (RAB, PR, PO): master /api/v2/taxes yang berlaku untuk pembelian. Harga satuan selalu SEBELUM pajak. ----------
+let PAJAK = [];
+async function muatPajak() { try { PAJAK = (await master('pajak')).filter(t => t.data.beli !== false && t.data.aktif !== false); } catch { PAJAK = []; } return PAJAK; }
+const pajakNilai = (dpp, b) => Math.round(N(dpp) * Math.min(100, Math.max(0, N(b.taxRate))) / 100 * 100) / 100;
+function pasangPajak(b, kode) { const t = PAJAK.find(x => x.kode === kode); b.taxCode = t ? t.kode : ''; b.taxRate = t ? N(t.data.rate) : 0; b.zahirTaxId = t ? t.zid : ''; }
+function selPajak(b, dis) {
+  if (!PAJAK.length && !b.taxCode) return '<span class="muted small" title="Daftar pajak belum disinkronkan dari Zahir (Integrasi Zahir → Sinkronkan)">—</span>';
+  const ada = PAJAK.some(t => t.kode === b.taxCode);
+  return `<select data-f="taxCode" class="s pj-sel"${dis ? ' disabled' : ''} aria-label="Pajak"><option value="">Tanpa pajak</option>${PAJAK.map(t => `<option value="${esc(t.kode)}"${t.kode === b.taxCode ? ' selected' : ''}>${esc(t.kode)} · ${angka(t.data.rate)}%</option>`).join('')}${b.taxCode && !ada ? `<option value="${esc(b.taxCode)}" selected>${esc(b.taxCode)} · ${angka(b.taxRate)}%</option>` : ''}</select>`;
+}
+const jmlHtml = (dpp, b) => `${rp(dpp)}${b.taxCode && N(b.taxRate) ? `<span class="sub pj-sub">+ ${esc(b.taxCode)} ${rp(pajakNilai(dpp, b))}</span>` : ''}`;

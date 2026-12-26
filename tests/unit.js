@@ -169,6 +169,7 @@ describe('repo.js — skema tabel master & modul terpisah', () => {
       'master_products',
       'master_contacts',
       'master_product_categories',
+      'master_taxes',
     ]);
     assert.deepEqual(Object.values(repo.MODUL_TBL), [
       'tenders',
