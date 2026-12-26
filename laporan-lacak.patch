@@ -1,0 +1,117 @@
+From 28ed62af118b51ac9e57c2217b9347f1a61da82d Mon Sep 17 00:00:00 2001
+From: Dynamic CMS <cms@local>
+Date: Sat, 26 Dec 2026 07:23:14 +0700
+Subject: [PATCH] Laporan Lacak Persediaan (per proyek x barang) + tautan dari
+ dialog Lacak
+
+---
+ logika.js          | 27 +++++++++++++++++++++++++++
+ public/app.js      |  3 ++-
+ public/cms.css     |  1 +
+ public/modul.js    |  1 +
+ tests/integrasi.js |  3 +++
+ 5 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/logika.js b/logika.js
+index 40fbd73..1dd3271 100644
+--- a/logika.js
++++ b/logika.js
+@@ -809,9 +809,36 @@ const DEPS_LAPORAN = {
+   tender: ['tender'],
+   rab: ['project', 'rab', 'procurement'],
+ };
++// laporan Lacak Persediaan: satu baris per proyek × barang — RAB → PR → PO → diterima → dipakai, plus sisa & stok
++async function lapJejak(c) {
++  const proyek = (await c.query(`SELECT kode, project_name FROM projects`)).rows, nmP = new Map(proyek.map(p => [p.kode, p.project_name]));
++  const label = k => k ? `${k}${nmP.get(k) ? ' — ' + nmP.get(k) : ''}` : '(tanpa proyek)';
++  // kode barang → nama baku (dari inventori/master) supaya baris yang sama tidak terpecah karena penulisan nama berbeda
++  const kodeNama = new Map(); for (const r of (await c.query(`SELECT kode, nama FROM master_products WHERE kode <> '' UNION ALL SELECT item_code, material FROM inventory_items WHERE item_code <> ''`)).rows) if (!kodeNama.has(r.kode.toLowerCase())) kodeNama.set(r.kode.toLowerCase(), r.nama);
++  const peta = new Map();
++  const baris = (pj, kode, mat, unit) => { kode = String(kode || '').trim(); const nama = (kode && kodeNama.get(kode.toLowerCase())) || String(mat || '').trim(); if (!nama) return null;
++    const k = (pj || '') + '\u0000' + nama.toLowerCase(); let b = peta.get(k);
++    if (!b) peta.set(k, b = { pj: pj || '', kode, nama, unit: unit || '', rab: 0, pr: 0, prBelum: 0, po: 0, terimaPo: 0, terima: 0, pakai: 0 });
++    if (!b.kode && kode) b.kode = kode; if (!b.unit && unit) b.unit = unit; return b; };
++  for (const r of (await c.query(`SELECT project_code, item_code, material, max(unit) AS unit, sum(budget_qty)::float8 AS q FROM rab_items WHERE type = 'Barang' GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) b.rab += N(r.q); }
++  for (const r of (await c.query(`SELECT p.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.request_qty)::float8 AS q, sum(i.request_qty) FILTER (WHERE p.status <> 'PO Issued')::float8 AS belum
++      FROM purchase_request_items i JOIN purchase_requests p ON p.id = i.pr_id WHERE coalesce(i.type, 'Barang') = 'Barang' AND p.status NOT IN ('Ditolak', 'Cancelled', 'Dibatalkan') GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.pr += N(r.q); b.prBelum += N(r.belum); } }
++  for (const r of (await c.query(`SELECT o.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.request_qty)::float8 AS q FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.po_id WHERE coalesce(i.type, 'Barang') = 'Barang' GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) b.po += N(r.q); }
++  for (const r of (await c.query(`SELECT g.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.qty)::float8 AS q, sum(i.qty) FILTER (WHERE coalesce(g.po_number, '') <> '')::float8 AS qpo FROM goods_receipt_items i JOIN goods_receipts g ON g.id = i.gr_id GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.terima += N(r.q); b.terimaPo += N(r.qpo); } }
++  for (const r of (await c.query(`SELECT project_code, material, max(unit) AS unit, sum(abs(qty))::float8 AS q FROM stock_movements WHERE type ~* '(pemakaian|pakai|keluar|out)' GROUP BY 1, 2`)).rows) { const b = baris(r.project_code, '', r.material, r.unit); if (b) b.pakai += N(r.q); }
++  const stok = new Map(); for (const r of (await c.query(`SELECT lower(material) AS m, sum(stock)::float8 AS q FROM inventory_items GROUP BY 1`)).rows) stok.set(r.m, N(r.q));
++  const R = v => Math.round(N(v) * 10000) / 10000;
++  return [...peta.values()].sort((a, b) => label(a.pj).localeCompare(label(b.pj), 'id', { numeric: true }) || a.nama.localeCompare(b.nama, 'id')).map(b => {
++    const poBelum = Math.max(0, b.po - b.terimaPo), sisaRab = b.rab ? b.rab - b.pr : 0;
++    const status = b.rab && b.pr > b.rab + 1e-9 ? 'PR melebihi RAB' : b.prBelum > 0 ? 'Belum PO' : poBelum > 0 ? 'Menunggu penerimaan' : b.rab && sisaRab > 0 && !b.pr ? 'Belum diminta' : b.rab && sisaRab > 0 ? 'Sebagian diminta' : b.pr || b.terima ? 'Tuntas' : 'Hanya di RAB';
++    return { Proyek: label(b.pj), 'Kode barang': b.kode, Material: b.nama, Satuan: b.unit, RAB: R(b.rab), PR: R(b.pr), PO: R(b.po), 'Belum PO': R(b.prBelum), Diterima: R(b.terima), 'Belum diterima': R(poBelum),
++      Dipakai: R(b.pakai), 'Sisa RAB': R(sisaRab), '% diterima': b.po ? Math.round(b.terimaPo / b.po * 1000) / 10 : 0, Stok: R(stok.get(b.nama.toLowerCase()) || 0), Status: status };
++  });
++}
+ async function laporan(jenis) {
+   const c = await db.connect();
+   try {
++    if (jenis === 'jejak') return await lapJejak(c);
+     const def = MODUL[jenis];
+     if (!DEPS_LAPORAN[jenis] && !def) throw bad('Laporan tidak dikenal.', 404);
+     const mods = DEPS_LAPORAN[jenis] || ['project', jenis, ...(jenis === 'project' ? ['progress'] : [])];
+diff --git a/public/app.js b/public/app.js
+index c078e3a..65a0b0c 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -1018,7 +1018,7 @@ const rpRingkas = v => { const n = N(v), a = Math.abs(n), f = (x, s) => 'Rp ' +
+ const LAP_GRUP = [
+   { k: 'proyek', nama: 'Laporan Proyek & Tender', ket: 'Pipeline tender, progress pekerjaan, dan laporan harian lapangan.', ik: 'project', w: '#2F6FAE', bg: '#E6EFF8', daftar: [['Tender', ['tender']], ['Pelaksanaan', ['progress', 'site']]] },
+   { k: 'anggaran', nama: 'Laporan Anggaran', ket: 'RAB proyek dan kontrol material budget terhadap pemakaian.', ik: 'rab', w: '#1E8C82', bg: '#E1F2F0', daftar: [['RAB', ['rab']], ['Budget control', ['budget']]] },
+-  { k: 'pengadaan', nama: 'Laporan Pengadaan & Stok', ket: 'Purchase request, pesanan pembelian, purchase receipt, dan saldo material.', ik: 'procurement', w: '#C26A1E', bg: '#FBEBDD', daftar: [['Pembelian', ['procurement', 'receipt']], ['Persediaan', ['inventory']]] },
++  { k: 'pengadaan', nama: 'Laporan Pengadaan & Stok', ket: 'Purchase request, pesanan pembelian, purchase receipt, dan saldo material.', ik: 'procurement', w: '#C26A1E', bg: '#FBEBDD', daftar: [['Pembelian', ['procurement', 'receipt']], ['Persediaan', ['jejak', 'inventory']]] },
+   { k: 'keuangan', nama: 'Laporan Keuangan Proyek', ket: 'Biaya actual, purchase receipt, komitmen, accrual, dan profitabilitas proyek.', ik: 'cost', w: '#8A4FA0', bg: '#F1E6F5', daftar: [['Biaya & Receipt', ['cost', 'receipt']], ['Profitabilitas', ['profit']]] },
+ ];
+ const grupLap = j => LAP_GRUP.find(g => g.daftar.some(([, ks]) => ks.includes(j)));
+@@ -2219,6 +2219,7 @@ function gambarJejak() {
+     <header class="jj-kepala">
+       <div class="jj-id"><span class="jj-ikon">${ik('inventory')}</span><div><h3>${esc(d.material || d.kode)}</h3>
+         <div class="jj-meta">${d.kode ? `<span class="jj-kode">${esc(d.kode)}</span>` : ''}<span>${d.baris.length} transaksi</span>${proyekAda.length ? `<span>${proyekAda.length} proyek</span>` : ''}</div></div></div>
++      <a class="btn small ghost" href="#/reports/jejak" onclick="tutupDlg()" title="Semua barang dalam satu laporan">${ik('reports')}Laporan semua barang</a>
+       <label class="jj-filter"><select id="jjProyek" aria-label="Filter proyek"><option value="">Semua proyek</option>${proyekAda.concat(JJ.proyek && !proyekAda.includes(JJ.proyek) ? [JJ.proyek] : []).map(p => `<option value="${esc(p)}"${p === JJ.proyek ? ' selected' : ''}>${esc(p)}${namaProyek(p) ? ' — ' + esc(namaProyek(p)) : ''}</option>`).join('')}</select></label>
+     </header>
+     <div class="jj-atas">
+diff --git a/public/cms.css b/public/cms.css
+index ca9dc11..0c30a7c 100644
+--- a/public/cms.css
++++ b/public/cms.css
+@@ -637,6 +637,7 @@ tr.rev-ubah td { background: rgba(227, 146, 32, .08); }
+ .jj-rab{--c:var(--rab);--c50:var(--rab-50)} .jj-pr{--c:var(--pr);--c50:var(--pr-50)} .jj-po{--c:var(--po);--c50:var(--po-50)}
+ .jj-penerimaan{--c:var(--gr);--c50:var(--gr-50)} .jj-pemakaian{--c:var(--use);--c50:var(--use-50)}
+ .jj-kepala{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
++.jj-kepala > .btn{margin-left:auto}
+ .jj-id{display:flex;align-items:center;gap:14px;min-width:0}
+ .jj-ikon{flex:none;width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(140deg,var(--blue),#0F4E85);color:#fff;box-shadow:0 6px 16px rgba(27,116,181,.28)}
+ .jj-ikon svg{width:22px;height:22px}
+diff --git a/public/modul.js b/public/modul.js
+index 35b4825..dc9c27d 100644
+--- a/public/modul.js
++++ b/public/modul.js
+@@ -89,6 +89,7 @@
+     ['budget', 'Material Budget vs Actual', 'Budget control', 'Budget, actual, komitmen, reservasi, dan sisa per material.'],
+     ['procurement', 'Procurement Status', 'Procurement', 'PR, PO, vendor, dan status kirim ke Zahir.'],
+     ['inventory', 'Material Stock', 'Inventory', 'Saldo item, gudang, dan stok minimum.'],
++    ['jejak', 'Lacak Persediaan', 'Inventory', 'Per barang dan proyek: anggaran RAB, diminta (PR), sudah PO, diterima, dipakai, stok, serta sisa yang belum PO atau belum diterima.'],
+     ['site', 'Daily Site Report', 'Operasional', 'Laporan harian dan aktivitas lapangan.'],
+     ['progress', 'Project Progress', 'Proyek', 'Rencana dibanding progress aktual.'],
+     ['cost', 'Project Cost Summary', 'Keuangan', 'Biaya actual, komitmen, accrual, dan actual Purchase Receipt Zahir per proyek.'],
+diff --git a/tests/integrasi.js b/tests/integrasi.js
+index e6cb8ab..0e2f6de 100644
+--- a/tests/integrasi.js
++++ b/tests/integrasi.js
+@@ -128,6 +128,9 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
+     assert.match(j.baris.find(x => x.jenis === 'PR').ket, /^PO /);
+     const k = await A.api('/api/stok/jejak?kode=smn-pc50'); assert.strictEqual(k.material, 'Semen Portland 50kg'); assert.strictEqual(k.ringkas.po, 200);
+     await assert.rejects(A.api('/api/stok/jejak'), /Pilih barang/);
++    // laporan Lacak Persediaan: angka sama dengan dialog Lacak, per proyek × barang
++    const lap = await A.api('/api/laporan/jejak'); const b = lap.find(x => x.Proyek.startsWith(PRJ + ' ') && x.Material === 'Semen Portland 50kg');
++    assert.deepStrictEqual([b.RAB, b.PR, b.PO, b['Belum PO'], b.Diterima, b['Belum diterima'], b.Dipakai, b['Sisa RAB'], b['% diterima'], b.Status], [1000, 200, 200, 0, 120, 80, 100, 800, 60, 'Menunggu penerimaan']);
+   });
+ 
+   it('impor RAB dari CSV dan .xlsx', async () => {
+-- 
+2.43.0
+

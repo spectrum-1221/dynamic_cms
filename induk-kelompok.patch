@@ -1,0 +1,981 @@
+From f92ea9eb26e78af5d8b3b886b046231f6e9c8438 Mon Sep 17 00:00:00 2001
+From: Dynamic CMS <cms@local>
+Date: Fri, 25 Dec 2026 22:17:25 +0700
+Subject: [PATCH] Proyek induk & sub-proyek, RAB induk & sub-RAB + rekap,
+ kelompok produk & produk baru ke Zahir, Jenis RAB dari kelompok produk
+
+---
+ AGENTS.md           |   4 +-
+ db.js               |  12 +++
+ logika.js           |  88 +++++++++++++++++++-
+ public/app.js       | 199 ++++++++++++++++++++++++++++++++++++++++----
+ public/cms.css      |  48 +++++++++++
+ public/modul.js     |   6 +-
+ repo.js             |  41 +++++----
+ server.js           |  88 +++++++++++++++++++-
+ tests/integrasi.js  |  60 +++++++++++++
+ tests/mock-zahir.js |  16 +++-
+ tests/unit.js       |   1 +
+ 11 files changed, 523 insertions(+), 40 deletions(-)
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 4c8f1dc..20bf485 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -13,6 +13,8 @@
+ - Data: satu data CMS = satu database PostgreSQL. Semua query data lewat `db.q`/`db.connect()` (database data CMS aktif via AsyncLocalStorage); `db.pool.query` hanya untuk tabel global (pengguna, ruang, sesi).
+ - Tabel per modul (tenders, projects, rab_docs, rab_items, purchase_requests(+_items), purchase_orders(+_items), goods_receipts(+_items), inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, variation_orders, termins, subcontracts, subcontract_opnames, rab_revisions, lampiran); master Zahir di `master_*`; jejak aktivitas di `jejak`; pengaturan di `pengaturan` (k/v jsonb: `umum`, `approver` = hak approval & akses per pengguna, `zahir`, …).
+ - Budget per baris RAB: `available = budget − actual − committed − reserved − PR tertahan`. PO → committed; penerimaan barang → reserved; pemakaian → actual (memakai reserved dulu); BAPP jasa & opname subkon → actual.
+-- Ke Zahir: GET master & laporan; POST/PUT proyek; POST/PUT/DELETE pesanan pembelian; POST faktur penjualan dari termin (BELUM TERVERIFIKASI).
++- Struktur induk: `projects.is_parent/parent_code` (induk dipilih dari proyek CMS bertanda induk; induk dikirim ke Zahir lebih dulu, sub membawa `parent{id}`), `rab_docs.parent_rab` (RAB induk dari proyek yang sama atau proyek induknya), rekap `GET /api/project/:kode/rekap` (`L.rekapInduk`).
++- Kelompok produk (`master_product_categories`, `/api/v2/product_categories`) & produk baru dibuat dari Inventory: `POST /api/zahir/kelompok`, `POST /api/zahir/produk`; akun wajib per saklar (`AKUN_KELOMPOK`). Kolom Jenis RAB = kelompok produk (`rab_items.kelompok`).
++- Ke Zahir: GET master & laporan; POST/PUT proyek; POST kelompok produk & produk; POST/PUT/DELETE pesanan pembelian; POST faktur penjualan dari termin (BELUM TERVERIFIKASI).
+ - Uji: `npm test` (unit), `npm run test:integrasi` (server + PostgreSQL bawaan/`TEST_DATABASE_URL` + `tests/mock-zahir.js`), `tests/e2e.js` (Playwright). CI: `.github/workflows/ci.yml`.
+ - File baru di root yang dipakai server wajib ditambahkan ke `build.files` di `package.json` (aplikasi desktop).
+diff --git a/db.js b/db.js
+index 50484e6..e2daff9 100644
+--- a/db.js
++++ b/db.js
+@@ -117,6 +117,11 @@ const DATA = [
+      kategori text NOT NULL DEFAULT '', min_stok numeric(18,4) NOT NULL DEFAULT 0,
+      persediaan boolean NOT NULL DEFAULT true, aktif boolean NOT NULL DEFAULT true, diambil timestamptz NOT NULL DEFAULT now())`,
+   `CREATE INDEX IF NOT EXISTS master_products_kode ON master_products (kode)`,
++  // kelompok produk Zahir (/api/v2/product_categories): saklar kontrol stok / beli / jual + akun bawaan (default_account)
++  `CREATE TABLE IF NOT EXISTS master_product_categories (
++     zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
++     stok boolean NOT NULL DEFAULT true, beli boolean NOT NULL DEFAULT true, jual boolean NOT NULL DEFAULT true, aktif boolean NOT NULL DEFAULT true,
++     akun jsonb NOT NULL DEFAULT '{}'::jsonb, diambil timestamptz NOT NULL DEFAULT now())`,
+   `CREATE TABLE IF NOT EXISTS master_contacts (
+      zid text PRIMARY KEY, kode text NOT NULL DEFAULT '', nama text NOT NULL DEFAULT '',
+      is_vendor boolean, is_customer boolean, is_employee boolean, diambil timestamptz NOT NULL DEFAULT now())`,
+@@ -153,6 +158,12 @@ const DATA = [
+      date date, description text NOT NULL DEFAULT '',
+      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+   `CREATE INDEX IF NOT EXISTS rab_docs_proyek ON rab_docs (project_code)`,
++  // struktur induk: proyek induk (is_parent) → sub-proyek (parent_code); RAB induk → sub-RAB (parent_rab)
++  `ALTER TABLE projects ADD COLUMN IF NOT EXISTS is_parent boolean NOT NULL DEFAULT false`,
++  `ALTER TABLE projects ADD COLUMN IF NOT EXISTS parent_code text NOT NULL DEFAULT ''`,
++  `CREATE INDEX IF NOT EXISTS projects_induk ON projects (parent_code)`,
++  `ALTER TABLE rab_docs ADD COLUMN IF NOT EXISTS parent_rab text NOT NULL DEFAULT ''`,
++  `CREATE INDEX IF NOT EXISTS rab_docs_induk ON rab_docs (parent_rab)`,
+ 
+   `CREATE TABLE IF NOT EXISTS rab_items (
+      id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE,
+@@ -165,6 +176,7 @@ const DATA = [
+      warning_at numeric(8,2) NOT NULL DEFAULT 80,
+      zahir_product_id text NOT NULL DEFAULT '', zahir_account_id text NOT NULL DEFAULT '',
+      dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
++  `ALTER TABLE rab_items ADD COLUMN IF NOT EXISTS kelompok text NOT NULL DEFAULT ''`,   // kelompok produk Zahir (kolom Jenis di form RAB)
+   `CREATE INDEX IF NOT EXISTS rab_items_proyek ON rab_items (project_code)`,
+   `CREATE INDEX IF NOT EXISTS rab_items_rabdoc ON rab_items (rab_doc)`,
+ 
+diff --git a/logika.js b/logika.js
+index fc02a89..40fbd73 100644
+--- a/logika.js
++++ b/logika.js
+@@ -371,6 +371,8 @@ async function hapus(modul, id, user) {
+   try {
+     await c.query('BEGIN'); const r = await satu(c, modul, id, true);
+     if (modul === 'project') {
++      const anak = (await c.query(`SELECT count(*)::int AS n FROM projects WHERE parent_code = $1`, [r.kode])).rows[0].n;
++      if (anak) throw bad(`Proyek ${r.kode} masih menjadi induk ${anak} sub-proyek. Lepaskan sub-proyeknya dulu.`);
+       const deps = ['rab_docs', 'rab_items', 'purchase_requests', 'stock_movements', 'site_reports', 'project_costs', 'progress_reports', 'approvals', 'variation_orders', 'termins', 'subcontracts', 'subcontract_opnames'];
+       const sql = deps.map(t => `(SELECT count(*)::int FROM ${t} WHERE project_code = $1)`).join(' + ');
+       const n = (await c.query(`SELECT (${sql})::int AS n`, [r.kode])).rows[0].n;
+@@ -417,6 +419,62 @@ async function putuskan(id, setuju, user, catatan) {
+ }
+ // efek keputusan approval akhir pada dokumen asalnya (VO, termin, SPK, opname). PR ditangani di putuskan().
+ const PUTUSAN = {}, SEBELUM = {}, SESUDAH = {}, HAPUS = {};
++// ---- struktur proyek: proyek induk (isParent) membawahi sub-proyek (parentCode). Induk dipilih dari proyek CMS yang ditandai induk. ----
++SEBELUM.project = async (c, data, lamaR, user, set, body = {}) => {
++  const kode = lamaR ? lamaR.kode : null;
++  if (lamaR && body.isParent === undefined) data.isParent = !!lamaR.data.isParent;      // pemanggil lama yang tidak mengirim kolom ini: pertahankan
++  if (lamaR && body.parentCode === undefined) data.parentCode = lamaR.data.parentCode || '';
++  data.isParent = !!data.isParent; data.parentCode = String(data.parentCode || '').trim();
++  if (data.parentCode) {
++    if (kode && data.parentCode === kode) throw bad('Proyek tidak bisa menjadi induk dirinya sendiri.');
++    const p = (await c.query(`SELECT kode, is_parent, parent_code FROM projects WHERE kode = $1`, [data.parentCode])).rows[0];
++    if (!p) throw bad(`Proyek induk ${data.parentCode} tidak ditemukan.`);
++    if (!p.is_parent) throw bad(`${data.parentCode} belum ditandai sebagai proyek induk. Buka proyek itu lalu nyalakan "Proyek induk".`);
++    if (kode) for (let k = p.parent_code, n = 0; k && n < 50; n++) {   // cegah lingkaran: induk tidak boleh berada di bawah proyek ini
++      if (k === kode) throw bad(`${data.parentCode} adalah sub-proyek dari ${kode}, jadi tidak bisa dijadikan induknya.`);
++      k = (await c.query(`SELECT parent_code FROM projects WHERE kode = $1`, [k])).rows[0]?.parent_code || '';
++    }
++  }
++  if (kode && !data.isParent) {
++    const n = (await c.query(`SELECT count(*)::int AS n FROM projects WHERE parent_code = $1`, [kode])).rows[0].n;
++    if (n) throw bad(`${kode} masih menjadi induk ${n} sub-proyek. Pindahkan atau lepaskan sub-proyeknya dulu sebelum mematikan "Proyek induk".`);
++  }
++};
++// semua sub-proyek (bertingkat) di bawah satu induk
++async function turunanProyek(c, kode) {
++  const r = await c.query(`WITH RECURSIVE t AS (SELECT kode, parent_code, 1 AS lv FROM projects WHERE parent_code = $1
++    UNION ALL SELECT p.kode, p.parent_code, t.lv + 1 FROM projects p JOIN t ON p.parent_code = t.kode WHERE t.lv < 20) SELECT kode, parent_code, lv FROM t`, [kode]);
++  return r.rows;
++}
++// rekap proyek induk: anggaran, RAB, PO, actual dan sisa semua sub-proyek
++async function rekapInduk(kode) {
++  const c = await db.connect();
++  try {
++    const induk = await cariKode(c, 'project', kode); if (!induk) throw bad('Proyek tidak ditemukan.', 404);
++    if (!induk.data.isParent) throw bad(`${kode} bukan proyek induk.`);
++    const anak = await turunanProyek(c, kode);
++    const all = await ambilModul(c, ['project', 'rab', 'procurement', 'cost', 'progress']), set = await pengaturan(c);
++    all.pengaturanZ = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {};
++    const baris = [];
++    for (const a of [{ kode, parent_code: induk.data.parentCode || '', lv: 0 }, ...anak]) {
++      const p = all.project.find(x => x.projectCode === a.kode); if (!p) continue;
++      const adaRab = all.rab.some(r => r.projectCode === a.kode);
++      if (a.lv === 0 && !adaRab) continue;   // induk tanpa RAB sendiri tidak perlu jadi baris
++      const k = hitungCosting(all, a.kode, set);
++      baris.push({ kode: a.kode, nama: p.projectName, induk: a.parent_code, tingkat: a.lv, isParent: !!p.isParent, status: p.status || '', kontrak: N(p.contractValue), budget: k.ringkas.budget, rab: k.ringkas.rab,
++        committed: k.ringkas.committed, actual: k.ringkas.actual, sisa: k.ringkas.sisa, akhir: k.ringkas.akhir, laba: k.ringkas.laba, progres: k.ringkas.progres, rabDok: new Set(all.rab.filter(r => r.projectCode === a.kode).map(r => r.rabDoc)).size });
++    }
++    const jum = (f, arr = baris) => arr.reduce((s, x) => s + N(x[f]), 0);
++    // nilai kontrak & estimasi biaya: pakai angka proyek induk bila diisi (anggaran keseluruhan), selain itu jumlah sub-proyek — tidak dijumlah dobel
++    const sub = baris.filter(x => x.tingkat > 0), langsung = sub.filter(x => x.induk === kode);
++    const subKontrak = jum('kontrak', langsung), subBudget = jum('budget', langsung);
++    const kontrak = N(induk.data.contractValue) || subKontrak, budget = N(induk.data.budget) || subBudget;
++    const total = { kontrak, budget, subKontrak, subBudget, rab: jum('rab'), committed: jum('committed'), actual: jum('actual') };
++    total.sisa = budget - total.committed - total.actual; total.pctPakai = budget ? (total.committed + total.actual) / budget * 100 : 0;
++    total.lebihAnggaran = N(induk.data.budget) > 0 && subBudget > N(induk.data.budget) + 0.5 ? subBudget - N(induk.data.budget) : 0;
++    return { induk: { kode, nama: induk.data.projectName, pelanggan: induk.data.customer || '', kontrak: N(induk.data.contractValue), budget: N(induk.data.budget) }, subProyek: anak.length, baris, total };
++  } finally { c.release(); }
++}
+ async function setelahPutusan(c, a, setuju, user) { for (const f of Object.values(PUTUSAN)) await f(c, a, setuju, user); }
+ 
+ // baris PO: dari form PO (barang/jasa, qty, satuan, harga, diskon boleh diubah, baris boleh ditambah/dihapus), tiap baris wajib ada di RAB proyek.
+@@ -805,7 +863,7 @@ function bersihkanBarisRab(raw, set) {
+   return arr.map((i, n) => {
+     const type = i.type === 'Jasa' ? 'Jasa' : 'Barang';
+     const o = { id: i.id ? String(i.id) : '', type, itemCode: String(i.itemCode || '').trim().slice(0, 80), material: String(i.material).trim().slice(0, 200), accountCode: String(i.accountCode || '').trim().slice(0, 60), accountName: String(i.accountName || '').trim().slice(0, 200),
+-      wbs: String(i.wbs || '').trim().slice(0, 120), budgetQty: Number(i.budgetQty), unit: String(i.unit || '').trim().slice(0, 40) || (type === 'Jasa' ? 'Pcs' : ''), unitPrice: Number(i.unitPrice || 0),
++      kelompok: String(i.kelompok || '').trim().slice(0, 120), wbs: String(i.wbs || '').trim().slice(0, 120), budgetQty: Number(i.budgetQty), unit: String(i.unit || '').trim().slice(0, 40) || (type === 'Jasa' ? 'Pcs' : ''), unitPrice: Number(i.unitPrice || 0),
+       warningAt: Number(i.warningAt) || N(set.warningAt) || 80, zahirProductId: String(i.zahirProductId || '').slice(0, 80), zahirAccountId: String(i.zahirAccountId || '').slice(0, 80) };
+     if (!(o.budgetQty > 0)) throw bad(`Baris ${n + 1}: kuantitas harus lebih dari 0.`); if (!(o.unitPrice >= 0)) throw bad(`Baris ${n + 1}: harga tidak boleh negatif.`);
+     if (type === 'Barang' && !o.unit) throw bad(`Baris ${n + 1}: satuan wajib diisi.`);
+@@ -819,7 +877,7 @@ async function rabDocs() {
+   try {
+     const all = await ambilModul(c, ['rabdoc', 'rab', 'procurement']), set = await pengaturan(c); const lines = hitung('rab', all.rab, all, set);
+     return (all.rabdoc || []).map(d => { const l = lines.filter(x => x.rabDoc === d.kode); const st = ['Exceeded', 'Critical', 'Warning'].find(s => l.some(x => x.status === s)) || 'Aman';
+-      return { ...d, rabNo: d.kode, itemCount: l.length, barang: l.filter(x => x.type !== 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), jasa: l.filter(x => x.type === 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), total: l.reduce((s, x) => s + x.budgetAmount, 0), status: st }; });
++      return { ...d, rabNo: d.kode, subCount: (all.rabdoc || []).filter(x => x.parentRab === d.kode).length, itemCount: l.length, barang: l.filter(x => x.type !== 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), jasa: l.filter(x => x.type === 'Jasa').reduce((s, x) => s + x.budgetAmount, 0), total: l.reduce((s, x) => s + x.budgetAmount, 0), status: st }; });
+   } finally { c.release(); }
+ }
+ async function rabDoc(kode) {
+@@ -831,7 +889,14 @@ async function rabDoc(kode) {
+     const rabRows = await repo.fetchModul(c, 'rab', { rabDoc: kode, orderBy: 'id' });
+     const prs = (await repo.fetchModul(c, 'procurement', { projectCode: d.projectCode })).filter(p => PR_TERTAHAN.includes(p.status));
+     const items = hitung('rab', rabRows, { procurement: prs }, set).sort((a, b) => N(a.line) - N(b.line)).map(x => ({ ...x, used: pakai(x, prs) }));
+-    return { ...d, rabNo: d.kode, items };
++    // RAB induk & sub-RAB beserta nilainya (rekap)
++    const nilaiDok = async k => N((await c.query(`SELECT coalesce(sum(budget_qty * unit_price), 0)::float8 AS v FROM rab_items WHERE rab_doc = $1`, [k])).rows[0].v);
++    const induk = d.parentRab ? (await c.query(`SELECT kode, project_code, description FROM rab_docs WHERE kode = $1`, [d.parentRab])).rows[0] : null;
++    const anak = (await c.query(`WITH RECURSIVE t AS (SELECT kode, project_code, description, parent_rab, 1 AS lv FROM rab_docs WHERE parent_rab = $1
++      UNION ALL SELECT r.kode, r.project_code, r.description, r.parent_rab, t.lv + 1 FROM rab_docs r JOIN t ON r.parent_rab = t.kode WHERE t.lv < 20) SELECT * FROM t ORDER BY lv, kode`, [kode])).rows;
++    const subRab = []; for (const a of anak) subRab.push({ kode: a.kode, projectCode: a.project_code, description: a.description, induk: a.parent_rab, tingkat: a.lv, total: await nilaiDok(a.kode) });
++    const sendiri = items.reduce((s, x) => s + N(x.budgetAmount), 0), nilaiSub = subRab.reduce((s, x) => s + x.total, 0);
++    return { ...d, rabNo: d.kode, items, induk: induk ? { kode: induk.kode, projectCode: induk.project_code, description: induk.description } : null, subRab, rekap: { sendiri, sub: nilaiSub, total: sendiri + nilaiSub } };
+   } finally { c.release(); }
+ }
+ // opt.uji: jalankan semua pemeriksaan (proyek, baris, dobel, budget) lalu dibatalkan — dipakai pratinjau impor RAB
+@@ -845,6 +910,19 @@ async function simpanRabDoc(body, user, kode, opt = {}) {
+     let doc = kode ? await cariKode(c, 'rabdoc', kode, true) : null; if (kode && !doc) throw bad('Dokumen RAB tidak ditemukan.', 404);
+     if (doc && doc.data.projectCode !== projectCode) throw bad('Proyek dokumen RAB tidak bisa diganti. Buat dokumen RAB baru untuk proyek lain.');
+     const head = { projectCode, date, description: String(body.description || '').slice(0, 2000) };
++    // RAB induk → sub-RAB: induk boleh dari proyek yang sama atau dari proyek induk di atasnya
++    const parentRab = body.parentRab === undefined && doc ? (doc.data.parentRab || '') : String(body.parentRab || '').trim().slice(0, 80);
++    if (parentRab) {
++      if (parentRab === (doc ? doc.kode : String(body.rabNo || ''))) throw bad('RAB tidak bisa menjadi induk dirinya sendiri.');
++      const pr = await cariKode(c, 'rabdoc', parentRab); if (!pr) throw bad(`RAB induk ${parentRab} tidak ditemukan.`);
++      const atas = []; for (let k = projectCode, n = 0; k && n < 20; n++) { atas.push(k); k = (await c.query(`SELECT parent_code FROM projects WHERE kode = $1`, [k])).rows[0]?.parent_code || ''; }
++      if (!atas.includes(pr.data.projectCode)) throw bad(`RAB induk ${parentRab} milik proyek ${pr.data.projectCode}. Pilih RAB dari proyek ${projectCode} atau dari proyek induknya.`);
++      if (doc) for (let k = pr.data.parentRab, n = 0; k && n < 50; n++) {
++        if (k === doc.kode) throw bad(`${parentRab} adalah sub-RAB dari ${doc.kode}, jadi tidak bisa dijadikan induknya.`);
++        k = (await c.query(`SELECT parent_rab FROM rab_docs WHERE kode = $1`, [k])).rows[0]?.parent_rab || '';
++      }
++    }
++    head.parentRab = parentRab;
+     if (doc) {   // revisi: potret isi lama dulu (versi 0 = RAB awal) bila baris berubah
+       const lamaB = (await c.query(`SELECT type, material, budget_qty, unit_price FROM rab_items WHERE rab_doc = $1`, [doc.kode])).rows.map(r => [r.type, r.material, N(r.budget_qty), N(r.unit_price)].join('|')).sort().join(';');
+       const baruB = items.map(i => [i.type, i.material, N(i.budgetQty), N(i.unitPrice)].join('|')).sort().join(';');
+@@ -879,6 +957,8 @@ async function hapusRabDoc(kode, user) {
+   const c = await db.connect();
+   try {
+     await c.query('BEGIN'); const d = await cariKode(c, 'rabdoc', kode, true); if (!d) throw bad('Dokumen RAB tidak ditemukan.', 404);
++    const sub = (await c.query(`SELECT string_agg(kode, ', ' ORDER BY kode) AS k, count(*)::int AS n FROM rab_docs WHERE parent_rab = $1`, [kode])).rows[0];
++    if (sub.n) throw bad(`RAB ${kode} masih menjadi induk ${sub.n} sub-RAB (${sub.k}). Lepaskan atau hapus sub-RAB-nya dulu.`);
+     const prs = await ambil(c, 'procurement'); const l = (await c.query(`SELECT * FROM rab_items WHERE rab_doc = $1 FOR UPDATE`, [kode])).rows.map(r => repo.toLegacyRow('rab', repo.rowToDoc('rab', r)));
+     const dipakai = l.find(r => pakai(r.data, prs) > 0); if (dipakai) throw bad(`RAB ${kode} tidak bisa dihapus: "${dipakai.data.material}" sudah terpakai/dipesan.`);
+     await c.query(`DELETE FROM rab_items WHERE rab_doc = $1`, [kode]); await repo.deleteModul(c, 'rabdoc', d.id);
+@@ -940,4 +1020,4 @@ async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
+     return { material, kode, proyek, ringkas, baris };
+   } finally { c.release(); }
+ }
+-module.exports = { jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
++module.exports = { rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+diff --git a/public/app.js b/public/app.js
+index ea829c4..54e9115 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -223,6 +223,7 @@ const P = {
+   integrasi: '<path d="M8 7.5H5.5a3 3 0 0 0 0 6H8M16 7.5h2.5a3 3 0 0 1 0 6H16M8.5 10.5h7"/><path d="M9 17.5l3 3 3-3M12 20.5v-6"/>',
+   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/>',
+   cari: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
++  peringatan: '<path d="M12 4 2.5 20h19L12 4Z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+   plus: '<path d="M12 5v14M5 12h14"/>', unduh: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/>', zahir: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
+   sinkron: '<path d="M19.5 12a7.5 7.5 0 0 1-13.1 5M4.5 12a7.5 7.5 0 0 1 13.1-5"/><path d="M17.8 3.5v3.7h-3.7M6.2 20.5v-3.7h3.7"/>', cetak: '<path d="M7 8.5V3.5h10v5M7 16.5H4.5v-7h15v7H17"/><rect x="7" y="13.5" width="10" height="7"/>',
+   stok: '<path d="M4 8.5l8-4 8 4-8 4z"/><path d="M4 12.5l8 4 8-4M4 16.5l8 4 8-4"/>',
+@@ -390,6 +391,9 @@ function sel(m, k, r) {
+   if (m === 'procurement' && k === 'docNo') return `${esc(v || r.kode)}<span class="sub">${tgl(r.requestDate)}${r.rabDoc ? ' · ' + esc(r.rabDoc) : ''}</span>`;
+   if (m === 'procurement' && k === 'material') return `${esc(v)}<span class="sub">${angka(r.itemCount)} baris</span>`;
+   if (k === 'projectCode' && v) return m === 'project' ? esc(v) : `<span class="nw">${esc(v)}</span><span class="sub">${esc(namaProyek(v))}</span>`;
++  if (m === 'rab' && TAB.tab === 'data' && k === 'rabNo') return `<b>${esc(v)}</b>` + (r.parentRab ? `<span class="sub">↳ sub dari ${esc(r.parentRab)}</span>` : N(r.subCount) ? `<span class="sub">induk · ${N(r.subCount)} sub-RAB</span>` : '');
++  if (m === 'project' && k === 'parentCode') { const n = (S.rows.project || []).filter(x => x.parentCode === r.projectCode).length;
++    return r.isParent ? `<span class="pill info">Induk</span><span class="sub">${n} sub-proyek</span>` : v ? `<span class="pj-anak">↳ ${esc(v)}</span><span class="sub">${esc(namaProyek(v))}</span>` : '<span class="muted">—</span>'; }
+   if (k === 'zahir') return v === 'Terkirim' ? `<span class="pill ok" title="Zahir ID ${esc(r.zahirId)}">Terkirim</span>` : v === 'Gagal' ? `<span class="pill bad" title="${esc(r.zahirError)}">Gagal</span>` : '<span class="pill">Belum</span>';
+   if (k === 'type') return v === 'Jasa' ? '<span class="pill info">Jasa</span>' : '<span class="pill">Barang</span>';
+   if (k === 'description' && HAL === 'rab') return `<span class="wrap" style="display:block;max-width:280px">${esc(v)}</span>`;
+@@ -459,7 +463,7 @@ function statistik(m, rows) {
+ }
+ const TOMBOL_EKSTRA = {
+   rab: () => boleh('rab', 'tambah') ? `<button class="btn" type="button" data-aksi="imporRabDok">${ik('unduh')}Impor RAB</button>` : '',
+-  inventory: () => `<button class="btn" type="button" data-aksi="lacakBarang">${ik('cari')}Lacak barang</button>${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
++  inventory: () => `${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="kelompokBaru">${ik('rab')}Kelompok produk</button><button class="btn primary" type="button" data-aksi="produkBaru">${ik('plus')}Produk baru</button>` : ''}<button class="btn" type="button" data-aksi="lacakBarang">${ik('cari')}Lacak barang</button>${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
+   cost: () => `<a class="btn" href="#/cost">${ik('cost')}Ringkasan biaya</a>${boleh('cost', 'proses') ? `<button class="btn" type="button" data-aksi="tarikBiaya">${ik('zahir')}Tarik biaya dari Zahir</button>` : ''}`,
+ };
+ // modul yang barisnya bisa sangat banyak: diambil per halaman dari server (filter, cari, urut, total di PostgreSQL)
+@@ -570,6 +574,7 @@ function aksiBaris(m, r) {
+     return b.join('');
+   }
+   if (m === 'tender' && !r.projectCode && r.status === 'Won' && boleh('project', 'tambah')) b.push(`<button class="btn small primary" type="button" data-r="jadikanProyek" data-id="${r.id}">Jadikan proyek</button>`);
++  if (m === 'project' && r.isParent) { b.push(`<button class="btn small" type="button" data-r="rekapInduk" data-k="${esc(r.projectCode)}" title="Rekap anggaran semua sub-proyek">${ik('rab')}Rekap</button>`); if (boleh('project', 'tambah')) b.push(`<a class="btn small ghost" href="#/project/baru?induk=${encodeURIComponent(r.projectCode)}" title="Tambah sub-proyek di bawah ${esc(r.projectCode)}">${ik('plus')}Sub</a>`); }
+   if (m === 'project' && r.zahir !== 'Terkirim' && boleh('project', 'proses')) b.push(`<button class="btn small" type="button" data-r="kirimProyek" data-id="${r.id}" title="${esc(r.zahirError || 'Belum dikirim ke Zahir')}">${ik('zahir')}Kirim</button>`);
+   if (m === 'approval') { if (r.status === 'Menunggu') { const alasan = tanpaHak(r); b.push(alasan ? `<span class="putus muted" title="Bukan wewenang Anda: ${esc(alasan)}">Bukan wewenang<small>${esc(alasan.startsWith('di atas') ? 'di atas batas' : alasan.startsWith('menunggu') ? alasan : alasan.startsWith('tanpa izin') ? 'tanpa izin proses' : 'tanpa hak jenis ini')}</small></span>` : `<button class="btn small ok" type="button" data-r="setuju" data-id="${r.id}">Setujui</button><button class="btn small danger" type="button" data-r="tolak" data-id="${r.id}">Tolak</button>`); } else b.push(`<span class="putus">${esc(r.decidedBy || '')}<small>${tgl(r.decidedAt)}</small></span>`); return b.join(''); }
+   if (m === 'po') {
+@@ -675,10 +680,12 @@ $('#page').addEventListener('click', async e => {
+     if (a === 'imporRabDok') return imprPilih();
+     if (a === 'imporProyek') return dlgImpor('proyek');
+     if (a === 'imporBarang') return dlgImpor('barang');
+-    if (a === 'sinkronBarang') { busy(t, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['gudang', 'satuan', 'barang'] } })); kosongkanMaster(); const g = Object.entries(r.galat || {}); const iv = r.inventori;
++    if (a === 'sinkronBarang') { busy(t, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['gudang', 'satuan', 'kelompok', 'barang'] } })); kosongkanMaster(); const g = Object.entries(r.galat || {}); const iv = r.inventori;
+       toast(g.length ? 'Gagal mengambil ' + g.map(([k, v]) => `${k}: ${v}`).join('; ') : `Barang Zahir disinkronkan: ${r.hasil.barang} barang, ${r.hasil.gudang} gudang${iv ? ` · ${iv.baru} item baru, ${iv.ubah} diperbarui${iv.nonaktif ? `, ${iv.nonaktif} tidak aktif di Zahir` : ''}` : ''}${r.stok ? ` · stok ${r.stok.gudang} gudang diperbarui` : ''}.${infoSinkronBarang(r.ringkas)}`, g.length ? 'galat' : (r.ringkas && !r.ringkas.inventory ? 'warn' : 'sukses')); delete S.rows.inventory; } catch (x) { toast(x.message, 'galat'); } finally { busy(t, false); } return segarkan(); }
+     if (a === 'gerak') return dlgGerak();
+     if (a === 'lacakBarang') return pilihLacak();
++    if (a === 'kelompokBaru') return dlgKelompok();
++    if (a === 'produkBaru') return dlgProduk();
+     if (r === 'lacak') return dlgJejak(t.dataset.mat, t.dataset.ic);
+     if (a === 'tarikBiaya') return dlgBiaya();
+     if (a === 'sinkronSemua') return sinkron(Object.keys(JML_LABEL), t);
+@@ -700,6 +707,7 @@ $('#page').addEventListener('click', async e => {
+     if (r === 'terminZahir') { busy(t, true, 'Mengirim…'); const x = await denganZahir(() => api(`/api/termin/${row.id}/zahir`, { body: {} })); toast(x.pesan, 'sukses'); return segarkan(); }
+     if (r === 'terminStatus') { if (!(await ask(`Tandai ${row.kode} sebagai ${t.dataset.st.toLowerCase()}?`, 'Tandai'))) return; const x = await api(`/api/termin/${row.id}/status`, { body: { status: t.dataset.st } }); toast(x.pesan, 'sukses'); return segarkan(); }
+     if (r === 'bukaRab') { location.hash = `#/rab/${encodeURIComponent(t.dataset.k)}`; return; }
++    if (r === 'rekapInduk') return dlgRekapInduk(t.dataset.k);
+     if (r === 'hapusRab') { if (!(await ask(`Hapus dokumen ${t.dataset.k} beserta seluruh barisnya?`, 'Hapus'))) return; await api('/api/rabdoc/' + encodeURIComponent(t.dataset.k), { method: 'DELETE' }); toast(t.dataset.k + ' dihapus.'); return segarkan(); }
+     if (r === 'hapusPO') { if (await hapusPOdlg(row)) await segarkan(); return; }
+     if (r === 'kirimProyek') { busy(t, true, 'Mengirim…'); const x = await denganZahir(() => api(`/api/m/project/${row.id}/zahir`, { body: {} })); toast(x.pesan); return segarkan(); }
+@@ -1187,7 +1195,7 @@ function gambarLaporan() {
+ }
+ 
+ /* ---------- integrasi Zahir ---------- */
+-const JML_LABEL = { kontak: 'Kontak (pelanggan, vendor, karyawan)', barang: 'Barang', akun: 'Akun (untuk jasa)', gudang: 'Gudang', satuan: 'Satuan', status: 'Status proyek' };
++const JML_LABEL = { kontak: 'Kontak (pelanggan, vendor, karyawan)', barang: 'Barang', kelompok: 'Kelompok produk', akun: 'Akun (untuk jasa)', gudang: 'Gudang', satuan: 'Satuan', status: 'Status proyek' };
+ const INT = { ganti: false, co: null, coMsg: '' };
+ async function pgIntegrasi() {
+   await muatBoot(); const b = S.boot, z = zs.get(), ik0 = b.zahir; const log = await api('/api/jejak?n=80');
+@@ -1675,6 +1683,11 @@ async function pgProyek(id) {
+   const tenders = baru ? (await muat('tender', true)).filter(t => !t.projectCode && t.status === 'Won') : [];
+   const tenderAwal = baru ? decodeURIComponent((location.hash.split('?')[1] || '').replace(/^.*tender=([^&]*).*$/, '$1') || '') : '';
+   if (!p) throw new Error('Proyek tidak ditemukan.');
++  const indukAwal = baru ? (new URLSearchParams(location.hash.split('?')[1] || '').get('induk') || '') : '';
++  // induk yang boleh dipilih: proyek bertanda induk, bukan diri sendiri dan bukan turunannya (mencegah lingkaran)
++  const turunan = new Set(); if (!baru) { const cari = k => rows.filter(x => x.parentCode === k).forEach(x => { if (!turunan.has(x.projectCode)) { turunan.add(x.projectCode); cari(x.projectCode); } }); cari(p.projectCode); }
++  const anakP = baru ? [] : rows.filter(x => x.parentCode === p.projectCode);
++  const pilihanInduk = rows.filter(x => x.isParent && x.projectCode !== p.projectCode && !turunan.has(x.projectCode));
+   const [pel, kar, st] = await Promise.all([sumber('@pelanggan'), sumber('@karyawan'), sumber('@statusProyek')]); SRC.pel = pel; SRC.kar = kar; SRC.st = st;
+   if (baru && !p.status) p.status = (st.find(o => /not started|belum/i.test(o.v)) || st.find(o => /progress|berjalan/i.test(o.v)) || st[0])?.v || 'Not Started';
+   const z = S.boot.zahir; $('#pageTitle').textContent = 'Proyek';
+@@ -1701,6 +1714,12 @@ async function pgProyek(id) {
+       <label class="f"><span>Tanggal selesai</span>${inp('pjSelesai', p.endDate, 'type="date"')}</label>
+       <label class="f"><span>Estimasi selesai</span>${inp('pjEst', p.estFinishDate, 'type="date"')}</label>
+     </div>
++    <h3 class="sec-h">Struktur proyek</h3>
++    <div class="trx-fields pj-struktur">
++      <label class="f cek" style="flex-direction:row;align-items:center;margin-top:24px"><input type="checkbox" id="pjInduk" class="switch"${p.isParent ? ' checked' : ''}${anakP.length ? ' disabled' : ''}><span>Proyek induk<small class="muted" style="display:block">${anakP.length ? `Membawahi ${anakP.length} sub-proyek` : 'Bisa membawahi sub-proyek'}</small></span></label>
++      <label class="f" style="grid-column:span 2"><span>Induk proyek</span><select id="pjParent"><option value="">— bukan sub-proyek —</option>${pilihanInduk.map(x => `<option value="${esc(x.projectCode)}"${x.projectCode === (p.parentCode || indukAwal) ? ' selected' : ''}>${esc(x.projectCode)} — ${esc(x.projectName)}</option>`).join('')}</select>
++        <small>${pilihanInduk.length ? 'Hanya proyek yang ditandai "Proyek induk". Induk ikut dikirim ke Zahir sebagai parent.' : 'Belum ada proyek induk. Nyalakan "Proyek induk" di proyek yang akan membawahi.'}</small></label>
++    </div>
+     <h3 class="sec-h">Lainnya</h3>
+     <div class="trx-fields">
+       <label class="f"><span>Nomor order</span>${inp('pjOrder', p.orderNumber)}</label>
+@@ -1734,7 +1753,7 @@ async function pgProyek(id) {
+     const btn = $('#pjSimpan'); $('#pjErr').textContent = ''; const v = id => $('#' + id).value.trim();
+     const body = { projectCode: baru ? v('pjKode') : p.projectCode, projectName: v('pjNama'), customer: v('pjPel'), manager: v('pjMgr'), contactPerson: v('pjCp'), status: v('pjSt'), projectType: $('#pjJenis').value, location: v('pjLok'),
+       startDate: v('pjMulai'), endDate: v('pjSelesai'), estFinishDate: v('pjEst'), orderNumber: v('pjOrder'), contractValue: v('pjRev'), budget: v('pjCost'), jobOrder: $('#pjJob').checked, isActive: $('#pjAktif').checked,
+-      zahirCustomerId: zidDari(SRC.pel, v('pjPel')) || dipilih.pjPel || '', zahirManagerId: zidDari(SRC.kar, v('pjMgr')) || dipilih.pjMgr || '', zahirStatusId: zidDari(SRC.st, v('pjSt')), keZahir: $('#pjKeZ').checked, tenderNo: baru ? ($('#pjTender')?.value || '') : undefined };
++      zahirCustomerId: zidDari(SRC.pel, v('pjPel')) || dipilih.pjPel || '', zahirManagerId: zidDari(SRC.kar, v('pjMgr')) || dipilih.pjMgr || '', zahirStatusId: zidDari(SRC.st, v('pjSt')), isParent: $('#pjInduk').checked, parentCode: $('#pjParent').value, keZahir: $('#pjKeZ').checked, tenderNo: baru ? ($('#pjTender')?.value || '') : undefined };
+     for (const [k, l] of [['projectName', 'Nama proyek'], ['customer', 'Pelanggan'], ['status', 'Status'], ['startDate', 'Tanggal mulai']]) if (!body[k]) return void ($('#pjErr').textContent = `${l} wajib diisi.`);
+     if (!baru) { const alasan = await mintaAlasan(`Simpan perubahan ${p.projectCode}`, p.zahirId && body.keZahir ? 'Alasan ini dikirim ke Zahir bersama perubahan proyek dan dicatat di riwayat aktivitas.' : 'Alasan ini dicatat di riwayat aktivitas.', p.zahirId && body.keZahir ? 'Simpan & perbarui di Zahir' : 'Simpan perubahan'); if (!alasan) return; body.alasan = alasan; }
+     busy(btn, true, body.keZahir ? 'Menyimpan & mengirim ke Zahir…' : 'Menyimpan…');
+@@ -1753,7 +1772,13 @@ const SAT_JASA = () => (SATUAN.find(x => /^pcs$/i.test(x.nama) || /^pcs$/i.test(
+ async function pgRab(kode) {
+   const baru = kode === 'baru'; await muat('project');
+   const doc = baru ? { date: hariIni(), projectCode: TAB.filterP || '', description: '', items: [] } : await api('/api/rabdoc/' + encodeURIComponent(kode));
+-  const [brg, akun, sat] = await Promise.all([sumber('@barang'), sumber('@akun'), master('satuan')]); SATUAN = sat; SRC.rbrg = brg; SRC.rakun = akun;
++  const [brg, akun, sat, kelAll, mb] = await Promise.all([sumber('@barang'), sumber('@akun'), master('satuan'), master('kelompok'), master('barang')]); SATUAN = sat; SRC.rbrg = brg; SRC.rakun = akun;
++  // kolom Jenis = kelompok produk Zahir: kelompok kontrol stok → baris barang (disaring per kelompok), selain itu → baris jasa (akun)
++  const KEL = kelAll.filter(k => k.data.aktif !== false), katBrg = new Map(mb.map(x => [x.nama.toLowerCase(), x.data.kategori || '']));
++  const kelDari = nama => KEL.find(k => k.nama.toLowerCase() === String(nama || '').toLowerCase());
++  const dlKel = k => 'dl-rbn-k' + KEL.indexOf(k), dlKelK = k => 'dl-rbk-k' + KEL.indexOf(k);
++  const pilihJenis = (b, used) => !KEL.length ? `<select data-f="type" class="s"${used ? ' disabled' : ''}><option${b.type !== 'Jasa' ? ' selected' : ''}>Barang</option><option${b.type === 'Jasa' ? ' selected' : ''}>Jasa</option></select>`
++    : `<select data-f="type" class="s jenis-kel"${used ? ' disabled' : ''} title="${esc(b.kelompok ? `${b.kelompok}: ${b.type === 'Jasa' ? 'baris jasa (akun)' : 'baris barang (stok)'}` : 'Pilih kelompok produk')}">${kelDari(b.kelompok) ? '' : `<option value="__${b.type === 'Jasa' ? 'Jasa' : 'Barang'}" selected>${b.type === 'Jasa' ? 'Jasa' : 'Barang'} (pilih kelompok)</option>`}${KEL.map(k => `<option value="${esc(k.nama)}"${kelDari(b.kelompok) === k ? ' selected' : ''}>${esc(k.nama)}</option>`).join('')}</select>`;
+   RAB.bud = null; RAB.doc = doc; RAB.baris = doc.items.length ? doc.items.map(i => ({ ...i })) : [{ type: 'Barang' }, { type: 'Barang' }, { type: 'Jasa', unit: SAT_JASA() }];
+   $('#pageTitle').textContent = 'RAB';
+   $('#page').innerHTML = `
+@@ -1764,11 +1789,19 @@ async function pgRab(kode) {
+         <label><span>Tanggal</span><input id="rTgl" type="date" value="${esc(doc.date)}"></label></div></div>
+     <div class="trx-fields">
+       <label class="f"><span>Proyek <i>*</i></span><select id="rProj"${baru ? '' : ' disabled'}><option value="">— pilih proyek —</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === doc.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select></label>
+-      <label class="f" style="grid-column:span 3"><span>Keterangan</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
++      <label class="f"><span>RAB induk</span><select id="rInduk"></select><small id="rIndukInfo">Kosongkan bila RAB utama.</small></label>
++      <label class="f" style="grid-column:span 2"><span>Keterangan</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
+     </div>
++    ${!baru && (doc.induk || (doc.subRab || []).length) ? `<div class="rab-str">
++      ${doc.induk ? `<div class="rab-str-induk"><span class="muted">Sub-RAB dari</span> <a href="#/rab/${encodeURIComponent(doc.induk.kode)}"><b>${esc(doc.induk.kode)}</b></a> <span class="muted">${esc(doc.induk.projectCode)}${doc.induk.description ? ' · ' + esc(doc.induk.description) : ''}</span></div>` : ''}
++      ${(doc.subRab || []).length ? `<div class="rab-str-sub"><div class="rab-str-h"><b>Sub-RAB</b><span class="muted">${doc.subRab.length} dokumen</span></div>
++        <ul>${doc.subRab.map(x => `<li style="--lv:${x.tingkat - 1}"><a href="#/rab/${encodeURIComponent(x.kode)}"><b>${esc(x.kode)}</b></a><span class="muted">${esc(x.projectCode)}${x.description ? ' · ' + esc(x.description) : ''}</span><b class="num">${rp(x.total)}</b></li>`).join('')}</ul>
++        <div class="rab-str-tot"><span>RAB ini <b>${rp(doc.rekap.sendiri)}</b></span><span>Sub-RAB <b>${rp(doc.rekap.sub)}</b></span><span class="tot">Total gabungan <b>${rp(doc.rekap.total)}</b></span></div></div>` : ''}
++    </div>` : ''}
+     <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
+       <tfoot><tr><td colspan="11"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn" title="Kolom yang dikenali: Jenis, Kode, Nama/Uraian, WBS, Qty, Satuan, Harga satuan">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt,.tsv" hidden>` : ''}</div></td></tr></tfoot></table>
+-      <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>
++      <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>${KEL.filter(k => k.data.stok).map(k => { const isi = brg.filter(o => (katBrg.get(o.v.toLowerCase()) || '').toLowerCase() === k.nama.toLowerCase());
++        return `<datalist id="${dlKel(k)}">${isi.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist><datalist id="${dlKelK(k)}">${isi.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist>`; }).join('')}
+       <datalist id="dl-rsat">${sat.map(o => `<option value="${esc(o.nama)}">${esc(o.kode && o.kode !== o.nama ? o.kode : '')}</option>`).join('')}</datalist><datalist id="dl-rak">${akun.map(o => `<option value="${esc(o.v)}">${esc(o.nama)}${o.tipe ? ' · ' + esc(o.tipe) : ''}</option>`).join('')}</datalist></div>
+     <div class="trx-bot">
+       <div>${!akun.length ? '<p class="hint warn">Daftar akun Zahir belum disinkronkan. Buka Integrasi Zahir → Sinkronkan "Akun" agar baris jasa bisa memilih akun.</p>' : ''}<div class="bud" id="rBud" hidden></div></div>
+@@ -1780,9 +1813,9 @@ async function pgRab(kode) {
+   const gambar = () => {
+     $('#rBody').innerHTML = RAB.baris.map((b, i) => { const jasa = b.type === 'Jasa', used = N(b.used);
+       return `<tr data-i="${i}"><td class="no">${i + 1}</td>
+-      <td><select data-f="type" class="s"${used ? ' disabled' : ''}><option${!jasa ? ' selected' : ''}>Barang</option><option${jasa ? ' selected' : ''}>Jasa</option></select></td>
+-      <td><input data-f="${jasa ? 'accountCode' : 'itemCode'}" list="${jasa ? 'dl-rak' : 'dl-rbk'}" value="${esc(jasa ? b.accountCode || '' : b.itemCode || '')}" placeholder="${jasa ? 'Kode akun' : 'Kode barang'}"${used ? ' disabled' : ''}>${jasa && b.accountName ? `<span class="sub">${esc(b.accountName)}</span>` : ''}</td>
+-      <td><input data-f="material" class="w" ${jasa ? '' : 'list="dl-rbn"'} value="${esc(b.material || '')}" placeholder="${jasa ? 'Uraian jasa, mis. Upah pasang bata' : 'Cari barang Zahir'}"${used ? ' disabled' : ''}></td>
++      <td>${pilihJenis(b, used)}</td>
++      <td><input data-f="${jasa ? 'accountCode' : 'itemCode'}" list="${jasa ? 'dl-rak' : kelDari(b.kelompok) ? dlKelK(kelDari(b.kelompok)) : 'dl-rbk'}" value="${esc(jasa ? b.accountCode || '' : b.itemCode || '')}" placeholder="${jasa ? 'Kode akun' : 'Kode barang'}"${used ? ' disabled' : ''}>${jasa && b.accountName ? `<span class="sub">${esc(b.accountName)}</span>` : ''}</td>
++      <td><input data-f="material" class="w" ${jasa ? '' : `list="${kelDari(b.kelompok) ? dlKel(kelDari(b.kelompok)) : 'dl-rbn'}"`} value="${esc(b.material || '')}" placeholder="${jasa ? 'Uraian jasa, mis. Upah pasang bata' : 'Cari barang Zahir'}"${used ? ' disabled' : ''}></td>
+       <td><input data-f="wbs" value="${esc(b.wbs || '')}" placeholder="mis. B.01"></td>
+       <td class="num"><input data-f="budgetQty" type="number" step="any" min="0" value="${esc(b.budgetQty ?? '')}"></td>
+       <td><input data-f="unit" class="s" list="dl-rsat" value="${esc(b.unit || '')}"></td>
+@@ -1794,10 +1827,19 @@ async function pgRab(kode) {
+   const total = () => { let tb = 0, tj = 0; for (const b of RAB.baris) { const j = N(b.budgetQty) * N(b.unitPrice); if (b.type === 'Jasa') tj += j; else tb += j; } $('#rTB').textContent = rp(tb); $('#rTJ').textContent = rp(tj); $('#rTot').textContent = rp(tb + tj);
+     RAB.nilai = tb + tj; gambarBudget($('#rBud'), RAB.bud, 'rab', RAB.nilai); };
+   const muatBud = async () => { RAB.bud = await muatBudget($('#rProj').value, baru ? {} : { kecualiRab: doc.rabNo }); total(); };
++  // pilihan RAB induk: RAB proyek ini atau proyek induk di atasnya; bukan dirinya dan bukan sub-RAB-nya
++  const semuaDok = await api('/api/rabdoc').catch(() => []); const bawah = new Set((doc.subRab || []).map(x => x.kode));
++  const isiInduk = () => { const pk = $('#rProj').value, atas = []; for (let k = pk, n = 0; k && n < 20; n++) { atas.push(k); k = ((S.rows.project || []).find(x => x.projectCode === k) || {}).parentCode || ''; }
++    const ops = semuaDok.filter(d => atas.includes(d.projectCode) && d.kode !== doc.rabNo && !bawah.has(d.kode));
++    const cur = $('#rInduk').value || doc.parentRab || '';
++    $('#rInduk').innerHTML = `<option value="">— RAB utama (tanpa induk) —</option>` + ops.map(d => `<option value="${esc(d.kode)}"${d.kode === cur ? ' selected' : ''}>${esc(d.kode)}${d.projectCode !== pk ? ' · induk ' + esc(d.projectCode) : ''}${d.description ? ' — ' + esc(d.description) : ''}</option>`).join('');
++    $('#rIndukInfo').textContent = !pk ? 'Pilih proyek dulu.' : ops.length ? 'Kosongkan bila RAB utama.' : 'Tidak ada RAB lain untuk dipilih.'; };
++  isiInduk();
+   const cocok = (b, f, tr) => {
+     if (b.type === 'Jasa') { if (f === 'accountCode') { const a = akun.find(x => x.v.toLowerCase() === String(b.accountCode).toLowerCase()); b.accountName = a?.nama || ''; b.zahirAccountId = a?.zid || ''; if (a && !b.material) b.material = a.nama; } }
+     else { const o = f === 'itemCode' ? brg.find(x => x.kode && x.kode.toLowerCase() === String(b.itemCode).toLowerCase()) : f === 'material' ? brg.find(x => x.v.toLowerCase() === String(b.material).toLowerCase()) : null;
+-      if (o) { if (f === 'itemCode') b.material = o.v; else if (o.kode) b.itemCode = o.kode; if (!b.unit) b.unit = o.unit || ''; if (!N(b.unitPrice) && o.harga) b.unitPrice = o.harga; b.zahirProductId = o.zid || ''; } }
++      if (o) { if (f === 'itemCode') b.material = o.v; else if (o.kode) b.itemCode = o.kode; if (!b.unit) b.unit = o.unit || ''; if (!N(b.unitPrice) && o.harga) b.unitPrice = o.harga; b.zahirProductId = o.zid || '';
++        const kk = kelDari(katBrg.get(o.v.toLowerCase())); if (kk && !b.kelompok) { b.kelompok = kk.nama; const sl = tr?.querySelector('[data-f=type]'); if (sl) { sl.querySelector('option[value^="__"]')?.remove(); sl.value = kk.nama; } } } }
+     if (tr) for (const k of ['itemCode', 'accountCode', 'material', 'unit', 'unitPrice']) { const el = tr.querySelector(`[data-f=${k}]`); if (el && el !== document.activeElement) el.value = b[k] ?? ''; }
+   };
+   // impor dari Excel/CSV: baris ditambahkan ke form (belum tersimpan), dicocokkan ke barang & akun Zahir di server
+@@ -1813,7 +1855,7 @@ async function pgRab(kode) {
+   const pg = $('#page');
+   pg.oninput = e => { const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = RAB.baris[+tr.dataset.i], f = e.target.dataset.f; if (!f || f === 'type') return; b[f] = e.target.value; if (['itemCode', 'accountCode', 'material'].includes(f)) cocok(b, f, tr); tr.querySelector('.jml').textContent = rp(N(b.budgetQty) * N(b.unitPrice)); total(); };
+   pg.onchange = async e => {
+-    if (e.target.id === 'rProj') return muatBud();
++    if (e.target.id === 'rProj') { isiInduk(); return muatBud(); }
+     if (e.target.id === 'rImpFile') {
+       const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
+       const btn = $('#rImpBtn'); busy(btn, true, 'Mengimpor…'); $('#rErr').textContent = '';
+@@ -1830,7 +1872,11 @@ async function pgRab(kode) {
+       } catch (x) { $('#rErr').textContent = x.message; toast(x.message, 'galat'); } finally { busy(btn, false); }
+       return;
+     }
+-    const tr = e.target.closest('tr[data-i]'); if (tr && e.target.dataset.f === 'type') { const b = RAB.baris[+tr.dataset.i]; b.type = e.target.value; b.itemCode = b.accountCode = b.accountName = ''; if (b.type === 'Jasa') b.unit = SAT_JASA(); gambar(); } if (tr && e.target.dataset.f === 'accountCode') gambar();
++    const tr = e.target.closest('tr[data-i]'); if (tr && e.target.dataset.f === 'type') { const b = RAB.baris[+tr.dataset.i], v = e.target.value, lama = b.type;
++      if (v.startsWith('__')) { b.type = v.slice(2); b.kelompok = ''; } else if (KEL.length) { const k = kelDari(v); b.kelompok = k ? k.nama : ''; b.type = k && !k.data.stok ? 'Jasa' : 'Barang'; } else { b.type = v; b.kelompok = ''; }
++      if (b.type !== lama) { b.itemCode = b.accountCode = b.accountName = ''; b.zahirProductId = b.zahirAccountId = ''; if (b.type === 'Jasa') b.unit = SAT_JASA(); }
++      else if (b.type === 'Barang' && b.material && b.kelompok && (katBrg.get(String(b.material).toLowerCase()) || '').toLowerCase() !== b.kelompok.toLowerCase()) { b.material = b.itemCode = ''; b.zahirProductId = ''; }   // barang lama bukan anggota kelompok baru
++      gambar(); } if (tr && e.target.dataset.f === 'accountCode') gambar();
+   };
+   pg.onclick = async e => {
+     if (e.target.closest('#rImpBtn')) { $('#rImpFile')?.click(); return; }
+@@ -1840,7 +1886,7 @@ async function pgRab(kode) {
+     if (e.target.closest('#rRev')) return dlgRevisi(doc.rabNo, RAB.baris);
+     if (e.target.closest('#rSimpan')) {
+       const btn = $('#rSimpan'); $('#rErr').textContent = '';
+-      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
++      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, parentRab: $('#rInduk').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', kelompok: b.kelompok || '', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
+       if (!body.projectCode) return void ($('#rErr').textContent = 'Pilih proyek.'); if (!body.items.length) return void ($('#rErr').textContent = 'Isi minimal satu baris.');
+       if (!baru) { body.alasan = await mintaAlasan('Alasan revisi RAB', 'Bila baris berubah, isi RAB sebelumnya disimpan di Riwayat revisi beserta alasan ini.'); if (!body.alasan) return; }
+       busy(btn, true, 'Menyimpan…');
+@@ -2209,3 +2255,128 @@ function pasangMata(root = document) {
+ }
+ pasangMata();
+ new MutationObserver(ms => { if (ms.some(m => m.addedNodes.length)) pasangMata(); }).observe(document.body, { childList: true, subtree: true });
++
++
++// ---------- Rekap proyek induk: anggaran, RAB, PO, actual dan sisa semua sub-proyek ----------
++async function dlgRekapInduk(kode) {
++  bukaDlg('Rekap proyek induk', `<div class="jj-muat"><span class="spin"></span>Menghitung sub-proyek ${esc(kode)}…</div>`, '', true); dlg.classList.add('dlg-jj');
++  let d; try { d = await api('/api/project/' + encodeURIComponent(kode) + '/rekap'); } catch (e) { $('#dlgBody').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
++  const t = d.total, pct = v => `${Math.round(v)}%`;
++  const bar = (a, b) => { const p = b > 0 ? Math.min(100, a / b * 100) : 0; return `<span class="rk-bar${p >= 100 ? ' lebih' : p >= 80 ? ' awas' : ''}"><i style="width:${p}%"></i></span>`; };
++  $('#dlgBody').innerHTML = `<div class="rk">
++    <header class="jj-kepala"><div class="jj-id"><span class="jj-ikon">${ik('project')}</span><div><h3>${esc(d.induk.nama)}</h3>
++      <div class="jj-meta"><span class="jj-kode">${esc(d.induk.kode)}</span><span>${d.subProyek} sub-proyek</span>${d.induk.pelanggan ? `<span>${esc(d.induk.pelanggan)}</span>` : ''}</div></div></div></header>
++    <div class="rk-kartu">
++      <div><span>Nilai kontrak</span><b>${rp(t.kontrak)}</b>${t.subKontrak && t.subKontrak !== t.kontrak ? `<small>sub-proyek ${rp(t.subKontrak)}</small>` : ''}</div>
++      <div class="${t.lebihAnggaran ? 'minus' : ''}"><span>Estimasi biaya</span><b>${rp(t.budget)}</b>${t.subBudget && t.subBudget !== t.budget ? `<small>${t.lebihAnggaran ? `sub-proyek ${rp(t.subBudget)}, lebih ${rp(t.lebihAnggaran)}` : `sub-proyek ${rp(t.subBudget)}`}</small>` : ''}</div>
++      <div><span>Total RAB</span><b>${rp(t.rab)}</b></div>
++      <div><span>Komitmen PO</span><b>${rp(t.committed)}</b></div>
++      <div><span>Actual</span><b>${rp(t.actual)}</b></div>
++      <div class="${t.sisa < 0 ? 'minus' : ''}"><span>Sisa anggaran</span><b>${rp(t.sisa)}</b><small>${pct(t.pctPakai)} terpakai</small></div>
++    </div>
++    ${d.baris.length ? `<div class="tbl-wrap"><table class="tbl rk-tbl"><thead><tr><th>Proyek</th><th class="num">Kontrak</th><th class="num">Estimasi biaya</th><th class="num">RAB</th><th class="num">PO</th><th class="num">Actual</th><th class="num">Sisa</th><th>Pemakaian</th><th class="num">Progres</th></tr></thead><tbody>
++      ${d.baris.map(x => `<tr><td class="rk-pj" style="padding-left:${12 + x.tingkat * 18}px">${x.tingkat ? '<span class="muted">↳ </span>' : ''}<b>${esc(x.kode)}</b>${x.isParent ? ' <span class="pill info">Induk</span>' : ''}<span class="sub">${esc(x.nama)} · ${x.rabDok} RAB</span></td>
++        <td class="num">${rp(x.kontrak)}</td><td class="num">${rp(x.budget)}</td><td class="num">${rp(x.rab)}</td><td class="num">${rp(x.committed)}</td><td class="num">${rp(x.actual)}</td><td class="num${x.sisa < 0 ? ' bad' : ''}">${rp(x.sisa)}</td>
++        <td>${bar(x.committed + x.actual, x.budget)}</td><td class="num">${pct(x.progres)}</td></tr>`).join('')}
++      </tbody><tfoot><tr><td><b>Total</b><span class="sub">kontrak & estimasi: angka induk</span></td><td class="num">${rp(t.kontrak)}</td><td class="num">${rp(t.budget)}</td><td class="num">${rp(t.rab)}</td><td class="num">${rp(t.committed)}</td><td class="num">${rp(t.actual)}</td><td class="num${t.sisa < 0 ? ' bad' : ''}">${rp(t.sisa)}</td><td>${bar(t.committed + t.actual, t.budget)}</td><td></td></tr></tfoot></table></div>`
++    : `<div class="jj-kosong">${ik('project')}<p>Belum ada sub-proyek di bawah ${esc(d.induk.kode)}. Tambahkan lewat tombol "Sub" di daftar proyek.</p></div>`}
++  </div>`;
++}
++
++
++// ---------- Kelompok produk & produk baru: dibuat dari CMS lalu dikirim ke Zahir ----------
++// akun wajib per saklar, sama seperti form Kelompok Produk Zahir (validasi juga dilakukan server)
++const AKUN_KEL = [
++  ['stok', 'Kontrol stok untuk produk dalam kelompok ini', 'Stok barang dilacak per gudang dan muncul di Inventory', [['inventory', 'Akun Persediaan'], ['partial_deliveries', 'Akun Pengiriman Barang'], ['partial_receipts', 'Akun Penerimaan Barang']]],
++  ['beli', 'Saya membeli produk dalam kelompok ini', 'Dipakai di PR, PO dan faktur pembelian', [['cogs', 'Akun COGS'], ['purchases_return', 'Akun Retur Pembelian']]],
++  ['jual', 'Saya menjual produk dalam kelompok ini', 'Dipakai di faktur penjualan', [['sales', 'Akun Penjualan'], ['sales_return', 'Akun Retur Penjualan']]],
++];
++const kelKurang = k => AKUN_KEL.filter(([sw]) => k.data[sw]).flatMap(x => x[3]).filter(([key]) => !k.data.akun?.[key]?.id).map(x => x[1]);
++const kelSifat = k => [k.data.stok && 'Kontrol stok', k.data.beli && 'Dibeli', k.data.jual && 'Dijual'].filter(Boolean).join(' · ') || 'Tanpa saklar';
++async function dlgKelompok(selesai) {
++  const [akun, kel] = await Promise.all([master('akun'), master('kelompok', true)]); const det = akun.filter(a => !a.data.induk);
++  const label = a => `${a.kode} — ${a.nama}`;
++  bukaDlg('Kelompok produk baru', `<div class="fk">
++    <label class="f fk-nama"><span>Nama kelompok <i>*</i></span><input id="kgNama" maxlength="120" placeholder="mis. Besi & Baja" autocomplete="off"><em class="fk-err" data-g="nama"></em></label>
++    ${kel.length ? `<label class="f fk-salin"><span>Salin akun dari kelompok</span><select id="kgSalin"><option value="">— isi sendiri —</option>${kel.map(k => `<option value="${esc(k.zid)}">${esc(k.nama)} · ${esc(kelSifat(k))}</option>`).join('')}</select></label>` : ''}
++    <em class="fk-err" data-g="saklar"></em>
++    ${AKUN_KEL.map(([sw, judul, ket, list]) => `<section class="fk-sec on" data-s="${sw}">
++      <label class="fk-tog"><input type="checkbox" class="switch" data-sw="${sw}" checked><span><b>${judul}</b><small>${ket}</small></span></label>
++      <div class="fk-akun">${list.map(([key, l]) => `<label class="f"><span>${l} <i>*</i></span><input data-akun="${key}" list="dl-kak" placeholder="Ketik kode atau nama akun" autocomplete="off"><small class="fk-nm" data-nm="${key}"></small><em class="fk-err" data-g="${key}"></em></label>`).join('')}</div>
++    </section>`).join('')}
++    <label class="fk-tog fk-aktif"><input type="checkbox" class="switch" id="kgAktif" checked><span><b>Aktif</b></span></label>
++    <datalist id="dl-kak">${det.map(a => `<option value="${esc(a.kode)}">${esc(a.nama)}</option>`).join('')}</datalist>
++    ${det.length ? '' : '<p class="hint warn">Daftar akun Zahir belum disinkronkan. Buka Integrasi Zahir lalu sinkronkan "Akun".</p>'}
++    <p class="err" id="kgErr"></p></div>`,
++    `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="kgOk">${ik('zahir')}Simpan ke Zahir</button>`);
++  const bd = $('#dlgBody');
++  const cariAkun = v => { v = String(v || '').trim().toLowerCase(); return v ? det.find(a => a.kode.toLowerCase() === v || a.nama.toLowerCase() === v || label(a).toLowerCase() === v) : null; };
++  const nm = inp => { const a = cariAkun(inp.value), el = bd.querySelector(`[data-nm="${inp.dataset.akun}"]`); el.textContent = a ? a.nama : inp.value.trim() ? 'Akun tidak ditemukan' : ''; el.classList.toggle('bad', !a && !!inp.value.trim()); };
++  const tandai = (g = {}) => { bd.querySelectorAll('[data-g]').forEach(el => { el.textContent = g[el.dataset.g] || ''; el.closest('label')?.classList.toggle('salah', !!g[el.dataset.g]); }); };
++  const bersih = el => { const l = el.closest('label'); if (!l) return; l.classList.remove('salah'); const g = l.querySelector('[data-g]'); if (g) g.textContent = ''; };
++  bd.oninput = e => { if (e.target.dataset.akun) { nm(e.target); bersih(e.target); } if (e.target.id === 'kgNama') bersih(e.target); };
++  bd.onchange = e => {
++    if (e.target.dataset.sw) { e.target.closest('.fk-sec').classList.toggle('on', e.target.checked); bd.querySelector('[data-g="saklar"]').textContent = ''; }
++    if (e.target.id === 'kgSalin') { const k = kel.find(x => x.zid === e.target.value); if (!k) return;
++      for (const [sw] of AKUN_KEL) { const c = bd.querySelector(`[data-sw="${sw}"]`); c.checked = !!k.data[sw]; c.closest('.fk-sec').classList.toggle('on', c.checked); }
++      bd.querySelectorAll('[data-akun]').forEach(i => { const a = k.data.akun?.[i.dataset.akun]; i.value = a ? (det.find(x => x.zid === a.id)?.kode || a.code || '') : ''; nm(i); }); tandai({}); $('#kgErr').textContent = ''; }
++  };
++  setTimeout(() => $('#kgNama').focus(), 30);
++  $('#kgOk').onclick = async () => {
++    const btn = $('#kgOk'); $('#kgErr').textContent = '';
++    const body = { nama: $('#kgNama').value.trim(), aktif: $('#kgAktif').checked, akun: {} }; const g = {};
++    for (const [sw, , , list] of AKUN_KEL) { body[sw] = bd.querySelector(`[data-sw="${sw}"]`).checked; if (!body[sw]) continue;
++      for (const [key, l] of list) { const inp = bd.querySelector(`[data-akun="${key}"]`), a = cariAkun(inp.value); if (!inp.value.trim()) g[key] = `${l} wajib diisi.`; else if (!a) g[key] = `Akun "${inp.value.trim()}" tidak ditemukan.`; else body.akun[key] = a.kode; } }
++    if (!body.nama) g.nama = 'Nama kelompok wajib diisi.';
++    if (!body.stok && !body.beli && !body.jual) g.saklar = 'Nyalakan minimal satu saklar.';
++    tandai(g);
++    if (Object.keys(g).length) { $('#kgErr').textContent = `Belum lengkap: ${Object.keys(g).length} isian perlu diperbaiki.`; bd.querySelector('.salah input, .salah select')?.focus(); return; }
++    busy(btn, true, 'Mengirim ke Zahir…');
++    try { const r = await denganZahir(() => api('/api/zahir/kelompok', { body })); delete MASTER.kelompok; toast(r.pesan);
++      if (selesai) return selesai(r.kelompok); tutupDlg(); }
++    catch (x) { if (!$('#kgErr')) return toast(x.message, 'galat'); tandai(x.j?.galat || {}); $('#kgErr').textContent = x.message; busy(btn, false); }
++  };
++}
++async function dlgProduk(awal = {}) {
++  const [kel, sat, ven] = await Promise.all([master('kelompok', true), master('satuan'), sumber('@vendor')]); const kelAktif = kel.filter(k => k.data.aktif !== false);
++  const opsi = (arr, v, f = x => x.nama) => arr.map(x => `<option value="${esc(x.zid)}"${x.zid === v ? ' selected' : ''}>${esc(f(x))}</option>`).join('');
++  bukaDlg('Produk baru', `<div class="fk fp">
++    <label class="f fk-nama"><span>Nama produk <i>*</i></span><input id="pdNama" maxlength="200" value="${esc(awal.nama || '')}" autocomplete="off"><em class="fk-err" data-g="nama"></em></label>
++    <div class="fp-grid">
++      <label class="f"><span>Kode produk</span><input id="pdKode" maxlength="120" placeholder="Kosongkan: dibuat otomatis oleh Zahir"><em class="fk-err" data-g="kode"></em></label>
++      <label class="f"><span>Satuan dasar <i>*</i></span><select id="pdSat"><option value="">— pilih satuan —</option>${opsi(sat, '', x => x.kode && x.kode !== x.nama ? `${x.nama} (${x.kode})` : x.nama)}</select><em class="fk-err" data-g="satuan"></em></label>
++      <div class="f"><span>Kelompok produk <i>*</i></span><div class="pick"><select id="pdKel"><option value="">— pilih kelompok —</option>${opsi(kelAktif, awal.kelompok || '')}</select>${boleh('inventory', 'tambah') ? `<button type="button" class="btn ghost small" id="pdKelBaru" title="Buat kelompok produk baru">${ik('plus')}Baru</button>` : ''}</div><div id="pdKelInfo" class="fp-kel"></div><em class="fk-err" data-g="kelompok"></em></div>
++      <label class="f"><span>Satuan laporan</span><select id="pdSatL"><option value="">Sama dengan satuan dasar</option>${opsi(sat, '')}</select><em class="fk-err" data-g="satuanLaporan"></em></label>
++      <label class="f"><span>Harga jual</span><input id="pdJual" type="number" min="0" step="any" placeholder="0"><em class="fk-err" data-g="hargaJual"></em></label>
++      <label class="f"><span>Harga beli</span><input id="pdBeli" type="number" min="0" step="any" placeholder="0"><em class="fk-err" data-g="hargaBeli"></em></label>
++      <label class="f"><span>Pemasok utama</span><input id="pdPem" list="dl-ppem" placeholder="Ketik nama pemasok" autocomplete="off"><em class="fk-err" data-g="pemasok"></em></label>
++      <label class="f"><span>Stok minimum</span><input id="pdMin" type="number" min="0" step="any" placeholder="0"><em class="fk-err" data-g="minStok"></em></label>
++    </div>
++    <datalist id="dl-ppem">${ven.map(o => `<option value="${esc(o.v)}">${esc(o.l || '')}</option>`).join('')}</datalist>
++    ${kel.length ? '' : '<p class="hint warn">Kelompok produk Zahir belum disinkronkan. Klik "Sinkronkan barang & gudang Zahir" atau buat kelompok baru.</p>'}
++    <p class="muted small">Saklar stok/beli/jual dan akun produk mengikuti kelompoknya. Pajak penjualan dan pembelian diatur di Zahir.</p>
++    <p class="err" id="pdErr"></p></div>`,
++    `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="pdOk">${ik('zahir')}Simpan ke Zahir</button>`, true);
++  const bd = $('#dlgBody');
++  const tandai = (g = {}) => bd.querySelectorAll('[data-g]').forEach(el => { el.textContent = g[el.dataset.g] || ''; el.closest('.f')?.classList.toggle('salah', !!g[el.dataset.g]); });
++  const info = () => { const k = kel.find(x => x.zid === $('#pdKel').value), el = $('#pdKelInfo'); if (!k) { el.innerHTML = ''; return; }
++    const kurang = kelKurang(k);
++    el.innerHTML = `<span class="pill ${k.data.stok ? 'info' : ''}">${esc(kelSifat(k))}</span>${kurang.length ? `<span class="fp-kurang">${ik('peringatan')}Akun belum lengkap: ${esc(kurang.join(', '))}</span>` : '<span class="fp-ok">Akun lengkap</span>'}`; };
++  bd.onchange = e => { if (e.target.id === 'pdKel') { info(); e.target.closest('.f').classList.remove('salah'); } };
++  bd.oninput = e => { const f = e.target.closest('.f'); if (!f) return; f.classList.remove('salah'); const g = f.querySelector('[data-g]'); if (g) g.textContent = ''; };
++  info(); setTimeout(() => $('#pdNama').focus(), 30);
++  // simpan isian lalu buka form kelompok; setelah kelompok dibuat, kembali ke form produk dengan kelompok terpilih
++  $('#pdKelBaru')?.addEventListener('click', () => { const nama = $('#pdNama').value; dlgKelompok(k => dlgProduk({ nama, kelompok: k.zid })); });
++  $('#pdOk').onclick = async () => {
++    const btn = $('#pdOk'); $('#pdErr').textContent = ''; const v = id => $('#' + id).value.trim();
++    const satuan = sat.find(x => x.zid === v('pdSat')), satL = sat.find(x => x.zid === v('pdSatL')), k = kel.find(x => x.zid === v('pdKel'));
++    const body = { nama: v('pdNama'), kode: v('pdKode'), satuan: satuan?.zid || '', satuanLaporan: satL?.zid || '', kelompok: k?.zid || '', hargaJual: v('pdJual'), hargaBeli: v('pdBeli'), pemasok: v('pdPem'), minStok: v('pdMin') };
++    const g = {}; if (!body.nama) g.nama = 'Nama produk wajib diisi.'; if (!satuan) g.satuan = 'Satuan dasar wajib dipilih.';
++    if (!k) g.kelompok = 'Kelompok produk wajib dipilih.'; else { const kurang = kelKurang(k); if (kurang.length) g.kelompok = 'Kelompok ini belum lengkap. Lengkapi akunnya di Zahir (Data Lain → Kelompok Produk) lalu sinkronkan, atau pilih/buat kelompok lain.'; }
++    if (body.pemasok && !ven.some(o => o.v.toLowerCase() === body.pemasok.toLowerCase())) g.pemasok = 'Pilih pemasok dari daftar kontak Zahir.';
++    tandai(g); if (Object.keys(g).length) { $('#pdErr').textContent = `Belum lengkap: ${Object.keys(g).length} isian perlu diperbaiki.`; return; }
++    busy(btn, true, 'Mengirim ke Zahir…');
++    try { const r = await denganZahir(() => api('/api/zahir/produk', { body })); delete MASTER.barang; delete S.rows.inventory; toast(r.pesan); tutupDlg(); if (HAL === 'inventory') await pgModul('inventory'); }
++    catch (x) { if (!$('#pdErr')) return toast(x.message, 'galat'); tandai(x.j?.galat || {}); $('#pdErr').textContent = x.message; busy(btn, false); }
++  };
++}
+diff --git a/public/cms.css b/public/cms.css
+index 1661986..bb7fb32 100644
+--- a/public/cms.css
++++ b/public/cms.css
+@@ -717,3 +717,51 @@ tr.rev-ubah td { background: rgba(227, 146, 32, .08); }
+ .pw-mata svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+ .act .btn[data-r=lacak] + .muted{margin-left:8px}
+ .dlg.dlg-jj{width:min(1120px,calc(100vw - 32px))}
++
++/* ---------- Struktur induk: proyek & RAB ---------- */
++.pj-anak{color:var(--ink-2);font-weight:600;white-space:nowrap}
++.rab-str{display:grid;gap:10px;margin:4px 0 16px}
++.rab-str-induk{padding:10px 14px;border-radius:12px;background:var(--blue-50);font-size:13.5px}
++.rab-str-sub{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--card)}
++.rab-str-h{display:flex;gap:10px;align-items:baseline;margin-bottom:6px}
++.rab-str-sub ul{list-style:none;margin:0;padding:0}
++.rab-str-sub li{display:flex;align-items:baseline;gap:10px;padding:7px 0 7px calc(var(--lv,0) * 18px);border-top:1px dashed var(--line);font-size:13.5px}
++.rab-str-sub li .num{margin-left:auto;font-variant-numeric:tabular-nums}
++.rab-str-tot{display:flex;flex-wrap:wrap;gap:6px 22px;justify-content:flex-end;padding-top:9px;margin-top:4px;border-top:1px solid var(--line);font-size:13px;color:var(--ink-2)}
++.rab-str-tot b{color:var(--ink);font-variant-numeric:tabular-nums}.rab-str-tot .tot b{color:var(--blue);font-size:15px}
++.rk-kartu{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:16px}
++.rk-kartu div{padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);display:flex;flex-direction:column;gap:3px;min-width:0}
++.rk-kartu span{font-size:12px;color:var(--ink-2);font-weight:600}
++.rk-kartu b{font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
++.rk-kartu small{font-size:11.5px;color:var(--muted)}
++.rk-kartu .minus{background:var(--red-50);border-color:transparent}.rk-kartu .minus b{color:var(--red)}
++.rk-tbl td.bad{color:var(--red);font-weight:700}
++.rk-tbl tfoot td{font-weight:700;border-top:2px solid var(--line)}
++.rk-bar{display:block;width:110px;height:6px;border-radius:6px;background:var(--line-2);overflow:hidden}
++.rk-bar i{display:block;height:100%;border-radius:6px;background:var(--green)}
++.rk-bar.awas i{background:var(--amber)}.rk-bar.lebih i{background:var(--red)}
++@media (max-width:900px){.rk-kartu{grid-template-columns:repeat(2,minmax(0,1fr))}}
++
++/* ---------- Form kelompok produk & produk baru ---------- */
++.fk{display:flex;flex-direction:column;gap:12px}
++.fk .f{display:flex;flex-direction:column;gap:5px;margin:0}
++.fk .f > span{font-size:13px;font-weight:600;color:var(--ink-2)}.fk .f i{color:var(--red);font-style:normal}
++.fk-err{font-style:normal;font-size:12px;color:var(--red);min-height:0}.fk-err:empty{display:none}
++.fk .salah input,.fk .salah select{border-color:var(--red)!important;box-shadow:0 0 0 3px var(--red-50)}
++.fk-sec{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--card);transition:background .15s}
++.fk-sec:not(.on){background:var(--bg)}.fk-sec:not(.on) .fk-akun{display:none}
++.fk-tog{display:flex;align-items:flex-start;gap:12px;cursor:pointer}
++.fk-tog .switch{flex:none;margin-top:1px}
++.fk-tog b{display:block;font-size:14px}.fk-tog small{display:block;font-size:12px;color:var(--muted);margin-top:1px}
++.fk-akun{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 12px;margin:12px 0 2px 54px}
++.fk-nm{font-size:12px;color:var(--green);min-height:16px}.fk-nm.bad{color:var(--red)}
++.fk-aktif{padding:2px 2px 0}
++.fp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
++.fp .pick{display:flex;gap:8px}.fp .pick select{flex:1;min-width:0}
++.fp-kel{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:4px;font-size:12px}
++.fp-kel:empty{display:none}
++.fp-kurang{display:inline-flex;align-items:center;gap:5px;color:#A3271A;font-weight:600}
++.fp-kurang svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
++.fp-ok{color:var(--green);font-weight:600}
++@media (max-width:640px){.fp-grid{grid-template-columns:1fr}.fk-akun{margin-left:0}}
++.rk-tbl .rk-pj{min-width:230px}.rk-tbl .rk-pj b{white-space:nowrap}.rk-tbl td.num{white-space:nowrap}
+diff --git a/public/modul.js b/public/modul.js
+index c2f3c0f..35b4825 100644
+--- a/public/modul.js
++++ b/public/modul.js
+@@ -20,9 +20,9 @@
+         ['contactPerson', 'Contact person', 'text', 0], ['projectType', 'Jenis kontraktor', 'select', 0, JENIS_KONTRAKTOR], ['location', 'Lokasi', 'text', 0],
+         ['startDate', 'Tanggal mulai', 'date', 1], ['endDate', 'Tanggal selesai', 'date', 0], ['estFinishDate', 'Estimasi selesai', 'date', 0], ['status', 'Status', 'select', 1, '@statusProyek'],
+         ['jobOrder', 'Job order', 'bool', 0], ['orderNumber', 'Nomor order', 'text', 0], ['contractValue', 'Budget pendapatan / nilai kontrak (Rp)', 'number', 0], ['budget', 'Estimasi biaya / budget (Rp)', 'number', 0],
+-        ['isActive', 'Aktif', 'bool', 0]],
+-      columns: ['projectCode', 'projectName', 'customer', 'manager', 'startDate', 'contractValue', 'budget', 'progress', 'status', 'zahir'],
+-      labels: { projectCode: 'Kode', projectName: 'Nama proyek', customer: 'Pelanggan', manager: 'Manajer', startDate: 'Mulai', contractValue: 'Nilai kontrak', budget: 'Estimasi biaya', progress: 'Progress', status: 'Status', zahir: 'Zahir' } },
++        ['isActive', 'Aktif', 'bool', 0], ['isParent', 'Proyek induk', 'bool', 0], ['parentCode', 'Induk proyek', 'text', 0]],
++      columns: ['projectCode', 'projectName', 'parentCode', 'customer', 'manager', 'startDate', 'contractValue', 'budget', 'progress', 'status', 'zahir'],
++      labels: { projectCode: 'Kode', projectName: 'Nama proyek', parentCode: 'Struktur', customer: 'Pelanggan', manager: 'Manajer', startDate: 'Mulai', contractValue: 'Nilai kontrak', budget: 'Estimasi biaya', progress: 'Progress', status: 'Status', zahir: 'Zahir' } },
+     rab: { title: 'RAB & Budget Control', desc: 'RAB diinput seperti transaksi: satu dokumen berisi banyak baris barang dan jasa (akun). Kontrol budget per baris: actual, komitmen PO, reservasi, dan sisa.', action: 'Buat RAB', prefix: 'RAB', kode: 'rabNo',
+       // baris RAB (kontrol budget). Dokumen RAB disimpan terpisah (modul 'rabdoc'); tiap baris punya data.rabDoc
+       fields: [['projectCode', 'Proyek', 'select', 1, '@proyek'], ['type', 'Jenis', 'select', 0, ['Barang', 'Jasa']], ['material', 'Barang / uraian jasa', 'list', 1, '@barang'], ['accountCode', 'Akun', 'text', 0], ['wbs', 'WBS / pekerjaan', 'text', 0], ['budgetQty', 'Budget qty', 'number', 1], ['unit', 'Satuan', 'text', 1],
+diff --git a/repo.js b/repo.js
+index 0ba233f..9bf3ffb 100644
+--- a/repo.js
++++ b/repo.js
+@@ -16,6 +16,7 @@ const MASTER_TBL = {
+   satuan: 'master_units',
+   barang: 'master_products',
+   kontak: 'master_contacts',
++  kelompok: 'master_product_categories',
+ };
+ 
+ const MODUL_TBL = {
+@@ -47,6 +48,7 @@ function mapMasterRow(jenis, r) {
+     kategori: r.kategori || '', minStok: N(r.min_stok),
+     persediaan: r.persediaan !== false, aktif: r.aktif !== false,
+   };
++  else if (jenis === 'kelompok') data = { stok: r.stok !== false, beli: r.beli !== false, jual: r.jual !== false, aktif: r.aktif !== false, akun: r.akun || {} };
+   else if (jenis === 'kontak') data = {
+     vendor: typeof r.is_vendor === 'boolean' ? r.is_vendor : null,
+     pelanggan: typeof r.is_customer === 'boolean' ? r.is_customer : null,
+@@ -73,13 +75,7 @@ async function clearAllMasters(c) {
+   for (const tbl of Object.values(MASTER_TBL)) await c.query(`DELETE FROM ${tbl}`);
+ }
+ 
+-async function replaceMaster(c, jenis, rows, mapFn) {
+-  c = cx(c); const tbl = MASTER_TBL[jenis]; if (!tbl) throw new Error('Jenis master tidak dikenal: ' + jenis);
+-  await c.query(`DELETE FROM ${tbl}`);
+-  let n = 0;
+-  for (const x of rows) {
+-    const zid = x.id ?? x.uuid ?? x.code; if (zid == null) continue;
+-    const d = mapFn(x).data || {};
++async function simpanMasterBaris(c, jenis, tbl, zid, x, d) {
+     const kode = S(x.code).slice(0, 120), nama = S(x.name ?? x.company_name ?? x.code).slice(0, 300);
+     if (jenis === 'status') {
+       await c.query(`INSERT INTO master_project_statuses (zid, kode, nama, ket, aktif) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (zid) DO UPDATE SET kode=EXCLUDED.kode, nama=EXCLUDED.nama, ket=EXCLUDED.ket, aktif=EXCLUDED.aktif, diambil=now()`,
+@@ -93,10 +89,27 @@ async function replaceMaster(c, jenis, rows, mapFn) {
+     } else if (jenis === 'barang') {
+       await c.query(`INSERT INTO master_products (zid, kode, nama, unit, unit_id, harga, stok, kategori, min_stok, persediaan, aktif) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (zid) DO UPDATE SET kode=EXCLUDED.kode, nama=EXCLUDED.nama, unit=EXCLUDED.unit, unit_id=EXCLUDED.unit_id, harga=EXCLUDED.harga, stok=EXCLUDED.stok, kategori=EXCLUDED.kategori, min_stok=EXCLUDED.min_stok, persediaan=EXCLUDED.persediaan, aktif=EXCLUDED.aktif, diambil=now()`,
+         [String(zid), kode, nama, S(d.unit), d.unit_id ? S(d.unit_id) : null, d.harga == null ? null : N(d.harga), d.stok == null ? null : N(d.stok), S(d.kategori), N(d.minStok), d.persediaan !== false, d.aktif !== false]);
++    } else if (jenis === 'kelompok') {
++      await c.query(`INSERT INTO master_product_categories (zid, kode, nama, stok, beli, jual, aktif, akun) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (zid) DO UPDATE SET kode=EXCLUDED.kode, nama=EXCLUDED.nama, stok=EXCLUDED.stok, beli=EXCLUDED.beli, jual=EXCLUDED.jual, aktif=EXCLUDED.aktif, akun=EXCLUDED.akun, diambil=now()`,
++        [String(zid), kode, nama, d.stok !== false, d.beli !== false, d.jual !== false, d.aktif !== false, JSON.stringify(d.akun || {})]);
+     } else if (jenis === 'kontak') {
+       await c.query(`INSERT INTO master_contacts (zid, kode, nama, is_vendor, is_customer, is_employee) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (zid) DO UPDATE SET kode=EXCLUDED.kode, nama=EXCLUDED.nama, is_vendor=EXCLUDED.is_vendor, is_customer=EXCLUDED.is_customer, is_employee=EXCLUDED.is_employee, diambil=now()`,
+         [String(zid), kode, nama, typeof d.vendor === 'boolean' ? d.vendor : null, typeof d.pelanggan === 'boolean' ? d.pelanggan : null, typeof d.karyawan === 'boolean' ? d.karyawan : null]);
+     }
++}
++// satu baris master (mis. kelompok/produk yang baru dibuat dari CMS) tanpa menghapus yang lain
++async function replaceMasterSatu(c, jenis, x, mapped) {
++  c = cx(c); const tbl = MASTER_TBL[jenis]; if (!tbl) throw new Error('Jenis master tidak dikenal: ' + jenis);
++  await simpanMasterBaris(c, jenis, tbl, x.id, x, (mapped && mapped.data) || {});
++}
++
++async function replaceMaster(c, jenis, rows, mapFn) {
++  c = cx(c); const tbl = MASTER_TBL[jenis]; if (!tbl) throw new Error('Jenis master tidak dikenal: ' + jenis);
++  await c.query(`DELETE FROM ${tbl}`);
++  let n = 0;
++  for (const x of rows) {
++    const zid = x.id ?? x.uuid ?? x.code; if (zid == null) continue;
++    await simpanMasterBaris(c, jenis, tbl, zid, x, mapFn(x).data || {});
+     n++;
+   }
+   return n;
+@@ -129,9 +142,9 @@ function rowToDoc(modul, r) {
+   const base = { id: String(r.id), kode: r.kode, dibuat: r.dibuat, diubah: r.diubah, oleh: r.oleh };
+   switch (modul) {
+     case 'tender': return { ...base, tenderNo: r.kode, projectName: r.project_name, customer: r.customer, manager: r.manager, contactPerson: r.contact_person, projectType: r.project_type, location: r.location, estimatedValue: N(r.estimated_value), estimatedCost: N(r.estimated_cost), deadline: DSTR(r.deadline), startDate: DSTR(r.start_date), endDate: DSTR(r.end_date), status: r.status, notes: r.notes, projectCode: r.project_code || '', zahirCustomerId: r.zahir_customer_id || '', zahirManagerId: r.zahir_manager_id || '' };
+-    case 'project': return { ...base, projectCode: r.kode, projectName: r.project_name, customer: r.customer, manager: r.manager, contactPerson: r.contact_person, projectType: r.project_type, location: r.location, startDate: DSTR(r.start_date), endDate: DSTR(r.end_date), estFinishDate: DSTR(r.est_finish_date), status: r.status, jobOrder: !!r.job_order, orderNumber: r.order_number, contractValue: N(r.contract_value), budget: N(r.budget), isActive: r.is_active !== false, tenderNo: r.tender_no || '', zahirId: r.zahir_id || '', zahirCustomerId: r.zahir_customer_id || '', zahirManagerId: r.zahir_manager_id || '', zahirStatusId: r.zahir_status_id || '', ...(r.zahir_error ? { zahirError: r.zahir_error } : {}), ...(r.zahir_tried ? { zahirTried: r.zahir_tried } : {}), ...(r.zahir_sync ? { zahirSync: r.zahir_sync } : {}) };
+-    case 'rabdoc': return { ...base, projectCode: r.project_code, date: DSTR(r.date), description: r.description };
+-    case 'rab': return { ...base, rabDoc: r.rab_doc, projectCode: r.project_code, line: N(r.line), type: r.type || 'Barang', itemCode: r.item_code, material: r.material, accountCode: r.account_code, accountName: r.account_name, wbs: r.wbs, budgetQty: N(r.budget_qty), unit: r.unit, unitPrice: N(r.unit_price), actualQty: N(r.actual_qty), committedQty: N(r.committed_qty), reservedQty: N(r.reserved_qty), warningAt: N(r.warning_at || 80), zahirProductId: r.zahir_product_id || '', zahirAccountId: r.zahir_account_id || '' };
++    case 'project': return { ...base, projectCode: r.kode, projectName: r.project_name, customer: r.customer, manager: r.manager, contactPerson: r.contact_person, projectType: r.project_type, location: r.location, startDate: DSTR(r.start_date), endDate: DSTR(r.end_date), estFinishDate: DSTR(r.est_finish_date), status: r.status, jobOrder: !!r.job_order, orderNumber: r.order_number, contractValue: N(r.contract_value), budget: N(r.budget), isActive: r.is_active !== false, tenderNo: r.tender_no || '', zahirId: r.zahir_id || '', zahirCustomerId: r.zahir_customer_id || '', zahirManagerId: r.zahir_manager_id || '', zahirStatusId: r.zahir_status_id || '', isParent: !!r.is_parent, parentCode: r.parent_code || '', ...(r.zahir_error ? { zahirError: r.zahir_error } : {}), ...(r.zahir_tried ? { zahirTried: r.zahir_tried } : {}), ...(r.zahir_sync ? { zahirSync: r.zahir_sync } : {}) };
++    case 'rabdoc': return { ...base, projectCode: r.project_code, date: DSTR(r.date), description: r.description, parentRab: r.parent_rab || '' };
++    case 'rab': return { ...base, rabDoc: r.rab_doc, projectCode: r.project_code, line: N(r.line), type: r.type || 'Barang', kelompok: r.kelompok || '', itemCode: r.item_code, material: r.material, accountCode: r.account_code, accountName: r.account_name, wbs: r.wbs, budgetQty: N(r.budget_qty), unit: r.unit, unitPrice: N(r.unit_price), actualQty: N(r.actual_qty), committedQty: N(r.committed_qty), reservedQty: N(r.reserved_qty), warningAt: N(r.warning_at || 80), zahirProductId: r.zahir_product_id || '', zahirAccountId: r.zahir_account_id || '' };
+     case 'inventory': return { ...base, itemCode: r.item_code, material: r.material, kategori: r.kategori, warehouse: r.warehouse, stock: N(r.stock), unit: r.unit, minStock: N(r.min_stock), zahirProductId: r.zahir_product_id || '', zahirCode: r.zahir_code || '', zahirWarehouseId: r.zahir_warehouse_id || '', zahirNonaktif: !!r.zahir_nonaktif, ...(r.stok_zahir ? { stokZahir: r.stok_zahir } : {}) };
+     case 'movement': return { ...base, type: r.type, projectCode: r.project_code, material: r.material, warehouse: r.warehouse, qty: N(r.qty), unit: r.unit, date: DSTR(r.date), reference: r.reference, notes: r.notes };
+     case 'site': return { ...base, reportNo: r.kode, projectCode: r.project_code, date: DSTR(r.date), author: r.author, activity: r.activity, workerCount: N(r.worker_count), equipment: r.equipment, status: r.status };
+@@ -239,9 +252,9 @@ async function insertItems(c, tbl, fkCol, parentId, items) {
+ function valsFor(modul, d) {
+   switch (modul) {
+     case 'tender': return ['tenderNo', ['project_name', S(d.projectName)], ['customer', S(d.customer)], ['manager', S(d.manager)], ['contact_person', S(d.contactPerson)], ['project_type', S(d.projectType)], ['location', S(d.location)], ['estimated_value', N(d.estimatedValue)], ['estimated_cost', N(d.estimatedCost)], ['deadline', D(d.deadline)], ['start_date', D(d.startDate)], ['end_date', D(d.endDate)], ['status', S(d.status || 'Draft')], ['notes', S(d.notes)], ['project_code', S(d.projectCode)], ['zahir_customer_id', S(d.zahirCustomerId)], ['zahir_manager_id', S(d.zahirManagerId)]];
+-    case 'project': return ['projectCode', ['project_name', S(d.projectName)], ['customer', S(d.customer)], ['manager', S(d.manager)], ['contact_person', S(d.contactPerson)], ['project_type', S(d.projectType)], ['location', S(d.location)], ['start_date', D(d.startDate)], ['end_date', D(d.endDate)], ['est_finish_date', D(d.estFinishDate)], ['status', S(d.status || 'Not Started')], ['job_order', !!d.jobOrder], ['order_number', S(d.orderNumber)], ['contract_value', N(d.contractValue)], ['budget', N(d.budget)], ['is_active', d.isActive !== false], ['tender_no', S(d.tenderNo)], ['zahir_id', S(d.zahirId)], ['zahir_customer_id', S(d.zahirCustomerId)], ['zahir_manager_id', S(d.zahirManagerId)], ['zahir_status_id', S(d.zahirStatusId)], ['zahir_error', S(d.zahirError)], ['zahir_tried', TS(d.zahirTried)], ['zahir_sync', TS(d.zahirSync)]];
+-    case 'rabdoc': return [null, ['project_code', S(d.projectCode)], ['date', D(d.date)], ['description', S(d.description)]];
+-    case 'rab': return [null, ['rab_doc', S(d.rabDoc)], ['project_code', S(d.projectCode)], ['line', Math.trunc(N(d.line))], ['type', d.type === 'Jasa' ? 'Jasa' : 'Barang'], ['item_code', S(d.itemCode)], ['material', S(d.material)], ['account_code', S(d.accountCode)], ['account_name', S(d.accountName)], ['wbs', S(d.wbs)], ['budget_qty', N(d.budgetQty)], ['unit', S(d.unit)], ['unit_price', N(d.unitPrice)], ['actual_qty', N(d.actualQty)], ['committed_qty', N(d.committedQty)], ['reserved_qty', N(d.reservedQty)], ['warning_at', N(d.warningAt || 80)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_account_id', S(d.zahirAccountId)]];
++    case 'project': return ['projectCode', ['project_name', S(d.projectName)], ['customer', S(d.customer)], ['manager', S(d.manager)], ['contact_person', S(d.contactPerson)], ['project_type', S(d.projectType)], ['location', S(d.location)], ['start_date', D(d.startDate)], ['end_date', D(d.endDate)], ['est_finish_date', D(d.estFinishDate)], ['status', S(d.status || 'Not Started')], ['job_order', !!d.jobOrder], ['order_number', S(d.orderNumber)], ['contract_value', N(d.contractValue)], ['budget', N(d.budget)], ['is_active', d.isActive !== false], ['tender_no', S(d.tenderNo)], ['zahir_id', S(d.zahirId)], ['zahir_customer_id', S(d.zahirCustomerId)], ['zahir_manager_id', S(d.zahirManagerId)], ['zahir_status_id', S(d.zahirStatusId)], ['is_parent', !!d.isParent], ['parent_code', S(d.parentCode)], ['zahir_error', S(d.zahirError)], ['zahir_tried', TS(d.zahirTried)], ['zahir_sync', TS(d.zahirSync)]];
++    case 'rabdoc': return [null, ['project_code', S(d.projectCode)], ['date', D(d.date)], ['description', S(d.description)], ['parent_rab', S(d.parentRab)]];
++    case 'rab': return [null, ['rab_doc', S(d.rabDoc)], ['project_code', S(d.projectCode)], ['line', Math.trunc(N(d.line))], ['type', d.type === 'Jasa' ? 'Jasa' : 'Barang'], ['kelompok', S(d.kelompok)], ['item_code', S(d.itemCode)], ['material', S(d.material)], ['account_code', S(d.accountCode)], ['account_name', S(d.accountName)], ['wbs', S(d.wbs)], ['budget_qty', N(d.budgetQty)], ['unit', S(d.unit)], ['unit_price', N(d.unitPrice)], ['actual_qty', N(d.actualQty)], ['committed_qty', N(d.committedQty)], ['reserved_qty', N(d.reservedQty)], ['warning_at', N(d.warningAt || 80)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_account_id', S(d.zahirAccountId)]];
+     case 'procurement': return ['docNo', ['project_code', S(d.projectCode)], ['rab_doc', S(d.rabDoc)], ['vendor', S(d.vendor)], ['warehouse', S(d.warehouse)], ['request_date', D(d.requestDate)], ['needed_date', D(d.neededDate)], ['requester', S(d.requester)], ['requested_by', S(d.requestedBy)], ['notes', S(d.notes)], ['over_reason', S(d.overReason)], ['status', S(d.status || 'Menunggu Approval')], ['zahir_vendor_id', S(d.zahirVendorId)], ['zahir_warehouse_id', S(d.zahirWarehouseId)], ['zahir_requester_id', S(d.zahirRequesterId)]];
+     case 'inventory': return [null, ['item_code', S(d.itemCode)], ['material', S(d.material)], ['kategori', S(d.kategori)], ['warehouse', S(d.warehouse)], ['stock', N(d.stock)], ['unit', S(d.unit)], ['min_stock', N(d.minStock)], ['zahir_product_id', S(d.zahirProductId)], ['zahir_code', S(d.zahirCode)], ['zahir_warehouse_id', S(d.zahirWarehouseId)], ['zahir_nonaktif', !!d.zahirNonaktif], ['stok_zahir', TS(d.stokZahir)]];
+     case 'movement': return [null, ['type', S(d.type || 'Penerimaan')], ['project_code', S(d.projectCode)], ['material', S(d.material)], ['warehouse', S(d.warehouse)], ['qty', N(d.qty)], ['unit', S(d.unit)], ['date', D(d.date)], ['reference', S(d.reference)], ['notes', S(d.notes)]];
+@@ -349,7 +362,7 @@ async function removePO(c, prId) {
+   await c.query(`UPDATE purchase_requests SET status = 'Approved', diubah = now() WHERE id = $1`, [Number(prId)]);
+ }
+ 
+-module.exports = {
++module.exports = { replaceMasterSatu,
+   MASTER_TBL, MODUL_TBL, mapMasterRow, listMaster, masterCounts, clearAllMasters, replaceMaster, cocokMaster,
+   rowToDoc, fetchModul, findById, findByKode, insertModul, updateModul, deleteModul, upsertPO, removePO, toLegacyRow,
+   listPurchaseReceipts, upsertPurchaseReceipts,
+diff --git a/server.js b/server.js
+index c4850b6..22818e2 100644
+--- a/server.js
++++ b/server.js
+@@ -710,6 +710,9 @@ const MASTER = {
+   akun: { ep: '/api/v2/accounts', map: x => ({ data: { tipe: teks(x.account_type || x.type || x.category || x.classification), induk: x.is_parent === true || x.is_header === true } }) },
+   gudang: { ep: '/api/v2/warehouses', map: () => ({ data: {} }) },
+   satuan: { ep: '/api/v2/units', map: () => ({ data: {} }) },   // satuan Zahir; jasa memakai satuan "Pcs" bawaan
++  // kelompok produk: saklar is_tracked_as_inventory / is_purchasable / is_salable + default_account{inventory, partial_deliveries, partial_receipts, cogs, purchases_return, sales, sales_return}
++  kelompok: { ep: '/api/v2/product_categories', opsional: true, query: { 'isort[name]': '1' }, map: x => ({ data: { stok: x.is_tracked_as_inventory !== false, beli: x.is_purchasable !== false, jual: x.is_salable !== false, aktif: x.is_active !== false,
++    akun: Object.fromEntries(Object.entries(x.default_account || {}).filter(([, v]) => v && v.id).map(([k, v]) => [k, { id: String(v.id), code: String(v.code_formatted || v.code || ''), name: String(v.name || '') }])) } }) },
+   // bentuk /api/v2/products: code, name, unit{id,name}, unit_cost, minimum_stock, category{name}, is_tracked_as_inventory, is_service, is_active
+   barang: { ep: '/api/v2/products', map: x => ({ data: { unit: teks(x.unit || x.default_unit) || x.unit_name || '', unit_id: x.unit?.id || x.default_unit?.id || null,
+     harga: angkaPertama(x.purchase_price, x.buy_price, N(x.unit_cost) > 0 ? x.unit_cost : null, x.cost, x.price?.purchase), stok: angkaPertama(x.quantity, x.stock, x.qty_on_hand, x.quantity_on_hand, x.stock_quantity, x.inventory?.quantity),
+@@ -857,6 +860,77 @@ app.post('/api/zahir/sinkron', zwrap(async (req, res) => {
+   }
+   res.json({ hasil, galat, ringkas, ...(daftar.includes('barang') && sinkronMaster.inv ? { inventori: sinkronMaster.inv } : {}), ...(stok ? { stok } : {}) });
+ }));
++// ---- kelompok produk & produk baru dari CMS → Zahir (POST /api/v2/product_categories, /api/v2/products) ----
++// akun wajib per saklar, mengikuti form Kelompok Produk Zahir
++const AKUN_KELOMPOK = {
++  stok: [['inventory', 'Akun Persediaan'], ['partial_deliveries', 'Akun Pengiriman Barang'], ['partial_receipts', 'Akun Penerimaan Barang']],
++  beli: [['cogs', 'Akun COGS'], ['purchases_return', 'Akun Retur Pembelian']],
++  jual: [['sales', 'Akun Penjualan'], ['sales_return', 'Akun Retur Penjualan']],
++};
++const akunKurang = k => Object.entries(AKUN_KELOMPOK).filter(([s]) => k[s]).flatMap(([, l]) => l).filter(([key]) => !k.akun?.[key]?.id).map(([, label]) => label);
++const ambilHasil = r => { let x = r.json?.results ?? r.json?.data ?? r.json; if (Array.isArray(x)) x = x[0]; return x && typeof x === 'object' ? x : {}; };
++app.post('/api/zahir/kelompok', zwrap(async (req, res) => {
++  await cekAkses(req, 'inventory', 'tambah');
++  const b = req.body || {}; const nama = String(b.nama || '').trim().slice(0, 120);
++  const k = { stok: b.stok !== false, beli: b.beli !== false, jual: b.jual !== false, aktif: b.aktif !== false, akun: {} };
++  const galat = {};
++  if (!nama) galat.nama = 'Nama kelompok wajib diisi.';
++  else if ((await db.q(`SELECT 1 FROM master_product_categories WHERE lower(nama) = lower($1)`, [nama])).rowCount) galat.nama = `Kelompok "${nama}" sudah ada di Zahir.`;
++  if (!k.stok && !k.beli && !k.jual) galat.saklar = 'Nyalakan minimal satu: kontrol stok, membeli, atau menjual.';
++  for (const [s, list] of Object.entries(AKUN_KELOMPOK)) for (const [key, label] of list) {
++    if (!k[s]) continue; const v = String(b.akun?.[key] || '').trim(); if (!v) { galat[key] = `${label} wajib diisi.`; continue; }
++    const a = await cocokMaster('akun', [v]); if (!a) { galat[key] = `${label}: akun "${v}" tidak ditemukan di daftar akun Zahir.`; continue; }
++    if (a.data.induk) { galat[key] = `${label}: "${a.kode} ${a.nama}" adalah akun induk, pilih akun detail.`; continue; }
++    k.akun[key] = { id: a.zid, code: a.kode, name: a.nama };
++  }
++  if (Object.keys(galat).length) return res.status(400).json({ error: 'Data kelompok produk belum lengkap: ' + Object.values(galat).join(' '), galat });
++  const ctx = await bukaZahir(req);
++  const body = { name: nama, is_active: k.aktif, is_add_on: false, is_tracked_as_inventory: k.stok, is_purchasable: k.beli, is_salable: k.jual, default_account: k.akun };
++  const r = await zfetch(`${ctx.base}/api/v2/product_categories`, ctx.headers, 'POST', body);
++  if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
++  if (r.status >= 300) { const msg = `Zahir menolak kelompok produk (HTTP ${r.status}): ${errText(r)}`; await L.catat(db, siapa(req).nama, 'buat kelompok produk di Zahir', 'inventory', nama, msg, false); throw bad(msg); }
++  const x = ambilHasil(r); const zid = String(x.id || '');
++  if (zid) await repo.replaceMasterSatu(db, 'kelompok', { id: zid, name: x.name || nama }, { data: k });
++  await L.catat(db, siapa(req).nama, 'buat kelompok produk di Zahir', 'inventory', nama, zid);
++  res.json({ pesan: `Kelompok produk "${nama}" dibuat di Zahir.`, kelompok: { zid, nama, data: k } });
++}));
++app.post('/api/zahir/produk', zwrap(async (req, res) => {
++  await cekAkses(req, 'inventory', 'tambah');
++  const b = req.body || {}; const nama = String(b.nama || '').trim().slice(0, 200), kode = String(b.kode || '').trim().slice(0, 120);
++  const galat = {};
++  if (!nama) galat.nama = 'Nama produk wajib diisi.';
++  else if ((await db.q(`SELECT 1 FROM master_products WHERE lower(nama) = lower($1)`, [nama])).rowCount) galat.nama = `Produk "${nama}" sudah ada di Zahir.`;
++  if (kode && (await db.q(`SELECT 1 FROM master_products WHERE lower(kode) = lower($1)`, [kode])).rowCount) galat.kode = `Kode produk "${kode}" sudah dipakai.`;
++  const sat = b.satuan ? await cocokMaster('satuan', [b.satuan]) : null; if (!sat) galat.satuan = b.satuan ? `Satuan "${b.satuan}" tidak ada di Zahir.` : 'Satuan dasar wajib dipilih.';
++  const satL = b.satuanLaporan ? await cocokMaster('satuan', [b.satuanLaporan]) : sat; if (b.satuanLaporan && !satL) galat.satuanLaporan = `Satuan laporan "${b.satuanLaporan}" tidak ada di Zahir.`;
++  const kel = b.kelompok ? await cocokMaster('kelompok', [b.kelompok]) : null;
++  if (!kel) galat.kelompok = b.kelompok ? `Kelompok produk "${b.kelompok}" tidak ditemukan. Sinkronkan kelompok produk atau buat baru.` : 'Kelompok produk wajib dipilih.';
++  else { const kurang = akunKurang(kel.data); if (kurang.length) galat.kelompok = `Kelompok "${kel.nama}" belum lengkap: ${kurang.join(', ')} belum diisi. Lengkapi akunnya di Zahir (Data Lain → Kelompok Produk) lalu sinkronkan, atau pilih kelompok lain.`; }
++  const pem = b.pemasok ? await cocokMaster('kontak', [b.pemasok]) : null; if (b.pemasok && !pem) galat.pemasok = `Pemasok "${b.pemasok}" tidak ditemukan di kontak Zahir.`;
++  const angka = (v, l, f) => { if (v === '' || v == null) return 0; const n = Number(v); if (!Number.isFinite(n) || n < 0) { galat[f] = `${l} harus angka 0 atau lebih.`; return 0; } return n; };
++  const hJual = angka(b.hargaJual, 'Harga jual', 'hargaJual'), hBeli = angka(b.hargaBeli, 'Harga beli', 'hargaBeli'), minStok = angka(b.minStok, 'Stok minimum', 'minStok');
++  if (Object.keys(galat).length) return res.status(400).json({ error: 'Data produk belum lengkap: ' + Object.values(galat).join(' '), galat });
++  const ctx = await bukaZahir(req);
++  const unit = u => ({ id: u.zid, code: u.kode || u.nama, name: u.nama });
++  // saklar & akun produk mengikuti kelompoknya (seperti form Tambah Produk Zahir)
++  const akun = Object.fromEntries(Object.entries(AKUN_KELOMPOK).filter(([s]) => kel.data[s]).flatMap(([, l]) => l).map(([key]) => [key, kel.data.akun[key]]));
++  const body = { ...(kode ? { code: kode } : {}), name: nama, is_active: true, is_add_on: false, is_tracked_as_inventory: kel.data.stok, is_purchasable: kel.data.beli, is_salable: kel.data.jual,
++    category: { id: kel.zid, name: kel.nama }, unit: unit(sat), report: { unit: { ...unit(satL), conversion_value: 1 } },
++    unit_price: hJual, unit_cost: hBeli, minimum_stock: minStok, main_supplier: pem ? { id: pem.zid, code: pem.kode, name: pem.nama } : null, default_account: akun };
++  const r = await zfetch(`${ctx.base}/api/v2/products`, ctx.headers, 'POST', body);
++  if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
++  if (r.status >= 300) { const msg = `Zahir menolak produk (HTTP ${r.status}): ${errText(r)}`; await L.catat(db, siapa(req).nama, 'buat produk di Zahir', 'inventory', nama, msg, false); throw bad(msg); }
++  const x = ambilHasil(r); const zid = String(x.id || '');
++  const c = await db.connect(); let inv = null;
++  try {
++    await c.query('BEGIN');
++    if (zid) await repo.replaceMasterSatu(c, 'barang', { id: zid, code: x.code || kode, name: x.name || nama }, { data: { unit: sat.nama, unit_id: sat.zid, harga: hBeli || null, stok: 0, kategori: kel.nama, minStok, persediaan: kel.data.stok, aktif: true } });
++    if (kel.data.stok) inv = await sinkronInventori(c, true);   // barang persediaan langsung muncul di Inventory & Material (stok 0, gudang bawaan)
++    await c.query('COMMIT');
++  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
++  await L.catat(db, siapa(req).nama, 'buat produk di Zahir', 'inventory', nama, `${zid} · kelompok ${kel.nama}`);
++  res.json({ pesan: `Produk "${nama}" dibuat di Zahir${kel.data.stok ? ' dan masuk Inventory' : ''}.`, produk: { zid, kode: x.code || kode, nama, kelompok: kel.nama }, inventori: inv });
++}));
+ app.get('/api/zahir/master/:jenis', wrap(async (req, res) => { if (!MASTER[req.params.jenis]) throw bad('Jenis tidak dikenal.', 404); res.json(await repo.listMaster(db, req.params.jenis)); }));
+ app.post('/api/zahir/cek', zwrap(async (req, res) => {
+   await cekAkses(req, 'integrasi', 'proses');
+@@ -911,15 +985,24 @@ async function bodyProyek(d) {
+   if (punyaTipe && mgr && mgr.data.karyawan !== true) throw bad(`"${mgr.nama}" bukan kontak bertipe Karyawan di Zahir. Manajer proyek harus karyawan.`);
+   if (d.customer && !kont) throw bad(`Pelanggan "${d.customer}" tidak ditemukan di kontak Zahir. Sinkronkan kontak (Integrasi Zahir) lalu pilih pelanggan dari daftar.`);
+   if (d.manager && !mgr) throw bad(`Manajer "${d.manager}" tidak ditemukan di kontak/karyawan Zahir. Pilih dari daftar atau kosongkan.`);
++  // induk proyek: dikirim sebagai parent {id, code, name} memakai id Zahir proyek induk (induk dikirim lebih dulu oleh kirimProyekZahir)
++  const par = d.parentCode ? (await db.q(`SELECT kode, project_name, zahir_id FROM projects WHERE kode = $1`, [d.parentCode])).rows[0] : null;
+   return { code: d.projectCode, name: d.projectName, is_active: d.isActive !== false, start_date: OPT(d.startDate), finish_date: OPT(d.endDate), estimated_finish_date: OPT(d.estFinishDate), contact_person: OPT(d.contactPerson),
+     customer: kont ? { id: kont.zid, code: kont.kode, name: kont.nama } : null, manager: mgr ? { id: mgr.zid, code: mgr.kode, name: mgr.nama } : null, status: st ? { id: st.zid, name: st.nama } : d.status ? { name: d.status } : null,
+-    is_selectable: true, is_parent: false,
++    is_selectable: true, is_parent: !!d.isParent, parent: par && par.zahir_id ? { id: par.zahir_id, code: par.kode, name: par.project_name } : null,
+     // Zahir menyimpan nilai ini di other_fields: [{ key, type, value }] (value berupa teks, mis. "50000")
+     other_fields: [['job_order', 'boolean', d.jobOrder ? 'true' : 'false'], ['order_number', 'string', d.orderNumber || ''], ['cost_estimation', 'integer', String(Math.round(N(d.budget)))], ['budget_revenue', 'integer', String(Math.round(N(d.contractValue)))]]
+       .map(([key, type, value]) => ({ key, type, value, end_point: 'projects' })) };
+ }
+-async function kirimProyekZahir(ctx, kode, oleh, alasan = '') {
++async function kirimProyekZahir(ctx, kode, oleh, alasan = '', kedalaman = 0) {
+   const r0 = await repo.findByKode(db, 'project', kode); if (!r0) throw bad('Proyek tidak ditemukan.', 404);
++  if (r0.data.parentCode && kedalaman < 10) {   // induk belum ada / belum mutakhir di Zahir → kirim induknya dulu
++    const par = (await db.q(`SELECT zahir_id, (zahir_sync IS NULL OR diubah > zahir_sync + interval '5 seconds') AS kotor FROM projects WHERE kode = $1`, [r0.data.parentCode])).rows[0];
++    if (par && (!par.zahir_id || par.kotor)) {
++      try { await kirimProyekZahir(ctx, r0.data.parentCode, oleh, alasan || `Induk dari ${kode}`, kedalaman + 1); }
++      catch (e) { if (e.zahirLogin) throw e; throw bad(`Proyek induk ${r0.data.parentCode} gagal dikirim ke Zahir, jadi ${kode} belum bisa dikirim: ${e.message}`); }
++    }
++  }
+   const d = r0.data; const body = await bodyProyek({ ...d, projectCode: kode });
+   let zid = d.zahirId || '', r;
+   if (!zid) {   // sudah ada di Zahir dengan kode yang sama? → perbarui, jangan dobel
+@@ -975,6 +1058,7 @@ async function proyekSimpan(req, res) {
+ app.post('/api/m/tender/:id/status', wrap(async (req, res) => { await cekAkses(req, 'tender', 'ubah'); res.json(await L.statusTender(req.params.id, String(req.body?.status || ''), siapa(req))); }));
+ app.post('/api/m/project', zwrap(proyekSimpan));
+ app.put('/api/m/project/:id', zwrap(proyekSimpan));
++app.get('/api/project/:kode/rekap', wrap(async (req, res) => { await cekAkses(req, 'project', 'lihat'); res.json(await L.rekapInduk(String(req.params.kode))); }));
+ app.post('/api/m/project/:id/zahir', zwrap(async (req, res) => {
+   await cekAkses(req, 'project', 'proses');
+   const ctx = await bukaZahir(req); const k = (await db.q(`SELECT kode FROM projects WHERE id = $1`, [Number(req.params.id) || 0])).rows[0]?.kode; if (!k) throw bad('Proyek tidak ditemukan.', 404);
+diff --git a/tests/integrasi.js b/tests/integrasi.js
+index 021d948..e6cb8ab 100644
+--- a/tests/integrasi.js
++++ b/tests/integrasi.js
+@@ -27,6 +27,66 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
+     assert.match(r.pesan, /Zahir/);
+   });
+ 
++  it('proyek induk → sub-proyek, RAB induk → sub-RAB, rekap, dan parent ke Zahir', async () => {
++    const dasar = { customer: 'PT Mitra Usaha', status: 'In Progress', startDate: '2026-01-01' };
++    const ind = await A.api('/api/m/project', { body: { ...dasar, projectCode: 'PRJ-INDUK', projectName: 'Kawasan Induk', isParent: true, budget: 500000000, contractValue: 700000000 } });
++    await assert.rejects(A.api('/api/m/project', { body: { ...dasar, projectCode: 'PRJ-SALAH', projectName: 'x', parentCode: PRJ } }), /belum ditandai sebagai proyek induk/);
++    const sub = await A.api('/api/m/project', { body: { ...dasar, projectCode: 'PRJ-SUB-1', projectName: 'Blok A', parentCode: 'PRJ-INDUK', budget: 200000000, contractValue: 300000000 } });
++    assert.strictEqual(sub.row.parentCode, 'PRJ-INDUK');
++    await assert.rejects(A.api('/api/m/project/' + ind.row.id, { method: 'PUT', body: { ...dasar, projectName: 'Kawasan Induk', isParent: false, alasan: 'uji' } }), /masih menjadi induk 1 sub-proyek/);
++    await assert.rejects(A.api('/api/m/project/' + ind.row.id, { method: 'PUT', body: { ...dasar, projectName: 'Kawasan Induk', isParent: true, parentCode: 'PRJ-SUB-1', alasan: 'uji' } }), /belum ditandai|sub-proyek dari/);
++    await assert.rejects(A.api('/api/m/project/' + ind.row.id, { method: 'DELETE' }), /masih menjadi induk/);
++    // RAB induk di proyek induk, sub-RAB di sub-proyek
++    const rI = await A.api('/api/rabdoc', { body: { projectCode: 'PRJ-INDUK', date: '2026-01-05', description: 'RAB kawasan', items: [{ type: 'Jasa', material: 'Manajemen kawasan', accountCode: '611000', budgetQty: 1, unit: 'Ls', unitPrice: 10000000 }] } });
++    await assert.rejects(A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-01-06', parentRab: rI.kode, items: [{ type: 'Jasa', material: 'x', accountCode: '611000', budgetQty: 1, unit: 'Ls', unitPrice: 1 }] } }), /milik proyek PRJ-INDUK/);
++    const rS = await A.api('/api/rabdoc', { body: { projectCode: 'PRJ-SUB-1', date: '2026-01-06', parentRab: rI.kode, description: 'RAB blok A', items: [{ type: 'Jasa', material: 'Pondasi blok A', accountCode: '611000', budgetQty: 2, unit: 'Ls', unitPrice: 25000000 }] } });
++    const dI = await A.api('/api/rabdoc/' + rI.kode);
++    assert.deepStrictEqual([dI.subRab.map(x => x.kode), dI.rekap.sendiri, dI.rekap.sub, dI.rekap.total], [[rS.kode], 10000000, 50000000, 60000000]);
++    assert.strictEqual((await A.api('/api/rabdoc/' + rS.kode)).induk.kode, rI.kode);
++    await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'PUT', body: { projectCode: 'PRJ-INDUK', parentRab: rS.kode, items: dI.items } }), /milik proyek PRJ-SUB-1/);
++    await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'DELETE' }), /masih menjadi induk 1 sub-RAB/);
++    // rekap proyek induk: baris induk (punya RAB sendiri) + sub-proyek
++    const rk = await A.api('/api/project/PRJ-INDUK/rekap');
++    assert.deepStrictEqual(rk.baris.map(x => [x.kode, x.tingkat, x.rab]), [['PRJ-INDUK', 0, 10000000], ['PRJ-SUB-1', 1, 50000000]]);
++    assert.strictEqual(rk.total.rab, 60000000); assert.deepStrictEqual([rk.total.budget, rk.total.subBudget, rk.total.kontrak], [500000000, 200000000, 700000000]);
++    // kirim sub-proyek ke Zahir: induk ikut dikirim lebih dulu sebagai is_parent, sub membawa parent {id}
++    await A.api(`/api/m/project/${sub.row.id}/zahir`, { body: {} });
++    const lg = await (await fetch(E.zahir + '/__log')).json();
++    const pI = lg.PROJ_LOG.find(x => x[1].code === 'PRJ-INDUK'), pS = lg.PROJ_LOG.find(x => x[1].code === 'PRJ-SUB-1');
++    assert.strictEqual(pI[1].is_parent, true); assert.ok(lg.PROJ_LOG.indexOf(pI) < lg.PROJ_LOG.indexOf(pS));
++    assert.deepStrictEqual(pS[1].parent, { id: lg.PROYEK.find(x => x.code === 'PRJ-INDUK').id, code: 'PRJ-INDUK', name: 'Kawasan Induk' });
++    // bersihkan supaya uji lain (laporan, costing) tidak terpengaruh
++    await A.api('/api/rabdoc/' + rS.kode, { method: 'DELETE' }); await A.api('/api/rabdoc/' + rI.kode, { method: 'DELETE' });
++    await A.api('/api/m/project/' + sub.row.id, { method: 'DELETE' }); await A.api('/api/m/project/' + ind.row.id, { method: 'DELETE' });
++  });
++
++  it('kelompok produk & produk baru dari CMS ke Zahir, akun wajib lengkap', async () => {
++    const m = await A.api('/api/zahir/master/kelompok'); assert.deepStrictEqual(m.map(x => x.nama).sort(), ['Bahan Baku', 'JASA']);
++    assert.strictEqual(m.find(x => x.nama === 'Bahan Baku').data.akun.inventory.id, 'a5');
++    // akun belum lengkap → ditolak dengan daftar field yang kurang, tidak ada yang dikirim ke Zahir
++    const e = await A.api('/api/zahir/kelompok', { body: { nama: 'Besi & Baja', stok: true, beli: true, jual: false, akun: { inventory: '114000' } } }).catch(x => x);
++    assert.strictEqual(e.status, 400); assert.match(e.message, /belum lengkap/); assert.deepStrictEqual(Object.keys(e.j.galat).sort(), ['cogs', 'partial_deliveries', 'partial_receipts', 'purchases_return']);
++    await assert.rejects(A.api('/api/zahir/kelompok', { body: { nama: 'X', stok: true, beli: false, jual: false, akun: { inventory: '600000', partial_deliveries: '113300', partial_receipts: '212000' } } }), /akun induk/);
++    const k = await A.api('/api/zahir/kelompok', { body: { nama: 'Besi & Baja', stok: true, beli: true, jual: false, akun: { inventory: '114000', partial_deliveries: '113300', partial_receipts: '212000', cogs: '510000', purchases_return: '540000' } } });
++    assert.match(k.pesan, /dibuat di Zahir/);
++    let lg = await (await fetch(E.zahir + '/__log')).json(); const pk = lg.KAT_LOG.find(x => x.name === 'Besi & Baja');
++    assert.deepStrictEqual([pk.is_tracked_as_inventory, pk.is_purchasable, pk.is_salable, Object.keys(pk.default_account).sort(), pk.default_account.inventory.id], [true, true, false, ['cogs', 'inventory', 'partial_deliveries', 'partial_receipts', 'purchases_return'], 'a5']);
++    await assert.rejects(A.api('/api/zahir/kelompok', { body: { nama: 'besi & baja', stok: false, beli: false, jual: true, akun: { sales: '420000', sales_return: '430000' } } }), /sudah ada/);
++    // produk: kelompok yang akunnya belum lengkap (JASA di Zahir hanya punya COGS) → ditolak
++    await assert.rejects(A.api('/api/zahir/produk', { body: { nama: 'Jasa Las', satuan: 'Pcs', kelompok: 'JASA' } }), /Kelompok "JASA" belum lengkap: Akun Retur Pembelian, Akun Penjualan, Akun Retur Penjualan/);
++    await assert.rejects(A.api('/api/zahir/produk', { body: { nama: 'Besi Hollow 4x4', kelompok: 'Besi & Baja' } }), /Satuan dasar wajib/);
++    const pr = await A.api('/api/zahir/produk', { body: { nama: 'Besi Hollow 4x4', kode: 'BH-44', satuan: 'Kg', kelompok: 'Besi & Baja', hargaBeli: 15000, hargaJual: 0, pemasok: 'CV Bahan Bangunan', minStok: 10 } });
++    assert.match(pr.pesan, /masuk Inventory/);
++    lg = await (await fetch(E.zahir + '/__log')).json(); const pp = lg.KAT_LOG.find(x => x.name === 'Besi Hollow 4x4');
++    assert.deepStrictEqual([pp.code, pp.category.name, pp.unit.id, pp.report.unit.id, pp.unit_cost, pp.minimum_stock, pp.main_supplier.id, pp.default_account.cogs.id, pp.is_salable], ['BH-44', 'Besi & Baja', 'u2', 'u2', 15000, 10, 'k1', 'a8', false]);
++    const inv = (await A.api('/api/m/inventory')).find(x => x.material === 'Besi Hollow 4x4'); assert.ok(inv); assert.strictEqual(inv.stock, 0);
++    await assert.rejects(A.api('/api/zahir/produk', { body: { nama: 'Besi Lain', kode: 'bh-44', satuan: 'Kg', kelompok: 'Besi & Baja' } }), /sudah dipakai/);
++    // kolom Jenis RAB menyimpan kelompok produk per baris
++    const rb = await A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-01-07', items: [{ type: 'Barang', kelompok: 'Besi & Baja', material: 'Besi Hollow 4x4', itemCode: 'BH-44', budgetQty: 5, unit: 'Kg', unitPrice: 15000 }] } });
++    assert.strictEqual((await A.api('/api/rabdoc/' + rb.kode)).items[0].kelompok, 'Besi & Baja');
++    await A.api('/api/rabdoc/' + rb.kode, { method: 'DELETE' });
++  });
++
+   it('RAB → PR → approval → PO ke Zahir', async () => {
+     const rab = await A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-02-01', description: 'RAB awal', items: [
+       { type: 'Barang', material: 'Semen Portland 50kg', itemCode: 'SMN-PC50', budgetQty: 1000, unit: 'Zak', unitPrice: 65000 },
+diff --git a/tests/mock-zahir.js b/tests/mock-zahir.js
+index 316b350..ba804a8 100644
+--- a/tests/mock-zahir.js
++++ b/tests/mock-zahir.js
+@@ -13,8 +13,14 @@ const BARANG = [{ id: 'zb1', code: 'SMN-PC50', name: 'Semen Portland 50kg', unit
+   { id: 'zb5', code: 'JS-ANGKUT', name: 'Jasa Angkut', unit: { id: 'u9', name: 'Pcs' }, is_service: true, is_tracked_as_inventory: false }];
+ const GUDANG = [{ id: 'g1', code: 'GPA', name: 'Gudang Proyek A' }, { id: 'g2', code: 'HQ', name: 'Head Quarter' }];
+ const PROJ_LOG = [];
++const KAT_LOG = [];
++const AK = (id, code, name) => ({ id, code, name });
++const KATEGORI = [{ id: 'kc1', name: 'Bahan Baku', is_active: true, is_tracked_as_inventory: true, is_purchasable: true, is_salable: false,
++    default_account: { inventory: AK('a5', '114000', 'Persediaan Bahan Baku'), partial_deliveries: AK('a6', '113300', 'Piutang Belum Terbit Faktur'), partial_receipts: AK('a7', '212000', 'Utang Belum Ditagih'), cogs: AK('a8', '510000', 'HPP Bahan Baku'), purchases_return: AK('a9', '540000', 'Retur Pembelian') } },
++  { id: 'kc2', name: 'JASA', is_active: true, is_tracked_as_inventory: false, is_purchasable: true, is_salable: true, default_account: { cogs: AK('a8', '510000', 'HPP Bahan Baku') } }];
+ const STATUS = [{ id: 'ced921ff', name: 'Finished', is_active: true }, { id: '6b76950a', name: 'In Progress', is_active: true }, { id: '7954fc89', name: 'Not Started', is_active: true }, { id: '266212d1', name: 'Pending', is_active: true }];
+-const AKUN = [{ id: 'a0', code: '600000', name: 'Beban Proyek', is_parent: true }, { id: 'a1', code: '611000', name: 'Beban Upah Tukang', is_parent: false, account_type: 'Expense' }, { id: 'a2', code: '612000', name: 'Beban Sewa Alat', is_parent: false, account_type: 'Expense' }, { id: 'a3', code: '410000', name: 'Pendapatan Proyek', is_parent: false, account_type: 'Revenue' }];
++const AKUN = [{ id: 'a0', code: '600000', name: 'Beban Proyek', is_parent: true }, { id: 'a1', code: '611000', name: 'Beban Upah Tukang', is_parent: false, account_type: 'Expense' }, { id: 'a2', code: '612000', name: 'Beban Sewa Alat', is_parent: false, account_type: 'Expense' }, { id: 'a3', code: '410000', name: 'Pendapatan Proyek', is_parent: false, account_type: 'Revenue' },
++  ...[['a5', '114000', 'Persediaan Bahan Baku'], ['a6', '113300', 'Piutang Belum Terbit Faktur'], ['a7', '212000', 'Utang Belum Ditagih'], ['a8', '510000', 'HPP Bahan Baku'], ['a9', '540000', 'Retur Pembelian'], ['a10', '420000', 'Penjualan'], ['a11', '430000', 'Retur Penjualan']].map(([id, code, name]) => ({ id, code, name, is_parent: false }))];
+ const KONTAK = [{ id: 'k1', code: 'V-001', name: 'CV Bahan Bangunan', is_vendor: true, is_customer: false }, { id: 'k2', code: 'V-002', name: 'CV Mitra Material', is_vendor: true, is_customer: false },
+   { id: 'k3', code: 'C-001', name: 'PT Mitra Usaha', is_vendor: false, is_customer: true }, { id: 'k4', code: 'C-002', name: 'PT Industri Jaya', is_vendor: false, is_customer: true },
+   { id: 'k5', code: 'AS-00001', name: 'Ari Sentani', is_vendor: false, is_customer: false, is_employee: true }];
+@@ -26,7 +32,7 @@ http.createServer((req, res) => {
+   const u = new URL(req.url, 'http://x'), q = u.searchParams, a = req.headers.authorization || '';
+   const J = (code, o) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+   let body = ''; req.on('data', c => body += c); req.on('end', () => {
+-    if (u.pathname === '/__log') return J(200, { LOG, PO, PROYEK, PROJ_LOG, SI });
++    if (u.pathname === '/__log') return J(200, { LOG, PO, PROYEK, PROJ_LOG, SI, KAT_LOG, KATEGORI });
+     LOG.push(req.method + ' ' + u.pathname);
+     if (/^\/api\//.test(u.pathname) && !(a.startsWith('Basic ') || a === 'Bearer tok')) return J(401, { error: { message: 'Token tidak sah' } });
+     const p = u.pathname;
+@@ -35,10 +41,16 @@ http.createServer((req, res) => {
+     if (p === '/api/v2/user_companies') return J(200, { results: [{ id: 'c1', name: 'PT Mega Konstruksi (DEMO)', slug: '', edition: 'Enterprise', membership: { status: 'ACTIVE', expired_at: '2027-12-31' } }] });
+     if (p === '/api/v2/user_companies/c1') return J(200, { access_token: 'tok', id: 'c1' });
+     if (p === '/api/v2/accounts') return J(200, halaman(AKUN, q));
++    if (p === '/api/v2/product_categories' && req.method === 'POST') { const b = JSON.parse(body || '{}'); KAT_LOG.push(b); if (!b.name) return J(422, { error: { message: 'name wajib' } });
++      if (KATEGORI.some(x => x.name.toLowerCase() === b.name.toLowerCase())) return J(422, { error: { message: 'Nama kelompok sudah ada' } }); const x = { ...b, id: 'kc' + (KATEGORI.length + 1) }; KATEGORI.push(x); return J(201, { results: x }); }
++    if (p === '/api/v2/product_categories') return J(200, halaman(KATEGORI, q));
++    if (p === '/api/v2/products' && req.method === 'POST') { const b = JSON.parse(body || '{}'); KAT_LOG.push(b); if (!b.name || !b.unit?.id || !b.category?.id) return J(422, { error: { message: 'name, unit, category wajib' } });
++      const x = { ...b, id: 'zb' + (BARANG.length + 10), code: b.code || 'PRD-' + String(BARANG.length + 1).padStart(4, '0'), quantity: 0 }; BARANG.push(x); return J(201, { results: x }); }
+     if (p === '/api/v2/project_statuses') { if (q.get('is_active') !== 'true') return J(400, { error: { message: 'mock: is_active=true diharapkan' } }); return J(200, { count: STATUS.length, ...halaman(STATUS, q) }); }
+     if (p === '/api/v2/projects' && req.method === 'POST') {
+       const b = JSON.parse(body || '{}'); if (!b.code || !b.name || !b.customer?.id) return J(422, { error: { message: 'code, name, customer wajib' } });
+       if (PROYEK.some(x => x.code === b.code)) return J(422, { error: { message: 'Kode proyek sudah ada' } });
++      if (b.parent?.id && !PROYEK.some(x => x.id === b.parent.id && x.is_parent === true)) return J(422, { error: { message: 'Parent harus proyek induk (is_parent)' } });
+       const x = { ...b, id: 'np' + (PROYEK.length + 1) }; PROYEK.push(x); PROJ_LOG.push(['POST', b]); return J(201, { results: x });
+     }
+     const mp = p.match(/^\/api\/v2\/projects\/([^/]+)$/);
+diff --git a/tests/unit.js b/tests/unit.js
+index 2c49f74..04c05b3 100644
+--- a/tests/unit.js
++++ b/tests/unit.js
+@@ -168,6 +168,7 @@ describe('repo.js — skema tabel master & modul terpisah', () => {
+       'master_units',
+       'master_products',
+       'master_contacts',
++      'master_product_categories',
+     ]);
+     assert.deepEqual(Object.values(repo.MODUL_TBL), [
+       'tenders',
+-- 
+2.43.0
+
