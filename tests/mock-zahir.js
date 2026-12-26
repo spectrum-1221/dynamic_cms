@@ -14,6 +14,7 @@ const BARANG = [{ id: 'zb1', code: 'SMN-PC50', name: 'Semen Portland 50kg', unit
 const GUDANG = [{ id: 'g1', code: 'GPA', name: 'Gudang Proyek A' }, { id: 'g2', code: 'HQ', name: 'Head Quarter' }];
 const PROJ_LOG = [];
 const KAT_LOG = [];
+let RECEIPTS = [], INVOICES = [];   // transaksi pembelian Zahir (diisi uji lewat POST /__set)
 const AK = (id, code, name) => ({ id, code, name });
 const KATEGORI = [{ id: 'kc1', name: 'Bahan Baku', is_active: true, is_tracked_as_inventory: true, is_purchasable: true, is_salable: false,
     default_account: { inventory: AK('a5', '114000', 'Persediaan Bahan Baku'), partial_deliveries: AK('a6', '113300', 'Piutang Belum Terbit Faktur'), partial_receipts: AK('a7', '212000', 'Utang Belum Ditagih'), cogs: AK('a8', '510000', 'HPP Bahan Baku'), purchases_return: AK('a9', '540000', 'Retur Pembelian') } },
@@ -41,6 +42,11 @@ http.createServer((req, res) => {
     if (p === '/api/v2/user_companies') return J(200, { results: [{ id: 'c1', name: 'PT Mega Konstruksi (DEMO)', slug: '', edition: 'Enterprise', membership: { status: 'ACTIVE', expired_at: '2027-12-31' } }] });
     if (p === '/api/v2/user_companies/c1') return J(200, { access_token: 'tok', id: 'c1' });
     if (p === '/api/v2/accounts') return J(200, halaman(AKUN, q));
+    if (p === '/__set' && req.method === 'POST') { const b = JSON.parse(body || '{}'); if (b.receipts) RECEIPTS = b.receipts; if (b.invoices) INVOICES = b.invoices; return J(200, { ok: true }); }
+    for (const [ep, arr] of [['/api/v2/purchases_receipts', () => RECEIPTS], ['/api/v2/purchases_invoices', () => INVOICES]]) {
+      if (p === ep) return J(200, halaman(arr().map(({ line_items, ...h }) => ({ ...h, total_item: 0 })), q));
+      if (p.startsWith(ep + '/')) { const x = arr().find(r => r.id === decodeURIComponent(p.slice(ep.length + 1))); return x ? J(200, x) : J(404, { error: { message: 'tidak ditemukan' } }); }
+    }
     if (p === '/api/v2/product_categories' && req.method === 'POST') { const b = JSON.parse(body || '{}'); KAT_LOG.push(b); if (!b.name) return J(422, { error: { message: 'name wajib' } });
       if (KATEGORI.some(x => x.name.toLowerCase() === b.name.toLowerCase())) return J(422, { error: { message: 'Nama kelompok sudah ada' } }); const x = { ...b, id: 'kc' + (KATEGORI.length + 1) }; KATEGORI.push(x); return J(201, { results: x }); }
     if (p === '/api/v2/product_categories') return J(200, halaman(KATEGORI, q));

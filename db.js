@@ -297,6 +297,9 @@ const DATA = [
      zahir_product_id text NOT NULL DEFAULT '', zahir_id text NOT NULL DEFAULT '',
      status text NOT NULL DEFAULT 'Posted', diambil timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS zahir_pr_rec_proyek ON zahir_purchase_receipts (project_code, receipt_date DESC)`,
+  // sumber baris actual/penerimaan Zahir: 'receipt' (Purchase Receipt) atau 'invoice' (Purchase Invoice yang tidak berasal dari receipt) + nomor PO asal
+  `ALTER TABLE zahir_purchase_receipts ADD COLUMN IF NOT EXISTS sumber text NOT NULL DEFAULT 'receipt'`,
+  `ALTER TABLE zahir_purchase_receipts ADD COLUMN IF NOT EXISTS po_number text NOT NULL DEFAULT ''`,
 
   // penerimaan barang / BAPP jasa dari PO (GRN): barang masuk stok & berpindah dari committed ke reserved; jasa langsung jadi actual
   `CREATE TABLE IF NOT EXISTS goods_receipts (

@@ -1137,12 +1137,12 @@ async function pgLapLihat(j) {
   await muat('project'); const g = grupLap(j), d = LAPORAN.find(x => x[0] === j);
   const recLap = ['receipt', 'cost', 'budget', 'profit'].includes(j), cCetak = boleh('reports', 'cetak');
   $('#page').innerHTML = `<div class="lap-top">${lapCrumb([g.nama, '#/reports/k/' + g.k], [d[1]])}
-    <div class="lap-tools">${recLap && boleh('reports', 'proses') ? `<button class="btn small" type="button" id="lTarikRec">${ik('zahir')}Tarik Purchase Receipt</button>` : ''}<button class="ib" type="button" id="lMuat" title="Muat ulang" aria-label="Muat ulang">${ik('sinkron')}</button><button class="ib" type="button" id="lFilter" title="Filter" aria-label="Filter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>${cCetak ? `<button class="ib" type="button" id="lCsv" title="Unduh CSV" aria-label="Unduh CSV">${ik('unduh')}</button><button class="ib" type="button" id="lPrint" title="Cetak" aria-label="Cetak">${ik('cetak')}</button>` : ''}</div></div>
+    <div class="lap-tools">${recLap && boleh('reports', 'proses') ? `<button class="btn small" type="button" id="lTarikRec">${ik('zahir')}Tarik Receipt & Faktur Zahir</button>` : ''}<button class="ib" type="button" id="lMuat" title="Muat ulang" aria-label="Muat ulang">${ik('sinkron')}</button><button class="ib" type="button" id="lFilter" title="Filter" aria-label="Filter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>${cCetak ? `<button class="ib" type="button" id="lCsv" title="Unduh CSV" aria-label="Unduh CSV">${ik('unduh')}</button><button class="ib" type="button" id="lPrint" title="Cetak" aria-label="Cetak">${ik('cetak')}</button>` : ''}</div></div>
     <section class="lap-main" id="lapMain"><div class="lap-load"><span class="spin"></span>Menyiapkan laporan…</div></section>`;
   $('#lFilter').onclick = () => dlgFilterLap(j, true);
   $('#lMuat').onclick = async () => { delete LAP.rows[j]; $('#lapMain').innerHTML = '<div class="lap-load"><span class="spin"></span>Memuat ulang…</div>'; try { LAP.rows[j] = await api('/api/laporan/' + j); gambarLaporan(); toast('Laporan diperbarui.'); } catch (x) { toast(x.message, 'galat'); } };
   const tarikRec = async (manual) => {
-    const b = $('#lTarikRec'); if (manual) busy(b, true, 'Menarik Receipt…');
+    const b = $('#lTarikRec'); if (manual) busy(b, true, 'Menarik Receipt & Faktur…');
     try {
       const f = () => api('/api/zahir/receipt', { body: {} });
       const r = manual ? await denganZahir(f) : await f();
