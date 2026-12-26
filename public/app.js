@@ -1018,7 +1018,7 @@ const rpRingkas = v => { const n = N(v), a = Math.abs(n), f = (x, s) => 'Rp ' + 
 const LAP_GRUP = [
   { k: 'proyek', nama: 'Laporan Proyek & Tender', ket: 'Pipeline tender, progress pekerjaan, dan laporan harian lapangan.', ik: 'project', w: '#2F6FAE', bg: '#E6EFF8', daftar: [['Tender', ['tender']], ['Pelaksanaan', ['progress', 'site']]] },
   { k: 'anggaran', nama: 'Laporan Anggaran', ket: 'RAB proyek dan kontrol material budget terhadap pemakaian.', ik: 'rab', w: '#1E8C82', bg: '#E1F2F0', daftar: [['RAB', ['rab']], ['Budget control', ['budget']]] },
-  { k: 'pengadaan', nama: 'Laporan Pengadaan & Stok', ket: 'Purchase request, pesanan pembelian, purchase receipt, dan saldo material.', ik: 'procurement', w: '#C26A1E', bg: '#FBEBDD', daftar: [['Pembelian', ['procurement', 'receipt']], ['Persediaan', ['inventory']]] },
+  { k: 'pengadaan', nama: 'Laporan Pengadaan & Stok', ket: 'Purchase request, pesanan pembelian, purchase receipt, dan saldo material.', ik: 'procurement', w: '#C26A1E', bg: '#FBEBDD', daftar: [['Pembelian', ['procurement', 'receipt']], ['Persediaan', ['jejak', 'inventory']]] },
   { k: 'keuangan', nama: 'Laporan Keuangan Proyek', ket: 'Biaya actual, purchase receipt, komitmen, accrual, dan profitabilitas proyek.', ik: 'cost', w: '#8A4FA0', bg: '#F1E6F5', daftar: [['Biaya & Receipt', ['cost', 'receipt']], ['Profitabilitas', ['profit']]] },
 ];
 const grupLap = j => LAP_GRUP.find(g => g.daftar.some(([, ks]) => ks.includes(j)));
@@ -2219,6 +2219,7 @@ function gambarJejak() {
     <header class="jj-kepala">
       <div class="jj-id"><span class="jj-ikon">${ik('inventory')}</span><div><h3>${esc(d.material || d.kode)}</h3>
         <div class="jj-meta">${d.kode ? `<span class="jj-kode">${esc(d.kode)}</span>` : ''}<span>${d.baris.length} transaksi</span>${proyekAda.length ? `<span>${proyekAda.length} proyek</span>` : ''}</div></div></div>
+      <a class="btn small ghost" href="#/reports/jejak" onclick="tutupDlg()" title="Semua barang dalam satu laporan">${ik('reports')}Laporan semua barang</a>
       <label class="jj-filter"><select id="jjProyek" aria-label="Filter proyek"><option value="">Semua proyek</option>${proyekAda.concat(JJ.proyek && !proyekAda.includes(JJ.proyek) ? [JJ.proyek] : []).map(p => `<option value="${esc(p)}"${p === JJ.proyek ? ' selected' : ''}>${esc(p)}${namaProyek(p) ? ' — ' + esc(namaProyek(p)) : ''}</option>`).join('')}</select></label>
     </header>
     <div class="jj-atas">

@@ -128,6 +128,9 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.match(j.baris.find(x => x.jenis === 'PR').ket, /^PO /);
     const k = await A.api('/api/stok/jejak?kode=smn-pc50'); assert.strictEqual(k.material, 'Semen Portland 50kg'); assert.strictEqual(k.ringkas.po, 200);
     await assert.rejects(A.api('/api/stok/jejak'), /Pilih barang/);
+    // laporan Lacak Persediaan: angka sama dengan dialog Lacak, per proyek × barang
+    const lap = await A.api('/api/laporan/jejak'); const b = lap.find(x => x.Proyek.startsWith(PRJ + ' ') && x.Material === 'Semen Portland 50kg');
+    assert.deepStrictEqual([b.RAB, b.PR, b.PO, b['Belum PO'], b.Diterima, b['Belum diterima'], b.Dipakai, b['Sisa RAB'], b['% diterima'], b.Status], [1000, 200, 200, 0, 120, 80, 100, 800, 60, 'Menunggu penerimaan']);
   });
 
   it('impor RAB dari CSV dan .xlsx', async () => {

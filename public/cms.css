@@ -637,6 +637,7 @@ tr.rev-ubah td { background: rgba(227, 146, 32, .08); }
 .jj-rab{--c:var(--rab);--c50:var(--rab-50)} .jj-pr{--c:var(--pr);--c50:var(--pr-50)} .jj-po{--c:var(--po);--c50:var(--po-50)}
 .jj-penerimaan{--c:var(--gr);--c50:var(--gr-50)} .jj-pemakaian{--c:var(--use);--c50:var(--use-50)}
 .jj-kepala{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
+.jj-kepala > .btn{margin-left:auto}
 .jj-id{display:flex;align-items:center;gap:14px;min-width:0}
 .jj-ikon{flex:none;width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(140deg,var(--blue),#0F4E85);color:#fff;box-shadow:0 6px 16px rgba(27,116,181,.28)}
 .jj-ikon svg{width:22px;height:22px}
