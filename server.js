@@ -1550,11 +1550,60 @@ app.post('/api/zahir/biaya', zwrap(async (req, res) => {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
   res.json({ baru, ubah, tanpaProyek: tanpa, faktur: new Set(rows.map(r => r.nomor)).size, ep, peta, contoh: req.body?.cek ? mentah.slice(0, 2) : undefined });
 }));
-app.post('/api/zahir/receipt', zwrap(async (req, res) => {
-  await cekAkses(req, 'reports', 'proses');
-  const ctx = await bukaZahir(req);
-  const d2 = isDate(req.body?.sampai) ? req.body.sampai : L.hariIni();
-  const d1 = isDate(req.body?.dari) ? req.body.dari : `${Number(d2.slice(0, 4)) - 1}-01-01`;
+// ---- actual & penerimaan dari transaksi Zahir: Purchase Receipt + Purchase Invoice ----
+// aturan: semua baris Receipt dihitung; baris Invoice dihitung hanya bila TIDAK berasal dari Receipt (invoice tarik PO / langsung),
+// supaya barang & biaya tidak terhitung dua kali. Status batal/draft dilewati.
+const STATUS_LEWAT = /^(void|voided|cancel+ed|canceled|deleted|draft|rejected)$/i;
+const ABAIKAN_REF = new Set(['product', 'unit', 'account', 'project', 'department', 'warehouse', 'discount', 'taxes', 'attachments', 'serial_numbers', 'lots']);
+function sumberBaris(line, induk) {   // 'receipt' | 'order' | ''
+  let s = '';
+  for (const [k, v] of Object.entries(line || {})) {
+    if (!v || typeof v !== 'object' || ABAIKAN_REF.has(k)) continue;
+    const t = String(v.transaction?.type || v.type || k);
+    if (/receipt/i.test(t) || /receipt/i.test(k)) return 'receipt';
+    if (/order/i.test(t) || /order/i.test(k)) s = 'order';
+  }
+  if (!s && Array.isArray(induk?.receipts) && induk.receipts.length) return 'receipt';
+  if (!s && Array.isArray(induk?.orders) && induk.orders.length) return 'order';
+  return s;
+}
+const noPO = (line, induk) => String(line?.order?.transaction?.number || line?.purchases_order?.number || (Array.isArray(induk?.orders) && induk.orders.length === 1 ? induk.orders[0].number : '') || '');
+async function detailSemua(ctx, ep, daftar, paralel = 4) {
+  const out = []; let i = 0;
+  const kerja = async () => { while (i < daftar.length) { const x = daftar[i++];
+    const r = await zfetch(`${ctx.base}${ep}/${encodeURIComponent(x.id)}`, ctx.headers);
+    if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
+    if (r.status >= 300) throw bad(`${ep}/${x.id}: ${errText(r)}`, 502);
+    let d = r.json?.results ?? r.json?.data ?? r.json; if (Array.isArray(d)) d = d[0]; out.push(d || x); } };
+  await Promise.all(Array.from({ length: Math.min(paralel, daftar.length) }, kerja));
+  return out;
+}
+async function tarikPembelianZahir(ctx, d1, d2) {
+  const q = { 'filter[date][from]': d1, 'filter[date][to]': d2, 'isort[date]': '-1' };
+  const dalam = x => !x.date || (String(x.date).slice(0, 10) >= d1 && String(x.date).slice(0, 10) <= d2);
+  const rec = (await zList(ctx, '/api/v2/purchases_receipts', 60, { ...q, per_page: 100 })).filter(x => dalam(x) && !STATUS_LEWAT.test(String(x.status || '')));
+  let inv = [];
+  try { inv = (await zList(ctx, '/api/v2/purchases_invoices', 60, { ...q, per_page: 100 })).filter(x => dalam(x) && !STATUS_LEWAT.test(String(x.status || ''))); }
+  catch (e) { if (e.status === 401) throw Object.assign(e, { zahirLogin: true }); if (!/404|not found|tidak ditemukan/i.test(e.message)) throw e; }
+  const [dRec, dInv] = [await detailSemua(ctx, '/api/v2/purchases_receipts', rec), await detailSemua(ctx, '/api/v2/purchases_invoices', inv)];
+  const proyek = (await db.q(`SELECT kode, zahir_id FROM projects`)).rows;
+  const kodeProyek = p => { if (!p) return ''; const a = proyek.find(x => p.id && x.zahir_id === String(p.id)) || proyek.find(x => p.code && x.kode.toLowerCase() === String(p.code).toLowerCase()); return a ? a.kode : ''; };
+  const norm = [];
+  const tambah = (sumber, h, line, i) => {
+    const kurs = N(h.exchange_rate) || 1, qty = N(line.quantity), pr = line.product || {};
+    const nilai = N(line.subtotal_after_discount ?? (qty * N(line.unit_price))) * kurs;
+    norm.push({ kode: `${sumber === 'invoice' ? 'ZPI' : 'ZRC'}-${h.id}-${line.line_number || i + 1}`.slice(0, 120), receiptNumber: String(h.number || '').slice(0, 120), receiptDate: String(h.date || '').slice(0, 10) || d2,
+      projectCode: kodeProyek(line.project || h.project), vendor: String(h.supplier?.name || '').slice(0, 300), warehouse: String(line.warehouse?.name || h.warehouse?.name || '').slice(0, 120),
+      itemCode: String(pr.code || '').slice(0, 80), material: String(pr.name || line.description || 'Pembelian').slice(0, 200), qty, unit: String(line.unit?.name || line.unit?.code || pr.unit?.name || '').slice(0, 40),
+      unitPrice: N(line.unit_price) * kurs, amount: Math.round(nilai * 100) / 100, zahirProductId: String(pr.id || '').slice(0, 80), zahirId: String(h.id || '').slice(0, 80),
+      status: String(h.status || 'approved'), sumber, poNumber: noPO(line, h).slice(0, 120) });
+  };
+  for (const h of dRec) (h.line_items || []).forEach((l, i) => tambah('receipt', h, l, i));
+  let lewat = 0;
+  for (const h of dInv) (h.line_items || []).forEach((l, i) => { if (sumberBaris(l, h) === 'receipt') { lewat++; return; } tambah('invoice', h, l, i); });
+  return { norm, ep: `purchases_receipts (${dRec.length}) + purchases_invoices (${dInv.length}, ${lewat} baris dari receipt dilewati)` };
+}
+async function tarikReceiptLaporan(ctx, d1, d2) {
   let mentah = [], ep = '';
   try {
     const rep = await lapZahir(ctx, LAP.LAPORAN.penerimaan, d1, d2);
@@ -1599,6 +1648,16 @@ app.post('/api/zahir/receipt', zwrap(async (req, res) => {
       status: r.status || 'Posted',
     };
   });
+  return { norm, ep };
+}
+app.post('/api/zahir/receipt', zwrap(async (req, res) => {
+  await cekAkses(req, 'reports', 'proses');
+  const ctx = await bukaZahir(req);
+  const d2 = isDate(req.body?.sampai) ? req.body.sampai : L.hariIni();
+  const d1 = isDate(req.body?.dari) ? req.body.dari : `${Number(d2.slice(0, 4)) - 1}-01-01`;
+  let norm, ep;
+  try { ({ norm, ep } = await tarikPembelianZahir(ctx, d1, d2)); }
+  catch (e) { if (e.zahirLogin || e.status === 401) throw Object.assign(e, { zahirLogin: true }); if (!/404|not found|tidak ditemukan/i.test(e.message)) throw e; ({ norm, ep } = await tarikReceiptLaporan(ctx, d1, d2)); }
   const totalNilai = Math.round(norm.reduce((s, r) => s + N(r.amount), 0) * 100) / 100;
   const c = await db.connect(); let hasil = { baru: 0, ubah: 0 };
   try {
@@ -1611,7 +1670,7 @@ app.post('/api/zahir/receipt', zwrap(async (req, res) => {
     await L.catat(c, siapa(req).nama, 'tarik purchase receipt Zahir', 'reports', null, `${d1} s.d. ${d2}: ${norm.length} baris, total ${Math.round(totalNilai)} (${ep})`);
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
-  res.json({ ...hasil, baris: norm.length, total: totalNilai, dari: d1, sampai: d2, ep, pesan: `Purchase Receipt Zahir ditarik: ${norm.length} baris (${d1} s.d. ${d2}).` });
+  res.json({ ...hasil, baris: norm.length, total: totalNilai, dari: d1, sampai: d2, ep, pesan: `Receipt & faktur pembelian Zahir ditarik: ${norm.length} baris (${d1} s.d. ${d2}). Faktur yang berasal dari receipt tidak dihitung dua kali.` });
 }));
 
 

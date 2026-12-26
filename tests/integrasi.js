@@ -133,6 +133,31 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.deepStrictEqual([b.RAB, b.PR, b.PO, b['Belum PO'], b.Diterima, b['Belum diterima'], b.Dipakai, b['Sisa RAB'], b['% diterima'], b.Status], [1000, 200, 200, 0, 120, 80, 100, 800, 60, 'Menunggu penerimaan']);
   });
 
+  it('diterima & actual dari Zahir: Purchase Receipt + Invoice dari PO, invoice dari receipt tidak dihitung dua kali', async () => {
+    const pr = (await A.api('/api/m/procurement')).find(p => p.status === 'PO Issued' && p.projectCode === PRJ); const noPo = pr.poNumber;
+    const brg = { id: 'zb1', code: 'SMN-PC50', name: 'Semen Portland 50kg' }, prj = { code: PRJ, name: 'x' }, sup = { name: 'CV Bahan Bangunan' };
+    const baris = (q, extra = {}) => ({ line_number: 1, product: brg, project: prj, warehouse: { name: 'Gudang Proyek A' }, unit: { name: 'Zak' }, quantity: q, unit_price: 65000, subtotal_after_discount: q * 65000, ...extra });
+    await fetch(E.zahir + '/__set', { method: 'POST', body: JSON.stringify({
+      receipts: [{ id: 'rc1', number: 'RCV-001', date: '2026-02-11', status: 'approved', supplier: sup, exchange_rate: 1, orders: [{ number: noPo }], line_items: [baris(150, { order: { transaction: { number: noPo, type: 'purchases_orders' } } })] },
+        { id: 'rc9', number: 'RCV-VOID', date: '2026-02-11', status: 'void', supplier: sup, line_items: [baris(999)] }],
+      invoices: [{ id: 'iv1', number: 'PI-001', date: '2026-02-12', status: 'approved', supplier: sup, exchange_rate: 1, receipts: [{ number: 'RCV-001' }], line_items: [baris(150, { receipt: { transaction: { number: 'RCV-001', type: 'purchases_receipts' } } })] },
+        { id: 'iv2', number: 'PI-002', date: '2026-02-13', status: 'approved', supplier: sup, exchange_rate: 1, line_items: [baris(5)] }] }) });
+    const t = await A.api('/api/zahir/receipt', { body: { dari: '2026-01-01', sampai: '2026-12-31' } });
+    assert.strictEqual(t.baris, 2); assert.match(t.ep, /1 baris dari receipt dilewati/);
+    const rec = await A.api('/api/laporan/receipt');
+    assert.deepStrictEqual(rec.map(r => [r['No. Receipt'], r.Sumber, r['No. PO'], r.Qty]).sort(), [['PI-002', 'Faktur (tanpa receipt)', '', 5], ['RCV-001', 'Receipt', noPo, 150]]);
+    // diterima: Zahir menggantikan penerimaan CMS (120) untuk PO yang sama, faktur langsung ikut dihitung
+    const j = await A.api(`/api/stok/jejak?material=${encodeURIComponent('Semen Portland 50kg')}&proyek=${PRJ}`);
+    assert.deepStrictEqual([j.ringkas.diterima, j.ringkas.poBelumDiterima], [155, 50]);
+    assert.deepStrictEqual(j.baris.filter(x => x.jenis === 'Penerimaan').map(x => x.status).sort(), ['Zahir · Faktur', 'Zahir · Receipt']);
+    const lap = (await A.api('/api/laporan/jejak')).find(x => x.Proyek.startsWith(PRJ + ' ') && x.Material === 'Semen Portland 50kg');
+    assert.deepStrictEqual([lap.Diterima, lap['Belum diterima'], lap['% diterima']], [155, 50, 75]);
+    const bud = (await A.api('/api/laporan/budget')).find(x => x.Proyek.startsWith(PRJ + ' ') && x.Material === 'Semen Portland 50kg');
+    assert.deepStrictEqual([bud['Receipt qty'], bud['Actual Receipt']], [155, 155 * 65000]);
+    // kembalikan supaya uji lain tidak terpengaruh
+    await fetch(E.zahir + '/__set', { method: 'POST', body: JSON.stringify({ receipts: [], invoices: [] }) }); await A.api('/api/zahir/receipt', { body: {} });
+  });
+
   it('impor RAB dari CSV dan .xlsx', async () => {
     const csv = 'Kode;Uraian Pekerjaan;Volume;Satuan;Harga Satuan;Jumlah Harga\n;PEKERJAAN STRUKTUR;;;;\nBSI-12;Besi Beton 12 mm;1.250;Kg;15.000;18.750.000\n;Upah besi;1;Ls;"2.500.000,00";\n;Subtotal;;;;\n';
     const r = await A.api('/api/rabdoc/impor', { raw: true, body: Buffer.from(csv), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-file': 'rab.csv' } });

@@ -824,7 +824,13 @@ async function lapJejak(c) {
   for (const r of (await c.query(`SELECT p.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.request_qty)::float8 AS q, sum(i.request_qty) FILTER (WHERE p.status <> 'PO Issued')::float8 AS belum
       FROM purchase_request_items i JOIN purchase_requests p ON p.id = i.pr_id WHERE coalesce(i.type, 'Barang') = 'Barang' AND p.status NOT IN ('Ditolak', 'Cancelled', 'Dibatalkan') GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.pr += N(r.q); b.prBelum += N(r.belum); } }
   for (const r of (await c.query(`SELECT o.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.request_qty)::float8 AS q FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.po_id WHERE coalesce(i.type, 'Barang') = 'Barang' GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) b.po += N(r.q); }
-  for (const r of (await c.query(`SELECT g.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.qty)::float8 AS q, sum(i.qty) FILTER (WHERE coalesce(g.po_number, '') <> '')::float8 AS qpo FROM goods_receipt_items i JOIN goods_receipts g ON g.id = i.gr_id GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.terima += N(r.q); b.terimaPo += N(r.qpo); } }
+  // diterima: Zahir (Receipt + Invoice yang bukan dari receipt) lebih dulu; penerimaan CMS hanya untuk PO yang belum punya data Zahir
+  const poZ = new Set((await c.query(`SELECT DISTINCT lower(po_number) AS p FROM zahir_purchase_receipts WHERE po_number <> ''`)).rows.map(r => r.p));
+  const poPeta = new Map((await c.query(`SELECT lower(po_number) AS a, lower(coalesce(zahir_po_number, '')) AS b FROM purchase_orders`)).rows.map(r => [r.a, r.b]));
+  for (const r of (await c.query(`SELECT project_code, item_code, material, max(unit) AS unit, sum(qty)::float8 AS q, sum(qty) FILTER (WHERE po_number <> '')::float8 AS qpo FROM zahir_purchase_receipts GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.terima += N(r.q); b.terimaPo += N(r.qpo); } }
+  for (const r of (await c.query(`SELECT g.project_code, g.po_number, i.item_code, i.material, max(i.unit) AS unit, sum(i.qty)::float8 AS q FROM goods_receipt_items i JOIN goods_receipts g ON g.id = i.gr_id GROUP BY 1, 2, 3, 4`)).rows) {
+    const k = String(r.po_number || '').toLowerCase(); if (k && (poZ.has(k) || poZ.has(poPeta.get(k) || ''))) continue;
+    const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.terima += N(r.q); if (k) b.terimaPo += N(r.q); } }
   for (const r of (await c.query(`SELECT project_code, material, max(unit) AS unit, sum(abs(qty))::float8 AS q FROM stock_movements WHERE type ~* '(pemakaian|pakai|keluar|out)' GROUP BY 1, 2`)).rows) { const b = baris(r.project_code, '', r.material, r.unit); if (b) b.pakai += N(r.q); }
   const stok = new Map(); for (const r of (await c.query(`SELECT lower(material) AS m, sum(stock)::float8 AS q FROM inventory_items GROUP BY 1`)).rows) stok.set(r.m, N(r.q));
   const R = v => Math.round(N(v) * 10000) / 10000;
@@ -847,7 +853,7 @@ async function laporan(jenis) {
     const nama = kode => (all.project.find(p => p.projectCode === kode) || {}).projectName || '';
     const label = kode => kode ? `${kode}${nama(kode) ? ' — ' + nama(kode) : ''}` : '';
     if (jenis === 'receipt') return receipts.map(r => ({
-      Tanggal: r.receiptDate || '', 'No. Receipt': r.receiptNumber || r.kode, Proyek: label(r.projectCode), Pemasok: r.vendor || '',
+      Tanggal: r.receiptDate || '', 'No. Receipt': r.receiptNumber || r.kode, Sumber: r.sumber === 'invoice' ? 'Faktur (tanpa receipt)' : 'Receipt', 'No. PO': r.poNumber || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '',
       Gudang: r.warehouse || '', 'Kode barang': r.itemCode || '', Material: r.material || '', Qty: r.qty, Satuan: r.unit || '', Harga: r.unitPrice, Nilai: r.amount, Status: r.status || 'Posted',
     }));
     const cocokRec = (r, rab) => (!rab.projectCode || r.projectCode === rab.projectCode) && (
@@ -1027,7 +1033,14 @@ async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
     for (const r of rab.rows) baris.push({ tanggal: D(r.date), jenis: 'RAB', nomor: r.rab_doc, proyek: r.project_code, qty: r.qty, satuan: r.unit, harga: r.harga, ket: r.wbs ? 'WBS ' + r.wbs : '', status: '' });
     for (const r of pr.rows) baris.push({ tanggal: D(r.date), jenis: 'PR', nomor: r.kode, proyek: r.project_code, qty: r.qty, satuan: r.unit, harga: r.harga, status: r.status, ket: r.po_number ? 'PO ' + r.po_number : (r.rab_doc ? 'RAB ' + r.rab_doc : ''), mati: PR_MATI.includes(r.status) });
     for (const r of po.rows) baris.push({ tanggal: D(r.date), jenis: 'PO', nomor: r.po_number, proyek: r.project_code, qty: r.qty, satuan: r.unit, harga: r.harga, status: r.zahir_po_number ? 'Terkirim ke Zahir' : '', ket: 'dari PR ' + r.pr_kode + (r.vendor ? ' · ' + r.vendor : '') });
-    for (const r of gr.rows) baris.push({ tanggal: D(r.date), jenis: 'Penerimaan', nomor: r.kode, proyek: r.project_code, gudang: r.warehouse, qty: r.qty, satuan: r.unit, status: '', ket: 'PO ' + r.po_number + (r.delivery_no ? ' · SJ ' + r.delivery_no : '') });
+    // penerimaan: data Zahir (Purchase Receipt + Invoice yang tidak dari receipt) dipakai lebih dulu; penerimaan CMS hanya untuk PO yang belum punya data Zahir
+    const zr = (await c.query(`SELECT * FROM zahir_purchase_receipts z WHERE ${cocok('z')} AND ${pp('z.project_code')} ORDER BY receipt_date NULLS LAST, kode`, P)).rows;
+    const poZ = new Set(zr.map(r => String(r.po_number || '').toLowerCase()).filter(Boolean));
+    const poPeta = new Map((await c.query(`SELECT lower(po_number) AS a, lower(coalesce(zahir_po_number, '')) AS b FROM purchase_orders`)).rows.map(r => [r.a, r.b]));
+    const sudahZ = no => { const k = String(no || '').toLowerCase(); return k && (poZ.has(k) || poZ.has(poPeta.get(k) || '')); };
+    for (const r of zr) baris.push({ tanggal: D(r.receipt_date), jenis: 'Penerimaan', nomor: r.receipt_number, proyek: r.project_code, gudang: r.warehouse, qty: N(r.qty), satuan: r.unit, status: r.sumber === 'invoice' ? 'Zahir · Faktur' : 'Zahir · Receipt',
+      ket: [r.po_number ? 'PO ' + r.po_number : (r.sumber === 'invoice' ? 'faktur langsung' : ''), r.vendor].filter(Boolean).join(' · '), dariPo: !!r.po_number });
+    for (const r of gr.rows) { if (sudahZ(r.po_number)) continue; baris.push({ tanggal: D(r.date), jenis: 'Penerimaan', nomor: r.kode, proyek: r.project_code, gudang: r.warehouse, qty: r.qty, satuan: r.unit, status: 'CMS', ket: 'PO ' + r.po_number + (r.delivery_no ? ' · SJ ' + r.delivery_no : ''), dariPo: true }); }
     for (const r of mv.rows) baris.push({ tanggal: D(r.date), jenis: /pemakaian|pakai|keluar|out/i.test(r.type) ? 'Pemakaian' : r.type === 'Penerimaan' ? 'Penerimaan' : r.type, nomor: r.kode, proyek: r.project_code, gudang: r.warehouse, qty: Math.abs(r.qty), satuan: r.unit, status: '', ket: [r.reference, r.notes].filter(Boolean).join(' · ') });
     const urut = { RAB: 0, PR: 1, PO: 2, Penerimaan: 3, Pemakaian: 4 };
     baris.sort((a, b) => (a.tanggal || '9999').localeCompare(b.tanggal || '9999') || (urut[a.jenis] ?? 9) - (urut[b.jenis] ?? 9) || String(a.nomor).localeCompare(String(b.nomor)));
@@ -1043,7 +1056,7 @@ async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
       gudang: stok.rows.map(x => ({ gudang: x.warehouse, qty: x.qty, satuan: x.unit })),
       satuan: baris.find(x => x.satuan)?.satuan || stok.rows[0]?.unit || '',
     };
-    ringkas.poBelumDiterima = Math.max(0, Math.round((ringkas.po - sum(x => x.jenis === 'Penerimaan' && /^PO /.test(x.ket))) * 10000) / 10000);
+    ringkas.poBelumDiterima = Math.max(0, Math.round((ringkas.po - sum(x => x.jenis === 'Penerimaan' && x.dariPo)) * 10000) / 10000);
     return { material, kode, proyek, ringkas, baris };
   } finally { c.release(); }
 }
