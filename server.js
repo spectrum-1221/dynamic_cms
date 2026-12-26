@@ -1578,13 +1578,26 @@ async function detailSemua(ctx, ep, daftar, paralel = 4) {
   await Promise.all(Array.from({ length: Math.min(paralel, daftar.length) }, kerja));
   return out;
 }
+// daftar transaksi diurutkan tanggal terbaru (isort[date]=-1, sama seperti layar Zahir) dan berhenti begitu melewati tanggal awal
+async function daftarTransaksi(ctx, ep, d1, d2) {
+  const out = [];
+  for (let page = 1; page <= 200; page++) {
+    const qs = new URLSearchParams({ 'isort[date]': '-1', 'isort[number]': '-1', page, per_page: 50 });
+    const r = await zfetch(`${ctx.base}${ep}?${qs}`, ctx.headers);
+    if (r.status === 401) throw Object.assign(bad('Sesi Zahir berakhir. Masuk ke Zahir lagi.', 401), { zahirLogin: true });
+    if (r.status >= 300) throw Object.assign(bad(`${ep}: ${errText(r)}`, r.status === 404 ? 404 : 502), { http: r.status });
+    const rows = LAP.listOf(r.json); if (!rows.length) break;
+    for (const x of rows) { const t = String(x.date || '').slice(0, 10); if ((!t || (t >= d1 && t <= d2)) && !STATUS_LEWAT.test(String(x.status || ''))) out.push(x); }
+    const tua = rows.map(x => String(x.date || '').slice(0, 10)).filter(Boolean).sort()[0];
+    const pc = r.json?.page_context || {}; if ((tua && tua < d1) || (Number(pc.total_pages) && page >= Number(pc.total_pages)) || rows.length < 50) break;
+  }
+  return out;
+}
 async function tarikPembelianZahir(ctx, d1, d2) {
-  const q = { 'filter[date][from]': d1, 'filter[date][to]': d2, 'isort[date]': '-1' };
-  const dalam = x => !x.date || (String(x.date).slice(0, 10) >= d1 && String(x.date).slice(0, 10) <= d2);
-  const rec = (await zList(ctx, '/api/v2/purchases_receipts', 60, { ...q, per_page: 100 })).filter(x => dalam(x) && !STATUS_LEWAT.test(String(x.status || '')));
+  const rec = await daftarTransaksi(ctx, '/api/v2/purchases_receipts', d1, d2);
   let inv = [];
-  try { inv = (await zList(ctx, '/api/v2/purchases_invoices', 60, { ...q, per_page: 100 })).filter(x => dalam(x) && !STATUS_LEWAT.test(String(x.status || ''))); }
-  catch (e) { if (e.status === 401) throw Object.assign(e, { zahirLogin: true }); if (!/404|not found|tidak ditemukan/i.test(e.message)) throw e; }
+  try { inv = await daftarTransaksi(ctx, '/api/v2/purchases_invoices', d1, d2); }
+  catch (e) { if (e.zahirLogin) throw e; if (e.http !== 404) throw e; }
   const [dRec, dInv] = [await detailSemua(ctx, '/api/v2/purchases_receipts', rec), await detailSemua(ctx, '/api/v2/purchases_invoices', inv)];
   const proyek = (await db.q(`SELECT kode, zahir_id FROM projects`)).rows;
   const kodeProyek = p => { if (!p) return ''; const a = proyek.find(x => p.id && x.zahir_id === String(p.id)) || proyek.find(x => p.code && x.kode.toLowerCase() === String(p.code).toLowerCase()); return a ? a.kode : ''; };
@@ -1657,7 +1670,7 @@ app.post('/api/zahir/receipt', zwrap(async (req, res) => {
   const d1 = isDate(req.body?.dari) ? req.body.dari : `${Number(d2.slice(0, 4)) - 1}-01-01`;
   let norm, ep;
   try { ({ norm, ep } = await tarikPembelianZahir(ctx, d1, d2)); }
-  catch (e) { if (e.zahirLogin || e.status === 401) throw Object.assign(e, { zahirLogin: true }); if (!/404|not found|tidak ditemukan/i.test(e.message)) throw e; ({ norm, ep } = await tarikReceiptLaporan(ctx, d1, d2)); }
+  catch (e) { if (e.zahirLogin || e.status === 401) throw Object.assign(e, { zahirLogin: true }); if (e.http !== 404) throw e; ({ norm, ep } = await tarikReceiptLaporan(ctx, d1, d2)); ep = `laporan Zahir (${ep}) — endpoint purchases_receipts tidak tersedia`; }
   const totalNilai = Math.round(norm.reduce((s, r) => s + N(r.amount), 0) * 100) / 100;
   const c = await db.connect(); let hasil = { baru: 0, ubah: 0 };
   try {
@@ -1670,7 +1683,7 @@ app.post('/api/zahir/receipt', zwrap(async (req, res) => {
     await L.catat(c, siapa(req).nama, 'tarik purchase receipt Zahir', 'reports', null, `${d1} s.d. ${d2}: ${norm.length} baris, total ${Math.round(totalNilai)} (${ep})`);
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
-  res.json({ ...hasil, baris: norm.length, total: totalNilai, dari: d1, sampai: d2, ep, pesan: `Receipt & faktur pembelian Zahir ditarik: ${norm.length} baris (${d1} s.d. ${d2}). Faktur yang berasal dari receipt tidak dihitung dua kali.` });
+  res.json({ ...hasil, baris: norm.length, total: totalNilai, dari: d1, sampai: d2, ep, pesan: `Receipt & faktur pembelian Zahir ditarik: ${norm.length} baris (${d1} s.d. ${d2}) dari ${ep}. Faktur yang berasal dari receipt tidak dihitung dua kali.` });
 }));
 
 
