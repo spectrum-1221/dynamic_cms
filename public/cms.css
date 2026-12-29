@@ -853,3 +853,7 @@ tr.rev-ubah td { background: rgba(227, 146, 32, .08); }
 .pj-sel{min-width:118px}
 .jml .pj-sub{display:block;font-size:11.5px;font-weight:600;color:var(--amber);white-space:nowrap}
 .trx-sum .pj-tot b{color:var(--blue)}
+/* pencarian perusahaan Zahir */
+.co-cari{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.co-cari input{flex:1;max-width:420px}
+.tbl.co tr.hide{display:none}

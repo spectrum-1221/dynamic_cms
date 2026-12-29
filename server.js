@@ -177,6 +177,7 @@ function modulRute(method, p, body) {
   if (/^\/(stok|grn)/.test(p)) return { modul: 'inventory', tulis };
   if (/^\/(costing)/.test(p)) return { modul: 'cost', tulis };
   if (/^\/zahir\/biaya/.test(p)) return { modul: 'cost', tulis: true };
+  if (/^\/zahir\/tarik-proyek$/.test(p)) return { modul: 'project', tulis: true };
   if (/^\/laporan/.test(p)) return { modul: 'reports', tulis: false };
   if (/^\/jejak/.test(p)) return { modul: 'integrasi', tulis: false };
   if (/^\/zahir\/sinkron$/.test(p) && Array.isArray(body?.jenis) && body.jenis.length && body.jenis.every(j => ['gudang', 'satuan', 'barang'].includes(j))) return { modul: 'inventory', tulis: true };
@@ -617,10 +618,10 @@ app.post('/api/ruang/pulihkan', express.raw({ type: 'application/octet-stream', 
 
 app.get('/api/boot', wrap(async (req, res) => {
   const set = await L.pengaturan(db);
-  const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
+  const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron','proyek_tarik')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
   const master = await repo.masterCounts(db);
   const menunggu = (await db.q(`SELECT count(*)::int AS n FROM approvals WHERE status = 'Menunggu'`)).rows[0].n;
-  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req), akses: await aksesModul(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
+  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null, proyekTarik: zv.proyek_tarik || null, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req), akses: await aksesModul(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
 }));
 app.get('/api/pengaturan', wrap(async (req, res) => { await cekAkses(req, 'settings', 'lihat'); res.json(await L.pengaturan(db)); }));
 app.put('/api/pengaturan', wrap(async (req, res) => {
@@ -705,7 +706,7 @@ const angkaPertama = (...v) => { for (const x of v) if (x != null && x !== '' &&
 const boolPertama = (...v) => v.find(x => typeof x === 'boolean');
 const bendera = (x, re) => { for (const [k, v] of Object.entries(x || {})) if (!/portal/i.test(k) && re.test(k) && typeof v === 'boolean') return v; const t = [x?.type, x?.types, x?.contact_type, x?.classification].flat().filter(Boolean).map(v => typeof v === 'object' ? (v.name || v.code || '') : v).join(' '); return t ? re.test(t.toLowerCase()) : null; };
 const MASTER = {
-  // proyek TIDAK diambil dari Zahir: proyek dibuat di CMS lalu dikirim ke Zahir. Status proyek Zahir hanya dibaca sebagai pilihan.
+  // proyek: dibuat di CMS lalu dikirim ke Zahir, dan proyek yang dibuat di Zahir ditarik ke CMS (tarikProyekZahir). Status proyek Zahir dibaca sebagai pilihan.
   status: { ep: '/api/v2/project_statuses', query: { is_active: 'true', 'isort[name]': '1' }, map: x => ({ data: { ket: x.description || '', aktif: x.is_active !== false } }) },
   akun: { ep: '/api/v2/accounts', map: x => ({ data: { tipe: teks(x.account_type || x.type || x.category || x.classification), induk: x.is_parent === true || x.is_header === true } }) },
   gudang: { ep: '/api/v2/warehouses', map: () => ({ data: {} }) },
@@ -821,7 +822,7 @@ async function sinkronMaster(ctx, jenis, oleh) {
 }
 
 app.get('/api/zahir', wrap(async (req, res) => {
-  const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron')`)).rows;
+  const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron','proyek_tarik')`)).rows;
   const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
   res.json({ ikatan: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null });
 }));
@@ -835,7 +836,7 @@ app.post('/api/zahir/hubungkan', zwrap(async (req, res) => {
   await db.q(`INSERT INTO pengaturan (k, v) VALUES ('zahir', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [ik]);
   await L.catat(db, ik.oleh, 'hubungkan Zahir', 'zahir', null, ik.nama); res.json({ ok: true, ikatan: ik });
 }));
-app.delete('/api/zahir/hubungkan', wrap(async (req, res) => { await cekAkses(req, 'integrasi', 'proses'); await db.q(`DELETE FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron')`); await repo.clearAllMasters(db); await L.catat(db, siapa(req).nama, 'putuskan Zahir', 'zahir'); res.json({ ok: true }); }));
+app.delete('/api/zahir/hubungkan', wrap(async (req, res) => { await cekAkses(req, 'integrasi', 'proses'); await db.q(`DELETE FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron','proyek_tarik')`); await repo.clearAllMasters(db); await L.catat(db, siapa(req).nama, 'putuskan Zahir', 'zahir'); res.json({ ok: true }); }));
 app.post('/api/zahir/sinkron', zwrap(async (req, res) => {
   await cekAkses(req, 'integrasi', 'proses');
   const minta = Array.isArray(req.body?.jenis) ? req.body.jenis : Object.keys(MASTER); const daftar = Object.keys(MASTER).filter(j => minta.includes(j));   // urutan MASTER: gudang & satuan sebelum barang if (!daftar.length) throw bad('Pilih data yang mau disinkronkan.');
@@ -1047,6 +1048,83 @@ async function kirimProyekZahir(ctx, kode, oleh, alasan = '', kedalaman = 0) {
   } catch { /* baca ulang gagal: abaikan, penyimpanan sudah berhasil */ }
   return { zahirId: zid, baru, peringatan };
 }
+// ---- proyek dari Zahir → CMS (tarik / sinkron otomatis) ----
+// Proyek yang dibuat di Zahir otomatis masuk ke CMS. Proyek yang sudah terhubung diperbarui dari Zahir, KECUALI bila di CMS ada
+// perubahan yang belum terkirim ke Zahir (supaya isian CMS tidak tertimpa) — proyek seperti itu dilaporkan sebagai "ditahan".
+const tglZ = v => { const t = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : ''; };
+function proyekDariZahir(x) {
+  const of = Array.isArray(x.other_fields) ? x.other_fields : []; const o = k => of.find(f => f.key === k)?.value;
+  const d = { projectCode: String(x.code || '').trim(), projectName: String(x.name || '').trim() || String(x.code || '').trim(),
+    customer: teks(x.customer), zahirCustomerId: x.customer?.id ? String(x.customer.id) : '', manager: teks(x.manager), zahirManagerId: x.manager?.id ? String(x.manager.id) : '',
+    contactPerson: String(x.contact_person || ''), startDate: tglZ(x.start_date), endDate: tglZ(x.finish_date), estFinishDate: tglZ(x.estimated_finish_date),
+    status: teks(x.status) || 'Not Started', zahirStatusId: x.status?.id ? String(x.status.id) : '', isActive: x.is_active !== false, isParent: x.is_parent === true, zahirId: String(x.id || '') };
+  if (of.length) Object.assign(d, { jobOrder: String(o('job_order')) === 'true', orderNumber: String(o('order_number') ?? ''), budget: N(o('cost_estimation')), contractValue: N(o('budget_revenue')) });
+  return d;
+}
+const PJ_KUNCI = ['projectName', 'customer', 'zahirCustomerId', 'manager', 'zahirManagerId', 'contactPerson', 'startDate', 'endDate', 'estFinishDate', 'status', 'zahirStatusId', 'isActive', 'isParent', 'parentCode', 'jobOrder', 'orderNumber', 'budget', 'contractValue'];
+let PJ_JALAN = null;   // satu tarikan sekaligus; permintaan lain menunggu hasil yang sama
+async function tarikProyekZahir(ctx, oleh) {
+  const daftar = await zList(ctx, '/api/v2/projects', 60);
+  const byId = new Map(daftar.map(x => [String(x.id), x]));
+  const ada = (await db.q(`SELECT id, kode, zahir_id FROM projects`)).rows;
+  const kenal = new Set([...ada.map(r => r.zahir_id).filter(Boolean), ...ada.map(r => r.kode.toLowerCase())]);
+  // proyek baru: ambil detailnya (other_fields: nomor order, estimasi biaya, budget pendapatan tidak selalu ada di daftar)
+  const perluDetail = daftar.filter(x => x.code && !Array.isArray(x.other_fields) && !kenal.has(String(x.id)) && !kenal.has(String(x.code).toLowerCase()));
+  let i = 0; const kerja = async () => { while (i < perluDetail.length) { const x = perluDetail[i++];
+    try { const g = await zfetch(`${ctx.base}/api/v2/projects/${encodeURIComponent(x.id)}`, ctx.headers); let y = g.json?.results ?? g.json?.data ?? g.json; if (Array.isArray(y)) y = y[0];
+      if (g.status < 300 && y && typeof y === 'object') byId.set(String(x.id), { ...x, ...y }); } catch { /* pakai data daftar */ } } };
+  await Promise.all(Array.from({ length: Math.min(5, perluDetail.length) }, kerja));
+  // induk diproses sebelum sub-proyeknya
+  const zs = [...byId.values()]; const dalam = x => { let n = 0, p = x.parent; while (p && n < 20) { n++; p = byId.get(String(p.id || ''))?.parent; } return n; };
+  zs.sort((a, b) => dalam(a) - dalam(b));
+  const hasil = { baru: [], ubah: [], ditahan: [], tanpaKode: 0, induk: [] };
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const cms = (await c.query(`SELECT *, (zahir_sync IS NULL OR diubah > zahir_sync + interval '5 seconds') AS kotor FROM projects FOR UPDATE`)).rows.map(r => ({ r, doc: repo.rowToDoc('project', r) }));
+    for (const x of zs) {
+      const d = proyekDariZahir(x); if (!d.projectCode) { hasil.tanpaKode++; continue; }
+      // induk: kode proyek induk di Zahir (parent.code, atau dicari dari id)
+      const pz = x.parent ? (x.parent.code ? x.parent : byId.get(String(x.parent.id || ''))) : null; const pkode = pz?.code ? String(pz.code) : '';
+      const pcms = pkode ? cms.find(e => e.r.kode.toLowerCase() === pkode.toLowerCase() || (pz.id && e.r.zahir_id === String(pz.id))) : null;
+      d.parentCode = pcms && pcms.r.is_parent ? pcms.r.kode : '';
+      if (pkode && !d.parentCode) hasil.induk.push(`${d.projectCode} (induk ${pkode})`);
+      const e = cms.find(y => (d.zahirId && y.r.zahir_id === d.zahirId) || y.r.kode.toLowerCase() === d.projectCode.toLowerCase());
+      if (!e) {
+        let kode = d.projectCode; if (await L.cariKode(c, 'project', kode)) { hasil.tanpaKode++; continue; }
+        const t = await L.tambah(c, 'project', d, 'sinkron Zahir', kode);
+        await c.query(`UPDATE projects SET zahir_sync = diubah, zahir_error = '' WHERE id = $1`, [Number(t.id)]);
+        cms.push({ r: { ...(await c.query(`SELECT * FROM projects WHERE id = $1`, [Number(t.id)])).rows[0], kotor: false }, doc: null });
+        hasil.baru.push(kode); continue;
+      }
+      if (e.r.kotor && e.r.zahir_sync) { hasil.ditahan.push(e.r.kode); continue; }   // ada perubahan di CMS yang belum dikirim ke Zahir
+      const lama = e.doc || repo.rowToDoc('project', e.r); const baruD = { ...lama };
+      for (const k of PJ_KUNCI) if (d[k] !== undefined) baruD[k] = d[k];
+      if (e.r.is_parent && !d.isParent && (await c.query(`SELECT 1 FROM projects WHERE parent_code = $1 LIMIT 1`, [e.r.kode])).rowCount) baruD.isParent = true;   // masih punya sub-proyek di CMS
+      baruD.zahirId = d.zahirId;
+      const beda = PJ_KUNCI.some(k => JSON.stringify(baruD[k] ?? null) !== JSON.stringify(lama[k] ?? null)) || lama.zahirId !== d.zahirId;
+      if (beda) { await L.ubahData(c, 'project', e.r.id, baruD); hasil.ubah.push(e.r.kode); }
+      await c.query(`UPDATE projects SET zahir_sync = diubah, zahir_error = '' WHERE id = $1`, [e.r.id]);
+    }
+    const info = { waktu: new Date().toISOString(), oleh, zahir: daftar.length, baru: hasil.baru.length, ubah: hasil.ubah.length, ditahan: hasil.ditahan.length };
+    await c.query(`INSERT INTO pengaturan (k, v) VALUES ('proyek_tarik', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [info]);
+    if (hasil.baru.length || hasil.ubah.length || hasil.ditahan.length)
+      await L.catat(c, oleh, 'tarik proyek dari Zahir', 'project', null, `${daftar.length} proyek di Zahir · ${hasil.baru.length} baru${hasil.baru.length ? ' (' + hasil.baru.slice(0, 20).join(', ') + ')' : ''} · ${hasil.ubah.length} diperbarui${hasil.ditahan.length ? ` · ${hasil.ditahan.length} ditahan karena ada perubahan CMS yang belum dikirim (${hasil.ditahan.slice(0, 20).join(', ')})` : ''}`);
+    await c.query('COMMIT');
+    return { ...info, kodeBaru: hasil.baru, kodeUbah: hasil.ubah, kodeDitahan: hasil.ditahan, tanpaKode: hasil.tanpaKode, indukBelumAda: hasil.induk };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+app.post('/api/zahir/tarik-proyek', zwrap(async (req, res) => {
+  await cekAkses(req, 'project', 'tambah');
+  const auto = req.body?.auto === true;
+  if (auto) {   // sinkron otomatis dari browser: paling sering sekali per 2 menit untuk seluruh pengguna
+    const last = (await db.q(`SELECT v FROM pengaturan WHERE k = 'proyek_tarik'`)).rows[0]?.v;
+    if (last?.waktu && Date.now() - Date.parse(last.waktu) < 120000) return res.json({ ...last, lewat: true, baru: 0, ubah: 0 });
+  }
+  const ctx = await bukaZahir(req);
+  if (!PJ_JALAN) PJ_JALAN = tarikProyekZahir(ctx, siapa(req).nama + (auto ? ' (otomatis)' : '')).finally(() => { PJ_JALAN = null; });
+  res.json(await PJ_JALAN);
+}));
 async function proyekSimpan(req, res) {
   await cekAkses(req, 'project', req.params.id ? 'ubah' : 'tambah');
   const keZ = req.body?.keZahir === true;
