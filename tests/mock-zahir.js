@@ -44,7 +44,7 @@ http.createServer((req, res) => {
     if (p === '/api/v2/accounts') return J(200, halaman(AKUN, q));
     if (p === '/api/v2/taxes') return J(200, halaman([{ id: 'tx1', code: 'PPN', name: 'Pajak Pertambahan Nilai', rate: 11, is_active: true, sales: { is_applicable: true }, purchases: { is_applicable: true, account: { id: 'a12', code: '116200010', name: 'PPN Masukan' } } },
       { id: 'tx2', code: 'PPNK', name: 'PPN Keluaran saja', rate: 11, is_active: true, sales: { is_applicable: true }, purchases: { is_applicable: false } }], q));
-    if (p === '/__set' && req.method === 'POST') { const b = JSON.parse(body || '{}'); if (b.receipts) RECEIPTS = b.receipts; if (b.invoices) INVOICES = b.invoices; return J(200, { ok: true }); }
+    if (p === '/__set' && req.method === 'POST') { const b = JSON.parse(body || '{}'); if (b.receipts) RECEIPTS = b.receipts; if (b.invoices) INVOICES = b.invoices; if (b.proyekBaru) PROYEK.push(...b.proyekBaru); if (b.proyekUbah) for (const [code, ubah] of Object.entries(b.proyekUbah)) { const x = PROYEK.find(y => y.code === code); if (x) Object.assign(x, ubah); } return J(200, { ok: true }); }
     for (const [ep, arr] of [['/api/v2/purchases_receipts', () => RECEIPTS], ['/api/v2/purchases_invoices', () => INVOICES]]) {
       if (p === ep) return J(200, halaman(arr().map(({ line_items, ...h }) => ({ ...h, total_item: 0 })), q));
       if (p.startsWith(ep + '/')) { const x = arr().find(r => r.id === decodeURIComponent(p.slice(ep.length + 1))); return x ? J(200, x) : J(404, { error: { message: 'tidak ditemukan' } }); }

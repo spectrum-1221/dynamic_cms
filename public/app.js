@@ -305,7 +305,7 @@ async function mulai() {
   try { S.status = await (await fetch('/api/auth/status')).json(); } catch { S.status = {}; }
   if (!S.status.masuk) { $('#aUser').value = keep.get('user') || ''; return tampilkan('login'); }
   if (!S.status.ruang) return muatPilih();
-  tampilkan('app'); await muatBoot(); gambarNav(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
+  tampilkan('app'); await muatBoot(); gambarNav(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
 }
 async function muatBoot() {
   S.boot = await api('/api/boot'); const b = S.boot, u = b.pengguna || {};
@@ -466,7 +466,7 @@ function statistik(m, rows) {
   return [];
 }
 const TOMBOL_EKSTRA = {
-  project: () => `<div class="vw-seg" role="group" aria-label="Tampilan daftar proyek"><button type="button" data-aksi="pjTampil" data-v="tabel" aria-pressed="${PJV.v !== 'pohon'}">${ik('reports')}Tabel</button><button type="button" data-aksi="pjTampil" data-v="pohon" aria-pressed="${PJV.v === 'pohon'}">${ik('project')}Hirarki</button></div>`,
+  project: () => `<div class="vw-seg" role="group" aria-label="Tampilan daftar proyek"><button type="button" data-aksi="pjTampil" data-v="tabel" aria-pressed="${PJV.v !== 'pohon'}">${ik('reports')}Tabel</button><button type="button" data-aksi="pjTampil" data-v="pohon" aria-pressed="${PJV.v === 'pohon'}">${ik('project')}Hirarki</button></div>${boleh('project', 'tambah') && S.boot?.zahir ? `<button class="btn" type="button" data-aksi="tarikProyek" title="Ambil proyek yang dibuat/diubah di Zahir. Berjalan otomatis tiap 5 menit selama CMS terbuka dan Anda masuk Zahir.">${ik('zahir')}Tarik dari Zahir</button>` : ''}`,
   rab: () => boleh('rab', 'tambah') ? `<button class="btn" type="button" data-aksi="imporRabDok">${ik('unduh')}Impor RAB</button>` : '',
   inventory: () => `<button class="btn" type="button" data-aksi="daftarKelompok">${ik('rab')}Kelompok produk</button>${boleh('inventory', 'tambah') ? `<button class="btn primary" type="button" data-aksi="produkBaru">${ik('plus')}Produk baru</button>` : ''}<button class="btn" type="button" data-aksi="lacakBarang">${ik('cari')}Lacak barang</button>${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
   cost: () => `<a class="btn" href="#/cost">${ik('cost')}Ringkasan biaya</a>${boleh('cost', 'proses') ? `<button class="btn" type="button" data-aksi="tarikBiaya">${ik('zahir')}Tarik biaya dari Zahir</button>` : ''}`,
@@ -528,6 +528,7 @@ async function pgModul(m) {
   if (m === 'subkon') S.rows.opname = await api('/api/m/opname');
   gambarTabel();
   if (m === 'progress' && TAB.tab === 'kurva') await pgKurva();
+  if (m === 'project') autoProyek();
 }
 // inventory "Semua gudang": satu baris per barang, qty = total semua gudang
 // min. stok untuk tampilan All warehouse dibaca dari gudang Head Quarter (bila barang ada di sana)
@@ -698,6 +699,7 @@ $('#page').addEventListener('click', async e => {
     if (a === 'produkBaru') return dlgProduk();
     if (r === 'lacak') return dlgJejak(t.dataset.mat, t.dataset.ic);
     if (a === 'tarikBiaya') return dlgBiaya();
+    if (a === 'tarikProyek') return tarikProyek(false, t);
     if (a === 'sinkronSemua') return sinkron(Object.keys(JML_LABEL), t);
     if (a === 'sinkron') return sinkron([t.dataset.j], t);
     if (a === 'cekMaster') return cekMaster(t.dataset.j, t);
@@ -1218,15 +1220,18 @@ async function pgIntegrasi() {
     <div class="row">${z ? `<button class="btn" type="button" data-aksi="keluarZahir">Keluar Zahir</button>${ik0 && !INT.ganti ? '<button class="btn" type="button" data-aksi="gantiCo">Ganti perusahaan</button>' : ''}` : `<button class="btn primary" type="button" data-aksi="masukZahir">Masuk Zahir</button>`}${ik0 ? '<button class="btn danger" type="button" data-aksi="putuskan">Putuskan</button>' : ''}</div></div></div>
   ${perluPilih ? `<div class="panel" style="margin-top:16px"><div class="panel-h"><h3>Pilih perusahaan Zahir</h3><div class="row" style="margin:0">${INT.ganti ? '<button class="btn ghost" type="button" data-aksi="batalCo">Batal</button>' : ''}<button class="btn" type="button" data-aksi="muatCo">${ik('sinkron')}Muat daftar</button></div></div><div id="coWrap">${tabelCo()}</div></div>` : ''}
   ${ik0 ? `<div class="sync">${Object.entries(JML_LABEL).map(([j, l]) => { const s = b.sinkron[j]; return `<div class="s"><span>${esc(l)}</span><b>${angka(b.master[j] || 0)}</b><small>${s ? 'Sinkron ' + waktu(s.waktu) : 'Belum pernah disinkronkan'}</small><div class="row" style="margin-top:10px;gap:6px"><button class="btn small" type="button" data-aksi="sinkron" data-j="${j}">${ik('sinkron')}Sinkronkan</button><button class="btn small ghost" type="button" data-aksi="cekMaster" data-j="${j}">Cek</button></div></div>`; }).join('')}</div>
-    <div class="row"><button class="btn primary" type="button" data-aksi="sinkronSemua">${ik('sinkron')}Sinkronkan semua master</button><span class="muted small">Ambil ulang daftar dari Zahir. Dokumen CMS tidak berubah.</span></div>` : ''}
+    <div class="row"><button class="btn primary" type="button" data-aksi="sinkronSemua">${ik('sinkron')}Sinkronkan semua master</button><span class="muted small">Ambil ulang daftar dari Zahir. Dokumen CMS tidak berubah.</span></div>
+    <div class="panel pj-auto" style="margin-top:16px"><div class="panel-h"><h3>Proyek dari Zahir</h3><button class="btn small" type="button" data-aksi="tarikProyek">${ik('sinkron')}Tarik sekarang</button></div>
+      <p class="muted small" style="margin:0">Proyek yang dibuat atau diubah di Zahir otomatis masuk ke CMS — dicek tiap 5 menit selama CMS terbuka oleh pengguna yang sudah masuk Zahir, dan setiap membuka menu Project Management. Proyek yang diubah di CMS tetapi belum dikirim ke Zahir tidak ditimpa.</p>
+      <p class="small" style="margin:6px 0 0">${b.proyekTarik ? `Terakhir ${waktu(b.proyekTarik.waktu)} oleh ${esc(b.proyekTarik.oleh || '')}: ${angka(b.proyekTarik.zahir)} proyek di Zahir · ${angka(b.proyekTarik.baru)} baru · ${angka(b.proyekTarik.ubah)} diperbarui${b.proyekTarik.ditahan ? ` · ${angka(b.proyekTarik.ditahan)} ditahan` : ''}` : 'Belum pernah ditarik.'}</p></div>` : ''}
   <div class="panel" style="margin-top:16px"><div class="panel-h"><h3>Riwayat aktivitas</h3><span class="muted small">80 terakhir</span></div>
     ${log.length ? `<div class="tbl-wrap" style="max-height:420px"><table class="tbl"><thead><tr><th>Waktu</th><th>Oleh</th><th>Aktivitas</th><th>Dokumen</th><th>Keterangan</th></tr></thead><tbody>${log.map(x => `<tr><td style="white-space:nowrap">${waktu(x.waktu)}</td><td>${esc(x.oleh)}</td><td>${x.ok ? '' : '<span class="pill bad">gagal</span> '}${esc(x.aksi)}</td><td>${esc(x.kode || '')}</td><td class="wrap">${esc(x.ket || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada aktivitas.</div>'}</div>`;
-  if (perluPilih && !INT.co) muatPerusahaan();
+  if (perluPilih && !INT.co) muatPerusahaan(); else if (perluPilih) saringCo();
 }
 function tabelCo() {
   if (INT.coMsg) return `<p class="${INT.co ? 'muted' : 'err'}">${esc(INT.coMsg)}</p>`;
   if (!INT.co) return '<div class="empty">Memuat daftar perusahaan…</div>';
-  return `<div class="tbl-wrap"><table class="tbl co"><thead><tr><th>Perusahaan</th><th>Edisi</th><th>Kedaluwarsa</th><th>Status</th></tr></thead><tbody>${INT.co.map((c, i) => `<tr class="r${INT.sel === i ? ' sel' : ''}" data-co="${i}"><td><div class="nm">${esc(c.name)}</div><div class="sl">${esc(c.slug)}</div></td><td>${esc(c.edition || '—')}</td><td>${c.expired ? tgl(c.expired) : '—'}</td><td>${c.status ? `<span class="badge ${/active/i.test(c.status) && !/inactive/i.test(c.status) ? 'active' : /trial/i.test(c.status) ? 'trial' : /expire|inactive/i.test(c.status) ? 'expired' : ''}">${esc(c.status)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
+  return `<div class="co-cari"><input type="search" autocomplete="off" id="coCari" placeholder="Cari perusahaan (nama atau alamat database)…" aria-label="Cari perusahaan" value="${esc(INT.cari || '')}"><span class="muted small" id="coJml"></span></div><div class="tbl-wrap"><table class="tbl co"><thead><tr><th>Perusahaan</th><th>Edisi</th><th>Kedaluwarsa</th><th>Status</th></tr></thead><tbody>${INT.co.map((c, i) => `<tr class="r${INT.sel === i ? ' sel' : ''}" data-co="${i}"><td><div class="nm">${esc(c.name)}</div><div class="sl">${esc(c.slug)}</div></td><td>${esc(c.edition || '—')}</td><td>${c.expired ? tgl(c.expired) : '—'}</td><td>${c.status ? `<span class="badge ${/active/i.test(c.status) && !/inactive/i.test(c.status) ? 'active' : /trial/i.test(c.status) ? 'trial' : /expire|inactive/i.test(c.status) ? 'expired' : ''}">${esc(c.status)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
     <div class="row"><button class="btn primary" type="button" data-aksi="hubungkan"${INT.sel == null ? ' disabled' : ''}>Hubungkan perusahaan terpilih</button><span class="muted small">Klik dua kali baris untuk langsung menghubungkan.</span></div><p class="err" id="coErr"></p>`;
 }
 async function muatPerusahaan(btn) {
@@ -1240,15 +1245,60 @@ async function muatPerusahaan(btn) {
       .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }));
     if (!INT.co.length) INT.coMsg = 'Tidak ada perusahaan pada akun Zahir ini.' + (r.notes ? ' (' + r.notes.join('; ') + ')' : '');
   } catch (e) { INT.coMsg = e.message; if (e.status === 401) { zs.set(null); chipZahir(); } }
-  INT.memuat = false; busy(btn, false); const w2 = $('#coWrap'); if (w2) w2.innerHTML = tabelCo();
+  INT.memuat = false; busy(btn, false); const w2 = $('#coWrap'); if (w2) { w2.innerHTML = tabelCo(); saringCo(); }
 }
 $('#page').addEventListener('click', e => { const tr = e.target.closest('tr[data-co]'); if (!tr) return; INT.sel = +tr.dataset.co; for (const x of document.querySelectorAll('tr[data-co]')) x.classList.toggle('sel', x === tr); const b = $('[data-aksi=hubungkan]'); if (b) b.disabled = false; });
 $('#page').addEventListener('dblclick', e => { const tr = e.target.closest('tr[data-co]'); if (!tr) return; INT.sel = +tr.dataset.co; hubungkan(); });
+// pencarian perusahaan: saring baris berdasarkan nama / alamat database (slug); Enter = pilih hasil pertama
+function saringCo() {
+  const inp = $('#coCari'); if (!inp || !INT.co) return; const q = inp.value.trim().toLowerCase(); INT.cari = inp.value; let n = 0;
+  for (const tr of document.querySelectorAll('tr[data-co]')) { const c = INT.co[+tr.dataset.co]; const ok = !q || `${c.name} ${c.slug} ${c.edition} ${c.status}`.toLowerCase().includes(q); tr.classList.toggle('hide', !ok); if (ok) n++; }
+  const j = $('#coJml'); if (j) j.textContent = q ? `${n} dari ${INT.co.length} perusahaan` : `${INT.co.length} perusahaan`;
+}
+$('#page').addEventListener('input', e => { if (e.target.id === 'coCari') saringCo(); });
+$('#page').addEventListener('keydown', e => {
+  if (e.target.id !== 'coCari' || e.key !== 'Enter') return; e.preventDefault();
+  const tr = [...document.querySelectorAll('tr[data-co]')].find(x => !x.classList.contains('hide')); if (!tr) return;
+  INT.sel = +tr.dataset.co; for (const x of document.querySelectorAll('tr[data-co]')) x.classList.toggle('sel', x === tr); const b = $('[data-aksi="hubungkan"]'); if (b) b.disabled = false; tr.scrollIntoView({ block: 'nearest' });
+});
 async function hubungkan(btn) {
   const c = INT.co?.[INT.sel]; if (!c) return; busy(btn, true, 'Menghubungkan…');
   try { await api('/api/zahir/hubungkan', { body: { company_id: c.id, endpoint: INT.endpoint, slug: c.slug, nama: c.name } }); kosongkanMaster(); INT.ganti = false; INT.co = null; toast('Terhubung ke ' + c.name + '. Mengambil data master…'); await pgIntegrasi(); await sinkron(Object.keys(JML_LABEL)); }
   catch (x) { const el = $('#coErr'); if (el) el.textContent = x.message; else toast(x.message, 'galat'); busy(btn, false); }
 }
+// ---- proyek dari Zahir → CMS: manual (tombol) & otomatis (tiap 5 menit / saat membuka Project Management) ----
+const PJA = { jalan: false, terakhir: 0, timer: null };
+function ringkasTarik(r) {
+  const b = []; if (r.baru) b.push(`${r.baru} proyek baru${r.kodeBaru?.length ? ' (' + r.kodeBaru.slice(0, 5).join(', ') + (r.kodeBaru.length > 5 ? ', …' : '') + ')' : ''}`); if (r.ubah) b.push(`${r.ubah} diperbarui`);
+  if (r.ditahan) b.push(`${r.ditahan} ditahan karena ada perubahan CMS yang belum dikirim ke Zahir (${(r.kodeDitahan || []).slice(0, 5).join(', ')})`);
+  if (r.indukBelumAda?.length) b.push(`induk belum ada di CMS: ${r.indukBelumAda.slice(0, 3).join(', ')}`);
+  return b.join(' · ');
+}
+async function setelahTarik(r) {
+  if (!(r.baru || r.ubah)) return;
+  S.rows.project = null; await muatBoot().catch(() => {});
+  if (HAL === 'project' && /^#\/?project\/?$/.test(location.hash) && !dlg.open && !document.querySelector('#page .m-box input:focus')) await pgModul('project');
+}
+async function tarikProyek(auto, btn) {
+  if (PJA.jalan) return; PJA.jalan = true; if (btn) busy(btn, true, 'Menarik…');
+  try {
+    const r = auto ? await api('/api/zahir/tarik-proyek', { body: { auto: true } }) : await denganZahir(() => api('/api/zahir/tarik-proyek', { body: {} }));
+    PJA.terakhir = Date.now();
+    const t = ringkasTarik(r);
+    if (!auto) toast(t ? 'Dari Zahir: ' + t : `Proyek sudah sama dengan Zahir (${angka(r.zahir || 0)} proyek).`);
+    else if (r.baru || r.ubah) toast('Proyek dari Zahir: ' + t);
+    await setelahTarik(r);
+    if (!auto && HAL === 'integrasi') await pgIntegrasi();
+  } catch (x) { if (!auto) toast(x.message, 'galat'); else if (x.status === 403) PJA.mati = true; }
+  finally { PJA.jalan = false; if (btn) busy(btn, false); }
+}
+function autoProyek() {
+  if (PJA.mati || PJA.jalan || !zs.get() || !S.boot?.zahir || !boleh('project', 'tambah')) return;
+  if (document.visibilityState === 'hidden' || Date.now() - PJA.terakhir < 120000) return;
+  tarikProyek(true);
+}
+function mulaiAutoProyek() { if (PJA.timer) return; PJA.timer = setInterval(autoProyek, 5 * 60 * 1000); setTimeout(autoProyek, 15000); }
+
 async function sinkron(jenis, btn) {
   busy(btn, true, 'Mengambil…');
   try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis } })); kosongkanMaster(); const ok = Object.entries(r.hasil).map(([j, n]) => `${n} ${j}`).join(', '); const gagal = Object.entries(r.galat); toast(gagal.length ? `Sebagian gagal: ${gagal.map(([j, m]) => j + ' — ' + m).join('; ')}` : `Sinkron selesai: ${ok}.`); }

@@ -306,6 +306,38 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     await A.api(`/api/m/procurement/${pr.row.id}`, { method: 'DELETE' }).catch(() => {}); await A.api('/api/rabdoc/' + rab.kode, { method: 'DELETE' }).catch(() => {});
   });
 
+  it('proyek dibuat di Zahir otomatis masuk ke CMS (tarik), perubahan CMS yang belum dikirim tidak ditimpa', async () => {
+    const zbase = E.zahir.replace(/\/$/, '');
+    await fetch(zbase + '/__set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proyekBaru: [
+      { id: 'zp9', code: 'ZPRJ-NEW', name: 'Gudang Logistik Karawang', is_parent: true, is_active: true, customer: { id: 'k1', code: 'C-001', name: 'PT Mitra Usaha' }, status: { id: 's2', name: 'In Progress' },
+        start_date: '2026-05-01', finish_date: '2027-01-31', contact_person: 'Budi', other_fields: [{ key: 'order_number', value: 'SO-77' }, { key: 'cost_estimation', value: '1500000000' }, { key: 'budget_revenue', value: '2000000000' }, { key: 'job_order', value: 'true' }] },
+      { id: 'zp10', code: 'ZPRJ-NEW-A', name: 'Blok A', parent: { id: 'zp9' }, customer: { name: 'PT Mitra Usaha' }, start_date: '2026-05-01' }] }) });
+    // proyek yang dibuat di CMS lalu dikirim ke Zahir
+    await A.api('/api/m/project', { body: { projectCode: 'PRJ-TRK-01', projectName: 'Jembatan Uji', customer: 'PT Mitra Usaha', status: 'In Progress', startDate: '2026-02-01', keZahir: true } });
+    await fetch(zbase + '/__set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proyekUbah: { 'PRJ-TRK-01': { name: 'Jembatan Uji (diubah di Zahir)' } } }) });
+    const r = await A.api('/api/zahir/tarik-proyek', { body: {} });
+    for (const k of ['ZPRJ-NEW', 'ZPRJ-NEW-A', 'PRJ-2026-01']) assert.ok(r.kodeBaru.includes(k), 'harus baru: ' + k + ' → ' + JSON.stringify(r));
+    assert.ok(r.kodeUbah.includes('PRJ-TRK-01'), JSON.stringify(r));
+    const nw = await ambil('project', x => x.projectCode === 'ZPRJ-NEW');
+    assert.deepStrictEqual([nw.projectName, nw.customer, nw.status, nw.startDate, nw.endDate, nw.orderNumber, nw.budget, nw.contractValue, nw.jobOrder, nw.isParent, nw.zahirId, nw.contactPerson],
+      ['Gudang Logistik Karawang', 'PT Mitra Usaha', 'In Progress', '2026-05-01', '2027-01-31', 'SO-77', 1500000000, 2000000000, true, true, 'zp9', 'Budi']);
+    assert.strictEqual((await ambil('project', x => x.projectCode === 'ZPRJ-NEW-A')).parentCode, 'ZPRJ-NEW');
+    assert.strictEqual((await ambil('project', x => x.projectCode === 'PRJ-TRK-01')).projectName, 'Jembatan Uji (diubah di Zahir)');
+    // tarik lagi: tidak ada yang baru/berubah; proyek hasil tarik tidak dianggap "belum dikirim"
+    const r2 = await A.api('/api/zahir/tarik-proyek', { body: {} }); assert.deepStrictEqual([r2.baru, r2.ubah, r2.ditahan], [0, 0, 0]);
+    // diubah di CMS tanpa dikirim ke Zahir → tarikan berikutnya tidak menimpa
+    await new Promise(r => setTimeout(r, 5200));   // perubahan CMS dihitung "belum dikirim" bila > 5 detik setelah sinkron terakhir
+    const trk = await ambil('project', x => x.projectCode === 'PRJ-TRK-01');
+    await A.api('/api/m/project/' + trk.id, { method: 'PUT', body: { ...trk, projectName: 'Jembatan Versi CMS', alasan: 'ganti nama' } });
+    await fetch(zbase + '/__set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proyekUbah: { 'PRJ-TRK-01': { name: 'Nama Zahir Lagi' } } }) });
+    const r3 = await A.api('/api/zahir/tarik-proyek', { body: {} });
+    assert.ok(r3.kodeDitahan.includes('PRJ-TRK-01'), JSON.stringify(r3));
+    assert.strictEqual((await ambil('project', x => x.projectCode === 'PRJ-TRK-01')).projectName, 'Jembatan Versi CMS');
+    // mode otomatis: dibatasi sekali per 2 menit
+    const r4 = await A.api('/api/zahir/tarik-proyek', { body: { auto: true } }); assert.strictEqual(r4.lewat, true);
+    const boot = await A.api('/api/boot'); assert.ok(boot.proyekTarik && boot.proyekTarik.zahir >= 4);
+  });
+
   it('galat tak terduga tidak membocorkan detail', async () => {
     await assert.rejects(A.api('/api/m/project', { method: 'POST', raw: true, body: '{rusak', headers: { 'Content-Type': 'application/json' } }), e => e.status === 400 && /Format data tidak valid/.test(e.message));
   });
