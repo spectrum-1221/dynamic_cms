@@ -1,6 +1,6 @@
 {
   "name": "dynamic-cms",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "description": "Dynamic CMS (Contractor Management System) — proyek, RAB, procurement, stok, progress & approval di PostgreSQL sendiri; master & biaya dibaca dari Zahir, PO dikirim ke Zahir.",
   "scripts": {
     "start": "node mulai.js",
@@ -10,6 +10,7 @@
     "desktop": "electron .",
     "fetch:pg": "node scripts/fetch-postgres.js",
     "lisensi": "node scripts/gen-license.js",
+    "kunci": "node scripts/buat-kunci.js",
     "lisensi:gui": "node scripts/license-gui.js",
     "build:lisensi": "electron-builder --config build-lisensi.json --win portable --config.win.signAndEditExecutable=false",
     "build:desktop": "node scripts/bump-build.js && node scripts/fetch-postgres.js && electron-builder --win nsis --config.win.signAndEditExecutable=false",

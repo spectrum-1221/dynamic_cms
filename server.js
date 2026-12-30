@@ -159,6 +159,9 @@ function statusLangganan(r) {
       pesan: `Berlangganan paket ${v.payload.paket} atas nama ${v.payload.klien}${v.payload.berlaku ? ` sampai ${tglID(v.payload.berlaku)}` : ' tanpa batas waktu'}.` };
     if (v.expired) return { ...info, aktif: false, status: 'berakhir', label: 'Langganan berakhir', sisaHari: v.sisaHari ?? null,
       pesan: `Langganan data CMS ini berakhir pada ${tglID(v.payload.berlaku)}. Data hanya bisa dibaca sampai kode lisensi perpanjangan ditempel di Pengaturan → Langganan.` };
+    // kode tidak sah (mis. kunci lisensi diganti) tapi masa trial data ini belum habis: tetap dipakai sebagai trial
+    if (sisaTrial > 0) return { ...dasar, ...trial, aktif: true, status: 'trial', label: 'Trial', sisaHari: sisaTrial, kodeTidakSah: true,
+      pesan: `Kode lisensi yang tersimpan tidak sah (${v.alasan.replace(/\.$/, '')}), jadi data ini memakai masa trial: tersisa ${sisaTrial} hari (sampai ${tglID(trial.trialSampai)}). Tempel kode lisensi baru di Pengaturan → Langganan.` };
     return { ...info, aktif: false, status: 'tidak_valid', label: 'Lisensi tidak sah', pesan: v.alasan + ' Data hanya bisa dibaca sampai kode lisensi yang benar ditempel di Pengaturan → Langganan.' };
   }
   if (sisaTrial > 0) return { ...dasar, ...trial, aktif: true, status: 'trial', label: 'Trial', sisaHari: sisaTrial, pesan: `Masa trial ${TRIAL_HARI} hari: tersisa ${sisaTrial} hari (sampai ${tglID(trial.trialSampai)}).` };
