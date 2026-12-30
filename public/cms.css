@@ -900,3 +900,14 @@ table .dd-cari{right:2px;width:24px;height:24px}
 .dd-sel-cari>.dd-cari{right:6px}
 .dd-wrap:has(select:disabled)>.dd-cari{display:none}
 .dd-wrap.dd-sel-cari:has(select:disabled) .dd-btn{padding-right:10px}
+/* pita status langganan data CMS */
+.lang-bar{display:flex;align-items:center;gap:12px;margin:0 28px;padding:10px 16px;border-radius:12px;font-size:13.5px;line-height:1.45;border:1px solid}
+.lang-bar[hidden]{display:none}
+.lang-bar svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lang-bar .lb-t{flex:1;min-width:0}.lang-bar .btn{flex:none}
+.lang-bar.info{background:var(--blue-50);border-color:#CFE2F2;color:#164E7E}
+.lang-bar.warn{background:var(--amber-50);border-color:#F1DFB8;color:#7A5410}
+.lang-bar.bad{background:var(--red-50);border-color:#F3CEC8;color:#8E2A1E}
+#langPanel .lic-dev-row{display:flex;align-items:center;gap:10px}#langPanel .lic-dev-row code{flex:1;padding:9px 12px;border:1px dashed #C8D3DF;border-radius:10px;background:#F7FAFD;font-size:14px;letter-spacing:.04em}
+#langPanel textarea{width:100%;font-size:12.5px;word-break:break-all}
+.co td .pill+.sub{display:block;margin-top:3px}

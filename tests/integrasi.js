@@ -13,12 +13,10 @@ const ambil = async (m, f) => (await A.api('/api/m/' + m)).find(f);
 describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
   before(async () => {
     E = await siapkan(); A = klien(E.base, E.zahir);
-    assert.strictEqual((await A.api('/api/auth/status')).lisensi.aktif, false);
-    await assert.rejects(A.daftar('pemilik', 'rahasia123', 'Pemilik Data'), e => e.status === 402 && e.j?.perluLisensi);
-    const act = await A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ klien: 'PT Uji Konstruksi', paket: 'Enterprise' }) } });
-    assert.strictEqual(act.lisensi.aktif, true);
+    // tanpa layar registrasi di awal: langsung daftar & buat data CMS; data baru berstatus Trial 30 hari
     await A.daftar('pemilik', 'rahasia123', 'Pemilik Data');
     await A.api('/api/ruang', { body: { nama: 'PT Uji Konstruksi' } });
+    const lic = await A.api('/api/lisensi'); assert.deepStrictEqual([lic.status, lic.aktif, lic.sisaHari], ['trial', true, 30]);
     await A.masukZahir();
     await A.api('/api/zahir/hubungkan', { body: { company_id: 'c1', nama: 'PT Mega Konstruksi (DEMO)' } });
     const s = await A.api('/api/zahir/sinkron', { body: {} });
@@ -425,21 +423,46 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     const b = await A.api('/api/cadangan', { body: {} });
     const l = await A.api('/api/cadangan'); assert.ok(l.daftar.some(x => x.nama === b.nama));
     const file = await A.api('/api/cadangan/' + b.nama); assert.ok(file.slice(0, 5).toString() === 'PGDMP' || (file[0] === 0x1f && file[1] === 0x8b));
-    const p = await A.api('/api/ruang/pulihkan', { raw: true, body: file, headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': encodeURIComponent('Pulihan Uji') } });
+    const db = require('../db'); const asal0 = (await A.api('/api/ruang')).aktif;   // trial asli (10 hari lalu) ikut tersimpan di dalam data
+    await db.pool.query(`UPDATE ruang SET trial_mulai = now() - interval '10 days' WHERE id = $1`, [asal0]);
+    const rr = (await db.pool.query(`SELECT db_name, schema_name FROM ruang WHERE id = $1`, [asal0])).rows[0];
+    await db.runIn(rr, () => db.q(`UPDATE pengaturan SET v = to_jsonb((now() - interval '10 days')::text) WHERE k = 'trial_mulai'`));
+    const file2 = await A.api('/api/cadangan/' + (await A.api('/api/cadangan', { body: {} })).nama);
+    const p = await A.api('/api/ruang/pulihkan', { raw: true, body: file2, headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': encodeURIComponent('Pulihan Uji') } });
     const asal = (await A.api('/api/ruang')).aktif;
     await A.api('/api/ruang/pilih', { body: { id: p.id } });
     assert.ok((await A.api('/api/m/project')).some(x => x.projectCode === PRJ), 'proyek ikut terpulihkan');
+    assert.strictEqual((await A.api('/api/lisensi')).sisaHari, 20, 'data pulihan membawa tanggal trial asli, bukan trial baru');
+    await db.pool.query(`UPDATE ruang SET trial_mulai = now() WHERE id = $1`, [asal0]);
     await A.api('/api/ruang/pilih', { body: { id: asal } });
     await assert.rejects(A.api('/api/ruang/pulihkan', { raw: true, body: Buffer.from('bukan dump'), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': 'x' } }), /bukan cadangan/);
   });
 
-  it('lisensi langganan menolak kode rusak/kedaluwarsa dan menegakkan kuota paket', async () => {
+  it('langganan per data CMS: trial → hanya baca → lisensi ditempel; satu kode satu data; kuota pengguna', async () => {
+    const db = require('../db'); const rid = (await A.api('/api/ruang')).aktif;
     await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ berlaku: '2020-01-01' }) } }), e => e.status === 400 && /berakhir/i.test(e.message));
     await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ device: 'DCMS-0000-0000-0000' }) } }), e => e.status === 400 && /perangkat/i.test(e.message));
-    const jmlRuang = (await A.api('/api/ruang')).ruang.length;
-    await A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ paket: 'Starter', maxRuang: jmlRuang, maxUser: 1 }) } });
-    await assert.rejects(A.api('/api/ruang', { body: { nama: 'PT Lebih Kuota' } }), e => e.status === 403 && /Kuota langganan/i.test(e.message));
+    // trial habis → hanya baca: lihat & laporan jalan, perubahan ditolak 402
+    await db.pool.query(`UPDATE ruang SET trial_mulai = now() - interval '31 days' WHERE id = $1`, [rid]);
+    const lb = await A.api('/api/lisensi'); assert.deepStrictEqual([lb.status, lb.aktif], ['trial_berakhir', false]);
+    assert.ok((await A.api('/api/m/project')).length); await A.api('/api/laporan/budget');
+    await assert.rejects(A.api('/api/m/project', { body: { projectCode: 'PRJ-RO', projectName: 'x', customer: 'PT Mitra Usaha', status: 'In Progress', startDate: '2026-01-01' } }), e => e.status === 402 && e.j?.hanyaBaca && /trial/i.test(e.message));
+    assert.strictEqual((await A.api('/api/ruang')).ruang.find(x => x.id === rid).langganan.status, 'trial_berakhir');
+    // tempel lisensi → berlangganan, bisa mengubah lagi; kuota pengguna paket berlaku per data
+    const kode = E.signLisensi({ id: 'LIC-UJI-1', klien: 'PT Uji Konstruksi', paket: 'Starter', maxUser: 1, berlaku: '2099-12-31' });
+    const act = await A.api('/api/lisensi/aktivasi', { body: { kode } }); assert.deepStrictEqual([act.lisensi.status, act.lisensi.paket, act.lisensi.berlaku], ['langganan', 'Starter', '2099-12-31']);
+    await A.api('/api/m/project', { body: { projectCode: 'PRJ-RO', projectName: 'Boleh lagi', customer: 'PT Mitra Usaha', status: 'In Progress', startDate: '2026-01-01' } });
     await assert.rejects(A.api('/api/tim', { body: { username: 'baru.kuota', nama: 'User Lebih', password_enc: await A.enc('rahasia123') } }), e => e.status === 403 && /Kuota langganan/i.test(e.message));
-    await A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ paket: 'Enterprise', maxRuang: 0, maxUser: 0 }) } });
+    // data CMS kedua: trial sendiri; kode yang sama ditolak
+    await A.api('/api/ruang', { body: { nama: 'PT Kedua' } });
+    assert.strictEqual((await A.api('/api/lisensi')).status, 'trial');
+    await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode } }), e => e.status === 409 && /sudah dipakai di data CMS "PT Uji Konstruksi"/.test(e.message));
+    await A.api('/api/ruang/pilih', { body: { id: rid } });
+    // langganan berakhir (kode kedaluwarsa tersimpan) → hanya baca lagi sampai kode perpanjangan ditempel
+    await db.pool.query(`UPDATE ruang SET lisensi_kode = $2 WHERE id = $1`, [rid, E.signLisensi({ id: 'LIC-UJI-1', berlaku: '2020-01-01' })]);
+    assert.strictEqual((await A.api('/api/lisensi')).status, 'berakhir');
+    await assert.rejects(A.api('/api/m/project', { body: { projectCode: 'PRJ-RO2', projectName: 'x', customer: 'PT Mitra Usaha', status: 'In Progress', startDate: '2026-01-01' } }), e => e.status === 402 && /berakhir/.test(e.message));
+    await A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ id: 'LIC-UJI-1', paket: 'Enterprise', maxUser: 0 }) } });   // perpanjangan: kode baru dengan ID yang sama boleh
+    assert.strictEqual((await A.api('/api/lisensi')).status, 'langganan');
   });
 });

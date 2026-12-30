@@ -11,39 +11,6 @@
 </head>
 <body>
 
-<!-- ============ AKTIVASI / REGISTRASI LISENSI ============ -->
-<section id="lisensi" class="login hide">
-  <div class="login-side">
-    <div class="login-brand"><img class="mk" src="mark.svg" alt=""><span class="bn"><b>dynamic</b><small>contractor management system</small></span></div>
-    <div class="lic-hero">
-      <div class="lic-badge"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
-      <h3>Aktivasi Langganan Klien</h3>
-      <p>Setiap instalasi Dynamic CMS memerlukan kode lisensi resmi sesuai paket langganan perusahaan Anda.</p>
-      <ul class="lic-steps">
-        <li><b>1</b><span>Salin <b>ID Perangkat</b> di sebelah kanan</span></li>
-        <li><b>2</b><span>Kirim ID Perangkat &amp; nama perusahaan ke penyedia Dynamic CMS</span></li>
-        <li><b>3</b><span>Tempel <b>Kode Lisensi</b> (<code>DCMS1...</code>) untuk mengaktifkan aplikasi</span></li>
-      </ul>
-    </div>
-    <p class="login-ver">v<span id="licVer">—</span></p>
-  </div>
-  <div class="login-form">
-    <form id="fLic" class="login-card" autocomplete="off">
-      <h2 id="licJudul">Registrasi Aplikasi</h2>
-      <p class="login-sub" id="licSub">Masukkan kode lisensi langganan untuk mulai menggunakan Dynamic CMS.</p>
-      <div id="licAlert" class="hint warn hide"></div>
-      <div class="lic-dev-box">
-        <span class="lic-dev-lbl">ID Perangkat Anda</span>
-        <div class="lic-dev-row"><code id="licDev">—</code><button type="button" id="btnCopyDev" class="btn small">Salin ID</button></div>
-      </div>
-      <label class="lic-ta-lbl">Kode Lisensi Langganan <i>*</i><textarea id="licKode" rows="4" required placeholder="Tempel kode lisensi DCMS1.... di sini"></textarea></label>
-      <button id="btnLic" class="btn primary wide" type="submit">Aktifkan Lisensi</button>
-      <button id="btnLicBack" type="button" class="btn ghost wide hide" style="margin-top:8px">Kembali ke Aplikasi</button>
-      <p id="licErr" class="err" role="alert"></p>
-    </form>
-  </div>
-</section>
-
 <!-- ============ MASUK / DAFTAR (akun aplikasi) ============ -->
 <section id="login" class="login hide">
   <div class="login-side">
@@ -134,7 +101,7 @@
       <div><h2>Pilih Data CMS</h2><div class="muted small" id="pCnt">—</div></div>
     </div>
     <div class="co-tools"><input id="pQ" type="search" placeholder="Cari data" autocomplete="off"><button class="btn" id="btnPulih" type="button">Pulihkan cadangan</button><button class="btn primary" id="btnBaru" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Buat data baru</button></div>
-    <div class="tbl-wrap"><table class="tbl co"><thead><tr><th>Data CMS</th><th>Perusahaan Zahir</th><th class="num">Proyek</th><th class="num">Menunggu approval</th><th>Terakhir dibuka</th></tr></thead><tbody id="pBody"></tbody></table></div>
+    <div class="tbl-wrap"><table class="tbl co"><thead><tr><th>Data CMS</th><th>Perusahaan Zahir</th><th class="num">Proyek</th><th class="num">Menunggu approval</th><th>Langganan</th><th>Terakhir dibuka</th></tr></thead><tbody id="pBody"></tbody></table></div>
     <p id="pErr" class="err"></p>
   </div>
 </section>
@@ -173,6 +140,7 @@
         <a class="bell" id="bell" href="#/approval" title="Approval menunggu"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><i id="bellN"></i></a>
       </div>
     </header>
+    <div class="lang-bar" id="langBar" role="status" hidden></div>
     <section class="page" id="page"></section>
   </main>
 </div>

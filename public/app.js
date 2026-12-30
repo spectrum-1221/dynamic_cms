@@ -259,8 +259,8 @@ async function api(url, opt = {}) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const e = new Error(j.error || 'HTTP ' + r.status); e.j = j; e.status = r.status;
-    if (j.perluLisensi) { if (!S.status) S.status = {}; S.status.lisensi = j.lisensi; tampilkan('lisensi'); }
-    else if (j.login) { tampilkan('login'); } else if (j.pilihRuang) { muatPilih(j.error); }
+    if (j.hanyaBaca && S.boot) { S.boot.lisensi = j.lisensi; gambarLangganan(); }
+    if (j.login) { tampilkan('login'); } else if (j.pilihRuang) { muatPilih(j.error); }
     if (j.zahirLogin) e.zahirLogin = true;
     throw e;
   }
@@ -318,30 +318,7 @@ const JUDUL = Object.fromEntries(NAV.filter(x => x[0] !== 'sec'));
 const SEC_OF = (() => { let s = 'Ringkasan'; const m = {}; for (const [k, l] of NAV) { if (k === 'sec') s = l.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()); else m[k] = s; } return m; })();
 
 /* ---------- layar: aktivasi / masuk / pilih data / aplikasi ---------- */
-function tampilkan(layar, opt = false) { for (const id of ['lisensi', 'login', 'pilih', 'app']) $('#' + id).classList.toggle('hide', id !== layar); if (layar === 'lisensi') siapkanLisensi(opt); if (layar === 'login') siapkanLogin(); }
-async function siapkanLisensi(bisaKembali = false) {
-  $('#licErr').textContent = '';
-  let st = S.status || {};
-  if (!st.lisensi) { try { st = S.status = await (await fetch('/api/auth/status')).json(); } catch {} }
-  const lic = st.lisensi || {};
-  $('#licVer').textContent = st.versi || '—';
-  $('#licDev').textContent = lic.deviceId || '—';
-  const al = $('#licAlert');
-  if (!lic.aktif && lic.pesan) { al.classList.remove('hide'); al.classList.toggle('bad', lic.status === 'kedaluwarsa' || lic.status === 'tidak_valid'); al.textContent = lic.pesan; }
-  else al.classList.add('hide');
-  $('#btnLicBack')?.classList.toggle('hide', !(bisaKembali && lic.aktif));
-}
-$('#btnCopyDev')?.addEventListener('click', async () => { const d = $('#licDev').textContent.trim(); if (!d || d === '—') return; try { await navigator.clipboard.writeText(d); toast('ID Perangkat disalin: ' + d, 'sukses'); } catch { toast('Salin manual ID Perangkat: ' + d); } });
-$('#btnLicBack')?.addEventListener('click', () => mulai());
-$('#fLic')?.addEventListener('submit', async e => {
-  e.preventDefault(); const btn = $('#btnLic'); $('#licErr').textContent = '';
-  const kode = $('#licKode').value.trim(); if (!kode) { $('#licErr').textContent = 'Tempel kode lisensi dulu.'; return; }
-  busy(btn, true, 'Memverifikasi…');
-  try {
-    const r = await api('/api/lisensi/aktivasi', { body: { kode } });
-    toast(r.pesan || 'Lisensi aktif.', 'sukses'); $('#licKode').value = ''; await mulai();
-  } catch (x) { $('#licErr').textContent = x.message; } finally { busy(btn, false); }
-});
+function tampilkan(layar) { for (const id of ['login', 'pilih', 'app']) $('#' + id).classList.toggle('hide', id !== layar); if (layar === 'login') siapkanLogin(); }
 let modeDaftar = false, regMenunggu = '';
 async function siapkanLogin(pesan) {
   $('#authErr').textContent = pesan || '';
@@ -399,11 +376,33 @@ async function muatPilih(pesan) {
   try { PILIH = (await api('/api/ruang')).ruang; } catch (e) { PILIH = []; $('#pErr').textContent = e.message; }
   gambarPilih(); if (!PILIH.length) dlgDataBaru(true);
 }
+/* ---------- langganan per data CMS: trial → berlangganan → berakhir (hanya baca) ---------- */
+const LANG_PILL = { trial: 'info', langganan: 'ok', trial_berakhir: 'bad', berakhir: 'bad', tidak_valid: 'bad' };
+function chipLangganan(l) {
+  if (!l || !l.status || l.status === 'tanpa_data') return '<span class="muted">—</span>';
+  const ket = l.status === 'trial' ? `${l.sisaHari} hari lagi` : l.status === 'langganan' ? (l.berlaku ? `s.d. ${tgl(l.berlaku)}` : 'tanpa batas') : 'hanya baca';
+  const lv = l.status === 'langganan' && l.sisaHari != null && l.sisaHari <= 14 ? 'warn' : l.status === 'trial' && l.sisaHari <= 7 ? 'warn' : LANG_PILL[l.status] || 'abu';
+  return `<span class="pill ${lv}">${esc(l.label || l.status)}${l.status === 'langganan' && l.paket ? ' · ' + esc(l.paket) : ''}</span><span class="sub">${esc(ket)}</span>`;
+}
+// pita di atas halaman: trial (sisa hari), langganan hampir habis, atau data hanya baca
+function gambarLangganan() {
+  const bar = $('#langBar'), l = S.boot?.lisensi; if (!bar) return;
+  if (!l || l.status === 'tanpa_data' || (l.status === 'langganan' && (l.sisaHari == null || l.sisaHari > 14))) { bar.hidden = true; return; }
+  const bisa = S.boot.pengguna?.pemilik || S.boot.pengguna?.peran === 'admin';
+  const aksi = bisa ? `<a class="btn small" href="#/settings" data-langganan>${l.aktif ? 'Tempel kode lisensi' : 'Aktifkan langganan'}</a>` : '<span class="small">Minta pemilik data CMS ini menempel kode lisensi.</span>';
+  const teks = l.status === 'trial' ? `<b>Trial</b> · tersisa ${angka(l.sisaHari)} hari (sampai ${tgl(l.trialSampai)}). Setelah itu data ini hanya bisa dibaca sampai kode lisensi ditempel.`
+    : l.status === 'langganan' ? `<b>Langganan ${esc(l.paket || '')}</b> berakhir dalam ${angka(l.sisaHari)} hari (${tgl(l.berlaku)}). Minta kode perpanjangan ke penyedia Dynamic CMS.`
+    : `<b>${esc(l.label)} — data hanya baca.</b> ${esc(l.pesan.replace(/ Data hanya bisa dibaca.*$/, ''))} Data, laporan, ekspor, dan cadangan tetap bisa dibuka; tambah, ubah, hapus, dan kirim/tarik Zahir dinonaktifkan.`;
+  bar.className = 'lang-bar ' + (l.aktif ? (l.status === 'trial' && l.sisaHari > 7 ? 'info' : 'warn') : 'bad');
+  bar.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${l.aktif ? '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' : '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'}</svg><span class="lb-t">${teks}</span>${aksi}`;
+  bar.hidden = false;
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-langganan]')) setTimeout(() => $('#langPanel')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 350); });
 function gambarPilih() {
   const q = $('#pQ').value.trim().toLowerCase(); const rows = PILIH.filter(r => !q || (r.nama + ' ' + (r.zahir || '')).toLowerCase().includes(q));
   $('#pCnt').textContent = `${PILIH.length} data CMS`;
-  $('#pBody').innerHTML = rows.length ? rows.map(r => `<tr class="r${PILIH.indexOf(r) === pSel ? ' sel' : ''}" data-id="${r.id}" data-i="${PILIH.indexOf(r)}" tabindex="0"><td><div class="nm">${esc(r.nama)}</div><div class="sl">${r.dibagikan ? `Dibagikan oleh ${esc(r.pembuat || '-')}` : esc(r.db_name || '')}</div></td><td>${r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'}</td><td class="num">${r.proyek ?? '—'}</td><td class="num">${r.menunggu ? `<span class="badge expired">${r.menunggu}</span>` : '0'}</td><td>${waktu(r.terakhir_dibuka) || '—'}</td></tr>`).join('')
-    : `<tr><td colspan="5"><div class="empty">${PILIH.length ? 'Tidak ada yang cocok.' : 'Belum ada data CMS. Buat data pertama Anda.'}</div></td></tr>`;
+  $('#pBody').innerHTML = rows.length ? rows.map(r => `<tr class="r${PILIH.indexOf(r) === pSel ? ' sel' : ''}" data-id="${r.id}" data-i="${PILIH.indexOf(r)}" tabindex="0"><td><div class="nm">${esc(r.nama)}</div><div class="sl">${r.dibagikan ? `Dibagikan oleh ${esc(r.pembuat || '-')}` : esc(r.db_name || '')}</div></td><td>${r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'}</td><td class="num">${r.proyek ?? '—'}</td><td class="num">${r.menunggu ? `<span class="badge expired">${r.menunggu}</span>` : '0'}</td><td>${chipLangganan(r.langganan)}</td><td>${waktu(r.terakhir_dibuka) || '—'}</td></tr>`).join('')
+    : `<tr><td colspan="6"><div class="empty">${PILIH.length ? 'Tidak ada yang cocok.' : 'Belum ada data CMS. Buat data pertama Anda.'}</div></td></tr>`;
 }
 $('#pQ').addEventListener('input', gambarPilih);
 // satu klik langsung membuka data (sebelumnya klik pertama menggambar ulang tabel sehingga klik dua kali tidak pernah sampai)
@@ -426,10 +425,9 @@ async function keluar() { try { await api('/api/auth/logout', { body: {} }); } c
 /* ---------- aplikasi ---------- */
 async function mulai() {
   try { S.status = await (await fetch('/api/auth/status')).json(); } catch { S.status = {}; }
-  if (S.status.lisensi && !S.status.lisensi.aktif) return tampilkan('lisensi');
   if (!S.status.masuk) { $('#aUser').value = keep.get('user') || ''; return tampilkan('login'); }
   if (!S.status.ruang) return muatPilih();
-  tampilkan('app'); await muatBoot(); gambarNav(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
+  tampilkan('app'); await muatBoot(); gambarNav(); gambarLangganan(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
 }
 async function muatBoot() {
   S.boot = await api('/api/boot'); const b = S.boot, u = b.pengguna || {};
@@ -2228,18 +2226,24 @@ function dlgPengguna(a, verif = false) {
     } catch (x) { $('#uErr').textContent = x.message; } finally { busy(btn, false); }
   };
 }
+function panelLangganan(lic, bisa) {
+  const pill = `<span class="pill ${lic.status === 'langganan' && lic.sisaHari != null && lic.sisaHari <= 14 ? 'warn' : LANG_PILL[lic.status] || 'abu'}">${esc(lic.label || '—')}</span>`;
+  const baris = [['Status', lic.status === 'trial' ? `Trial — tersisa ${angka(lic.sisaHari)} hari` : lic.aktif ? 'Berlangganan' : `${lic.label} — hanya baca`],
+    ['Masa trial', lic.trialMulai ? `${tgl(lic.trialMulai)} s.d. ${tgl(lic.trialSampai)} (${lic.trialHari} hari)` : '—'],
+    ...(lic.id ? [['Atas nama', lic.klien || '—'], ['Paket', lic.paket || '—'], ['ID lisensi', `<span class="mono">${esc(lic.id)}</span>`, true], ['Berlaku sampai', lic.berlaku ? `${tgl(lic.berlaku)}${lic.sisaHari != null ? ` (${lic.sisaHari >= 0 ? angka(lic.sisaHari) + ' hari lagi' : 'sudah lewat'})` : ''}` : 'Tanpa batas waktu'], ['Kuota pengguna', lic.maxUser ? `${lic.maxUser} pengguna untuk data ini` : 'Tak terbatas'], ['Diaktifkan', waktu(lic.diaktifkan) || '—']] : [])];
+  return `<div class="panel" id="langPanel"><div class="panel-h"><h3>Langganan data CMS ini</h3>${pill}</div>
+    <p class="hint ${lic.aktif ? (lic.status === 'trial' ? 'info' : 'ok') : 'bad'}" style="margin:0 0 14px">${esc(lic.pesan || '')}${lic.aktif ? '' : ' Data, laporan, ekspor, dan cadangan tetap bisa dibuka.'}</p>
+    <div class="fgrid">${baris.map(([l, v, html]) => `<div class="f"><span>${esc(l)}</span><div class="ro">${html ? v : esc(v)}</div></div>`).join('')}
+      <div class="f full"><span>ID perangkat (kirim ke penyedia bersama nama data CMS "${esc(S.boot.ruang.nama)}")</span><div class="lic-dev-row"><code>${esc(lic.deviceId || '—')}</code><button class="btn small" type="button" id="btnSalinDev">Salin ID</button></div></div></div>
+    ${bisa ? `<label class="f full" style="margin-top:14px"><span>${lic.id ? 'Ganti / perpanjang kode lisensi' : 'Kode lisensi langganan'}</span><textarea id="licKode" rows="3" class="mono" placeholder="Tempel kode lisensi DCMS1.... dari penyedia Dynamic CMS"></textarea><small>Satu kode lisensi hanya untuk satu data CMS. Kode perpanjangan dengan ID lisensi yang sama boleh ditempel ulang di data ini.</small></label>
+      <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="btnAktifLic">Aktifkan kode lisensi</button><p class="err" id="licErr" style="margin:0"></p></div>`
+      : '<p class="muted small" style="margin:14px 0 0">Hanya pemilik data CMS ini (atau admin) yang bisa menempel kode lisensi.</p>'}
+  </div>`;
+}
 async function pgSetelan() {
   const s = await api('/api/pengaturan'); const gud = await sumber('@gudang'); let akses = null; try { akses = await api('/api/auth/akses'); } catch {}
-  const lic = S.boot.lisensi || {};
-  const licHtml = `<div class="panel"><div class="panel-h"><h3>Langganan &amp; Lisensi Aplikasi</h3><span class="pill ${lic.aktif ? (lic.sisaHari != null && lic.sisaHari <= 14 ? 'warn' : 'ok') : 'bad'}">${lic.aktif ? esc(lic.paket || 'Aktif') : 'Tidak Aktif'}</span></div>
-    <div class="fgrid">
-      <div class="f"><span>Klien terdaftar</span><div class="ro">${esc(lic.klien || '—')}</div></div>
-      <div class="f"><span>ID Lisensi</span><div class="ro mono">${esc(lic.id || '—')}</div></div>
-      <div class="f"><span>Berlaku sampai</span><div class="ro">${lic.berlaku ? `${tgl(lic.berlaku)} (${lic.sisaHari} hari lagi)` : 'Selamanya'}</div></div>
-      <div class="f"><span>Kuota Paket</span><div class="ro">${lic.maxRuang ? `${lic.maxRuang} Data CMS` : 'Data tak terbatas'} · ${lic.maxUser ? `${lic.maxUser} Pengguna` : 'User tak terbatas'}</div></div>
-      <div class="f full"><span>ID Perangkat</span><div class="ro mono">${esc(lic.deviceId || '—')}</div></div>
-    </div>
-    <div class="row" style="margin-top:12px"><button class="btn" type="button" id="btnGantiLic">Perbarui / Ganti Kode Lisensi</button></div></div>`;
+  const lic = S.boot.lisensi || {}, bisaLic = S.boot.pengguna.pemilik || S.boot.pengguna.peran === 'admin';
+  const licHtml = panelLangganan(lic, bisaLic);
   $('#page').innerHTML = `<div class="phead"><div><h2>Pengaturan</h2><p>Profil perusahaan, kebijakan kontrol anggaran, dan bawaan PO untuk data <b>${esc(S.boot.ruang.nama)}</b>.</p></div><div class="row">${boleh('settings', 'ubah') ? '<button class="btn primary" type="button" data-aksi="simpanSet">Simpan pengaturan</button>' : ''}</div></div>
   ${licHtml}
   <div class="grid2 even">
@@ -2271,7 +2275,11 @@ async function pgSetelan() {
   ${S.boot.pengguna.pemilik ? `<div class="panel" id="cadPanel"><h3 style="margin-bottom:4px">Cadangan data</h3><p class="muted small" style="margin:0 0 12px">Cadangan berisi seluruh isi data CMS ini (proyek, RAB, PR/PO, stok, biaya, approval, lampiran). Pemulihan selalu dibuat sebagai <b>data CMS baru</b>, data yang sedang dipakai tidak pernah ditimpa. Hanya pemilik data yang bisa membuat dan mengunduh cadangan.</p><div id="cadIsi" class="muted">Memuat…</div></div>` : ''}`;
   const contoh = () => { for (const [i, c] of [['#sNoPR', '#cNoPR'], ['#sNoPO', '#cNoPO']]) { const p = $(i).value.trim(); const ok = /\{#+\}/.test(p) && (p.match(/\{#+\}/g) || []).length === 1; $(c).textContent = ok ? contohNomor(p) : 'pola harus memuat satu {####}'; $(c).classList.toggle('neg', !ok); } };
   contoh(); $('#page').oninput = e => { if (e.target.id === 'sNoPR' || e.target.id === 'sNoPO') contoh(); };
-  $('#page').onclick = async e => { if (e.target.closest('#btnGantiLic')) { tampilkan('lisensi', true); return; } const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); }
+  $('#page').onclick = async e => {
+    if (e.target.closest('#btnSalinDev')) { const d = lic.deviceId || ''; try { await navigator.clipboard.writeText(d); toast('ID perangkat disalin: ' + d, 'sukses'); } catch { toast('Salin manual ID perangkat: ' + d); } return; }
+    const ak = e.target.closest('#btnAktifLic'); if (ak) { const kode = $('#licKode').value.trim(); $('#licErr').textContent = ''; if (!kode) { $('#licErr').textContent = 'Tempel kode lisensi (DCMS1…) dulu.'; return; }
+      busy(ak, true, 'Memverifikasi…'); try { const r = await api('/api/lisensi/aktivasi', { body: { kode } }); S.boot.lisensi = r.lisensi; toast(r.pesan, 'sukses'); gambarLangganan(); pgSetelan(); } catch (x) { $('#licErr').textContent = x.message; } finally { busy(ak, false); } return; }
+    const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); }
     const c = e.target.closest('[data-cad]'); if (!c) return;
     if (c.dataset.cad === 'buat') { busy(c, true, 'Membuat cadangan…'); try { toast((await api('/api/cadangan', { body: {} })).pesan, 'sukses'); await gambarCadangan(); } catch (x) { toast(x.message, 'galat'); } finally { busy(c, false); } }
     if (c.dataset.cad === 'pulih') dlgPulihkan(c.dataset.n);

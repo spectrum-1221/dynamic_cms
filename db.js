@@ -526,6 +526,12 @@ async function init() {
   await ensureDatabase();
   for (const s of GLOBAL) await pool.query(s);
   await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS db_name text`); await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS terakhir_dibuka timestamptz`);
+  // langganan per data CMS: trial sejak data dibuat, lalu kode lisensi yang ditempel di data itu (satu kode untuk satu data)
+  await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS trial_mulai timestamptz`);
+  await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS lisensi_kode text`);
+  await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS lisensi_id text`);
+  await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS lisensi_diaktifkan timestamptz`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ruang_lisensi_id ON ruang (lisensi_id) WHERE lisensi_id IS NOT NULL`);
   await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT ''`);
   await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS hp text NOT NULL DEFAULT ''`);
   await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS jabatan text NOT NULL DEFAULT ''`);
