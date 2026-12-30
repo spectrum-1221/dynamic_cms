@@ -516,7 +516,7 @@ function statistik(m, rows) {
   return [];
 }
 const TOMBOL_EKSTRA = {
-  project: () => `<div class="vw-seg" role="group" aria-label="Tampilan daftar proyek"><button type="button" data-aksi="pjTampil" data-v="tabel" aria-pressed="${PJV.v !== 'pohon'}">${ik('reports')}Tabel</button><button type="button" data-aksi="pjTampil" data-v="pohon" aria-pressed="${PJV.v === 'pohon'}">${ik('project')}Hirarki</button></div>${boleh('project', 'tambah') && S.boot?.zahir ? `<button class="btn" type="button" data-aksi="tarikProyek" title="Ambil proyek yang dibuat/diubah di Zahir. Berjalan otomatis tiap 5 menit selama CMS terbuka dan Anda masuk Zahir.">${ik('zahir')}Tarik dari Zahir</button>` : ''}`,
+  project: () => `<div class="vw-seg" role="group" aria-label="Tampilan daftar proyek"><button type="button" data-aksi="pjTampil" data-v="tabel" aria-pressed="${PJV.v !== 'pohon'}">${ik('reports')}Tabel</button><button type="button" data-aksi="pjTampil" data-v="pohon" aria-pressed="${PJV.v === 'pohon'}">${ik('project')}Hirarki</button></div>${boleh('project', 'tambah') ? `<button class="btn" type="button" data-aksi="imporProyek" title="Tambah banyak proyek sekaligus dari file Excel / CSV">${ik('unduh')}Impor proyek</button>` : ''}${boleh('project', 'tambah') && S.boot?.zahir ? `<button class="btn" type="button" data-aksi="tarikProyek" title="Ambil proyek yang dibuat/diubah di Zahir. Berjalan otomatis tiap 5 menit selama CMS terbuka dan Anda masuk Zahir.">${ik('zahir')}Tarik dari Zahir</button>` : ''}`,
   rab: () => boleh('rab', 'tambah') ? `<button class="btn" type="button" data-aksi="imporRabDok">${ik('unduh')}Impor RAB</button>` : '',
   inventory: () => `<button class="btn" type="button" data-aksi="daftarKelompok">${ik('rab')}Kelompok produk</button>${boleh('inventory', 'tambah') ? `<button class="btn primary" type="button" data-aksi="produkBaru">${ik('plus')}Produk baru</button>` : ''}<button class="btn" type="button" data-aksi="lacakBarang">${ik('cari')}Lacak barang</button>${boleh('inventory', 'proses') ? `<button class="btn" type="button" data-aksi="sinkronBarang">${ik('sinkron')}Sinkronkan barang & gudang Zahir</button>` : ''}${boleh('inventory', 'tambah') ? `<button class="btn" type="button" data-aksi="gerak">${ik('stok')}Transaksi stok</button>` : ''}`,
   cost: () => `<a class="btn" href="#/cost">${ik('cost')}Ringkasan biaya</a>${boleh('cost', 'proses') ? `<button class="btn" type="button" data-aksi="tarikBiaya">${ik('zahir')}Tarik biaya dari Zahir</button>` : ''}`,
@@ -735,6 +735,7 @@ $('#page').addEventListener('click', async e => {
     if (a === 'csv') { const rows = modeServer(HAL) ? await semuaHal() : barisTersaring(), kol = kolomAktif(); return unduhCSV(`${HAL}-${hariIni()}`, kol, rows.map(x => ({ ...x, projectCode: x.projectCode ? `${x.projectCode}${namaProyek(x.projectCode) ? ' — ' + namaProyek(x.projectCode) : ''}` : x.projectCode }))); }
     if (a === 'cetak') { const kol = kolomAktif(), rows = modeServer(HAL) ? await semuaHal() : barisTersaring(); return cetak(MODUL[HAL].title, `<table><thead><tr>${kol.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'n' : ''}">${UANG.has(k) ? rp(x[k]) : QTY.has(k) ? angka(x[k]) : TGL.has(k) ? tgl(x[k]) : esc(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`); }
     if (a === 'imporRabDok') return imprPilih();
+    if (a === 'imporProyek') return ipjPilih();
     if (a === 'imporProyek') return dlgImpor('proyek');
     if (a === 'imporBarang') return dlgImpor('barang');
     if (a === 'sinkronBarang') { busy(t, true, 'Mengambil dari Zahir…'); try { const r = await denganZahir(() => api('/api/zahir/sinkron', { body: { jenis: ['gudang', 'satuan', 'kelompok', 'barang'] } })); kosongkanMaster(); const g = Object.entries(r.galat || {}); const iv = r.inventori;
@@ -1065,7 +1066,7 @@ function sumberTabel(src) {
 
 /* ---------- laporan: halaman analitik ala SaaS (daftar laporan, filter, ringkasan, grafik, tabel) ---------- */
 const IK_LAP = { tender: 'tender', rab: 'rab', budget: 'progress', procurement: 'procurement', inventory: 'inventory', site: 'site', progress: 'progress', cost: 'cost', profit: 'reports' };
-const LAP = { j: '', rows: {}, f: { proyek: '', periode: 'semua', dari: '', sampai: '', status: '', q: '' }, sort: null, dir: 1, hal: 1 };
+const LAP = { j: '', rows: {}, f: { proyek: '', sub: true, periode: 'semua', dari: '', sampai: '', status: '', q: '' }, sort: null, dir: 1, hal: 1 };
 const LAP_PER = 25;
 const rpRingkas = v => { const n = N(v), a = Math.abs(n), f = (x, s) => 'Rp ' + x.toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' ' + s; return a >= 1e12 ? f(n / 1e12, 'T') : a >= 1e9 ? f(n / 1e9, 'M') : a >= 1e6 ? f(n / 1e6, 'jt') : rp(n); };
 // kategori laporan (seperti menu Laporan di Zahir: kartu kategori → daftar laporan → filter → laporan)
@@ -1131,10 +1132,22 @@ function rentang(periode) {
   if (periode === 'kustom') return [LAP.f.dari || '0000-01-01', LAP.f.sampai || '9999-12-31'];
   return null;
 }
+// proyek berurutan menurut hirarki (induk → sub) untuk pilihan filter, dan kumpulan kode proyek beserta seluruh turunannya
+function pohonDatar() {
+  const semua = S.rows.project || [], byK = new Map(semua.map(r => [r.projectCode, r])), urut = (a, b) => String(a.projectCode).localeCompare(String(b.projectCode), 'id', { numeric: true });
+  const anak = k => semua.filter(x => x.parentCode === k && x.projectCode !== k).sort(urut), out = [], seen = new Set();
+  const jalan = (r, lv) => { if (seen.has(r.projectCode) || lv > 20) return; seen.add(r.projectCode); out.push({ p: r, lv }); for (const c of anak(r.projectCode)) jalan(c, lv + 1); };
+  for (const r of semua.filter(r => !r.parentCode || !byK.has(r.parentCode)).sort((a, b) => (b.isParent - a.isParent) || urut(a, b))) jalan(r, 0);
+  for (const r of semua) if (!seen.has(r.projectCode)) out.push({ p: r, lv: 0 });   // data induk melingkar: tetap tampil
+  return out;
+}
+function turunanProyek(kode) { const semua = S.rows.project || [], hasil = new Set([kode]); let baru = [kode]; for (let n = 0; baru.length && n < 20; n++) { baru = semua.filter(x => baru.includes(x.parentCode) && !hasil.has(x.projectCode)).map(x => x.projectCode); baru.forEach(k => hasil.add(k)); } return hasil; }
+const opsiProyekPohon = pilih => pohonDatar().map(({ p, lv }) => `<option value="${esc(p.projectCode)}"${p.projectCode === pilih ? ' selected' : ''}>${'\u00a0\u00a0\u00a0'.repeat(lv)}${lv ? '└ ' : ''}${esc(p.projectCode)} — ${esc(p.projectName)}${p.isParent ? ' (induk)' : ''}</option>`).join('');
 function lapTersaring() {
   const rows = LAP.rows[LAP.j] || [], f = LAP.f, kt = kolomTgl(rows), rg = kt ? rentang(f.periode) : null, q = f.q.trim().toLowerCase();
   const kStatus = rows.length ? Object.keys(rows[0]).find(k => /^status( stok)?$/i.test(k)) : null;
-  let out = rows.filter(r => (!f.proyek || String(r.Proyek || '').split(' — ')[0] === f.proyek) && (!rg || (r[kt] && r[kt] >= rg[0] && r[kt] <= rg[1])) && (!f.status || r[kStatus] === f.status) && (!q || Object.values(r).some(v => String(v ?? '').toLowerCase().includes(q))));
+  const kodeP = f.proyek ? (f.sub ? turunanProyek(f.proyek) : new Set([f.proyek])) : null;
+  let out = rows.filter(r => (!kodeP || kodeP.has(String(r.Proyek || '').split(' — ')[0])) && (!rg || (r[kt] && r[kt] >= rg[0] && r[kt] <= rg[1])) && (!f.status || r[kStatus] === f.status) && (!q || Object.values(r).some(v => String(v ?? '').toLowerCase().includes(q))));
   if (LAP.sort) { const k = LAP.sort; out = [...out].sort((a, b) => (typeof a[k] === 'number' && typeof b[k] === 'number' ? a[k] - b[k] : String(a[k] ?? '').localeCompare(String(b[k] ?? ''), 'id', { numeric: true })) * LAP.dir); }
   return out;
 }
@@ -1173,13 +1186,16 @@ async function dlgFilterLap(j, diLaporan = false) {
   bukaDlg(d[1], `<p class="muted" style="margin:4px 0 16px">${esc(d[3])}</p><div class="fl-grid">
     ${kt || !rows.length ? `<label class="f full"><span>${kt ? 'Periode (' + esc(kt.toLowerCase()) + ')' : 'Periode'}</span><select id="flPer">${[['semua', 'Semua waktu'], ['hariIni', 'Hari ini'], ['mingguIni', 'Minggu ini'], ['bulanIni', 'Bulan ini'], ['bulanLalu', 'Bulan lalu'], ['3bulan', '3 bulan terakhir'], ['tahunIni', 'Tahun ini'], ['kustom', 'Pilih tanggal…']].map(([v, l]) => `<option value="${v}"${v === f.periode ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="fl-rng full" id="flRng"${f.periode === 'kustom' ? '' : ' hidden'}><label class="f"><span>Dari</span><input type="date" id="flDari" value="${esc(f.dari)}"></label><span class="fl-ar" aria-hidden="true">→</span><label class="f"><span>Sampai</span><input type="date" id="flSampai" value="${esc(f.sampai)}"></label></div>` : '<p class="muted small full" style="margin:0">Laporan ini berupa posisi saat ini (tanpa periode).</p>'}
-    ${adaProyek ? `<label class="f full"><span>Proyek</span><select id="flP"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === f.proyek ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select></label>` : ''}
+    ${adaProyek ? `<label class="f full"><span>Proyek</span><select id="flP"><option value="">Semua proyek</option>${opsiProyekPohon(f.proyek)}</select></label>
+      <label class="chk full" id="flSubW"${f.proyek ? '' : ' hidden'}><input type="checkbox" id="flSub"${f.sub !== false ? ' checked' : ''}><span>Sertakan sub-proyek <small class="muted" id="flSubN"></small></span></label>` : ''}
     ${st.length ? `<label class="f full"><span>Status</span><select id="flS"><option value="">Semua status</option>${st.map(x => `<option${x === f.status ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}
     </div>`, `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="flOk">Tampilkan laporan</button>`);
   dlg.classList.add('dlg-k');
   const per = $('#flPer'); if (per) per.onchange = () => { $('#flRng').hidden = per.value !== 'kustom'; };
+  const flP = $('#flP'), subInfo = () => { if (!flP) return; const n = flP.value ? turunanProyek(flP.value).size - 1 : 0; $('#flSubW').hidden = !flP.value; $('#flSubN').textContent = n ? `(${n} sub-proyek di bawahnya)` : '(proyek ini tidak punya sub-proyek)'; $('#flSub').disabled = !n; };
+  if (flP) { flP.onchange = subInfo; subInfo(); }
   $('#flOk').onclick = () => {
-    Object.assign(LAP.f, { periode: $('#flPer')?.value || 'semua', dari: $('#flDari')?.value || '', sampai: $('#flSampai')?.value || '', proyek: $('#flP')?.value || '', status: $('#flS')?.value || '' });
+    Object.assign(LAP.f, { periode: $('#flPer')?.value || 'semua', dari: $('#flDari')?.value || '', sampai: $('#flSampai')?.value || '', proyek: $('#flP')?.value || '', sub: $('#flSub') ? $('#flSub').checked : LAP.f.sub, status: $('#flS')?.value || '' });
     if (LAP.f.periode === 'kustom' && LAP.f.dari && LAP.f.sampai && LAP.f.dari > LAP.f.sampai) { toast('Tanggal "dari" harus sebelum "sampai".'); return; }
     tutupDlg(); LAP.j = j; LAP.hal = 1;
     if (diLaporan || location.hash === '#/reports/' + j) gambarLaporan(); else location.hash = '#/reports/' + j;
@@ -1220,7 +1236,7 @@ async function pgLapLihat(j) {
 }
 function ketFilter(rows) {
   const f = LAP.f, kt = kolomTgl(rows), rg = kt ? rentang(f.periode) : null, pj = f.proyek ? (S.rows.project || []).find(p => p.projectCode === f.proyek) : null;
-  return [['Periode', !kt ? 'Posisi saat ini' : rg ? (f.periode === 'kustom' && !f.dari && !f.sampai ? 'Semua waktu' : `${f.periode === 'kustom' && !f.dari ? '…' : tgl(rg[0])} s.d. ${f.periode === 'kustom' && !f.sampai ? '…' : tgl(rg[1])}`) : 'Semua waktu'], ['Proyek', pj ? `${pj.projectCode} — ${pj.projectName}` : 'Semua proyek'], ...(f.status ? [['Status', f.status]] : [])];
+  return [['Periode', !kt ? 'Posisi saat ini' : rg ? (f.periode === 'kustom' && !f.dari && !f.sampai ? 'Semua waktu' : `${f.periode === 'kustom' && !f.dari ? '…' : tgl(rg[0])} s.d. ${f.periode === 'kustom' && !f.sampai ? '…' : tgl(rg[1])}`) : 'Semua waktu'], ['Proyek', pj ? `${pj.projectCode} — ${pj.projectName}${f.sub && turunanProyek(pj.projectCode).size > 1 ? ` + ${turunanProyek(pj.projectCode).size - 1} sub-proyek` : ''}` : 'Semua proyek'], ...(f.status ? [['Status', f.status]] : [])];
 }
 function gambarLaporan() {
   const def = LAPORAN.find(x => x[0] === LAP.j), cfg = LAP_CFG[LAP.j] || {}, semua = LAP.rows[LAP.j] || [], rows = lapTersaring(), f = LAP.f;
@@ -1886,18 +1902,19 @@ async function pgRab(kode) {
   const baru = kode === 'baru'; await muat('project');
   const doc = baru ? { date: hariIni(), projectCode: TAB.filterP || '', description: '', items: [] } : await api('/api/rabdoc/' + encodeURIComponent(kode));
   const [brg, akun, sat, kelAll, mb] = await Promise.all([sumber('@barang'), sumber('@akun'), master('satuan'), master('kelompok'), master('barang'), muatPajak()]); SATUAN = sat; SRC.rbrg = brg; SRC.rakun = akun;
-  // kolom Jenis = kelompok produk Zahir: kelompok kontrol stok → baris barang (disaring per kelompok), selain itu → baris jasa (akun)
+  // kolom Jenis = kelompok produk Zahir: kelompok kontrol stok → baris barang, kelompok non-stok (hanya dibeli/dijual) → baris jasa yang tetap memilih
+  // PRODUK dari kelompok itu. Baris jasa tanpa kelompok ("Jasa (pilih kelompok)") memakai akun Zahir.
   const KEL = kelAll.filter(k => k.data.aktif !== false), katBrg = new Map(mb.map(x => [x.nama.toLowerCase(), x.data.kategori || '']));
   const kelDari = nama => KEL.find(k => k.nama.toLowerCase() === String(nama || '').toLowerCase());
   const dlKel = k => 'dl-rbn-k' + KEL.indexOf(k), dlKelK = k => 'dl-rbk-k' + KEL.indexOf(k);
   const pilihJenis = (b, used) => !KEL.length ? `<select data-f="type" class="s"${used ? ' disabled' : ''}><option${b.type !== 'Jasa' ? ' selected' : ''}>Barang</option><option${b.type === 'Jasa' ? ' selected' : ''}>Jasa</option></select>`
-    : `<select data-f="type" class="s jenis-kel"${used ? ' disabled' : ''} title="${esc(b.kelompok ? `${b.kelompok}: ${b.type === 'Jasa' ? 'baris jasa (akun)' : 'baris barang (stok)'}` : 'Pilih kelompok produk')}">${kelDari(b.kelompok) ? '' : `<option value="__${b.type === 'Jasa' ? 'Jasa' : 'Barang'}" selected>${b.type === 'Jasa' ? 'Jasa' : 'Barang'} (pilih kelompok)</option>`}${KEL.map(k => `<option value="${esc(k.nama)}"${kelDari(b.kelompok) === k ? ' selected' : ''}>${esc(k.nama)}</option>`).join('')}</select>`;
+    : `<select data-f="type" class="s jenis-kel"${used ? ' disabled' : ''} title="${esc(b.kelompok ? `${b.kelompok}: ${b.type === 'Jasa' ? 'baris jasa (produk non-stok)' : 'baris barang (stok)'}` : 'Pilih kelompok produk')}">${kelDari(b.kelompok) ? '' : `<option value="__${b.type === 'Jasa' ? 'Jasa' : 'Barang'}" selected>${b.type === 'Jasa' ? 'Jasa' : 'Barang'} (pilih kelompok)</option>`}${KEL.map(k => `<option value="${esc(k.nama)}"${kelDari(b.kelompok) === k ? ' selected' : ''}>${esc(k.nama)}</option>`).join('')}</select>`;
   RAB.bud = null; RAB.doc = doc; RAB.baris = doc.items.length ? doc.items.map(i => ({ ...i })) : [{ type: 'Barang' }, { type: 'Barang' }, { type: 'Jasa', unit: SAT_JASA() }];
   $('#pageTitle').textContent = 'RAB';
   $('#page').innerHTML = `
   <nav class="crumb"><a href="#/rab">RAB & Budget</a><span>/</span><b>${baru ? 'RAB baru' : esc(doc.rabNo)}</b>${baru ? '' : `<span class="sp"></span><button class="btn small" type="button" id="rRev">Riwayat revisi</button>`}</nav>
   <div class="trx">
-    <div class="trx-top"><div><h2>Rencana Anggaran Biaya</h2><div class="trx-sub muted">Baris <b>Barang</b> memakai barang Zahir dan bisa diminta lewat PR. Baris <b>Jasa</b> memakai akun Zahir.</div></div>
+    <div class="trx-top"><div><h2>Rencana Anggaran Biaya</h2><div class="trx-sub muted">Baris <b>Barang</b> memakai barang Zahir dan bisa diminta lewat PR. Baris <b>Jasa</b> memakai akun Zahir, atau produk Zahir bila Jenis-nya kelompok produk non-stok (hanya dibeli/dijual).</div></div>
       <div class="trx-no"><label><span>Nomor RAB</span><input id="rNo" value="${esc(baru ? '' : doc.rabNo)}" placeholder="Otomatis (RAB-0001)"${baru ? '' : ' disabled'} maxlength="40"></label>
         <label><span>Tanggal</span><input id="rTgl" type="date" value="${esc(doc.date)}"></label></div></div>
     <div class="trx-fields">
@@ -1913,7 +1930,7 @@ async function pgRab(kode) {
     </div>` : ''}
     <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th>Pajak</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
       <tfoot><tr><td colspan="12"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn" title="Kolom yang dikenali: Jenis, Kode, Nama/Uraian, WBS, Qty, Satuan, Harga satuan">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt,.tsv" hidden>` : ''}</div></td></tr></tfoot></table>
-      <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>${KEL.filter(k => k.data.stok).map(k => { const isi = brg.filter(o => (katBrg.get(o.v.toLowerCase()) || '').toLowerCase() === k.nama.toLowerCase());
+      <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>${KEL.map(k => { const isi = brg.filter(o => (katBrg.get(o.v.toLowerCase()) || '').toLowerCase() === k.nama.toLowerCase());
         return `<datalist id="${dlKel(k)}">${isi.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist><datalist id="${dlKelK(k)}">${isi.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist>`; }).join('')}
       <datalist id="dl-rsat">${sat.map(o => `<option value="${esc(o.nama)}">${esc(o.kode && o.kode !== o.nama ? o.kode : '')}</option>`).join('')}</datalist><datalist id="dl-rak">${akun.map(o => `<option value="${esc(o.v)}">${esc(o.nama)}${o.tipe ? ' · ' + esc(o.tipe) : ''}</option>`).join('')}</datalist></div>
     <div class="trx-bot">
@@ -1924,11 +1941,11 @@ async function pgRab(kode) {
   </div>
   <div class="trx-act"><a class="btn ghost" href="#/rab">Batal</a><span class="sp"></span><button class="btn primary" type="button" id="rSimpan">${baru ? 'Simpan RAB' : 'Simpan perubahan'}</button></div>`;
   const gambar = () => {
-    $('#rBody').innerHTML = RAB.baris.map((b, i) => { const jasa = b.type === 'Jasa', used = N(b.used);
+    $('#rBody').innerHTML = RAB.baris.map((b, i) => { const kel = kelDari(b.kelompok), jasa = b.type === 'Jasa' && !kel, used = N(b.used);   // jasa = mode akun; jasa berkelompok memakai produk
       return `<tr data-i="${i}"><td class="no">${i + 1}</td>
       <td>${pilihJenis(b, used)}</td>
-      <td><input data-f="${jasa ? 'accountCode' : 'itemCode'}" list="${jasa ? 'dl-rak' : kelDari(b.kelompok) ? dlKelK(kelDari(b.kelompok)) : 'dl-rbk'}" value="${esc(jasa ? b.accountCode || '' : b.itemCode || '')}" placeholder="${jasa ? 'Kode akun' : 'Kode barang'}"${used ? ' disabled' : ''}>${jasa && b.accountName ? `<span class="sub">${esc(b.accountName)}</span>` : ''}</td>
-      <td><input data-f="material" class="w" ${jasa ? '' : `list="${kelDari(b.kelompok) ? dlKel(kelDari(b.kelompok)) : 'dl-rbn'}"`} value="${esc(b.material || '')}" placeholder="${jasa ? 'Uraian jasa, mis. Upah pasang bata' : 'Cari barang Zahir'}"${used ? ' disabled' : ''}></td>
+      <td><input data-f="${jasa ? 'accountCode' : 'itemCode'}" list="${jasa ? 'dl-rak' : kel ? dlKelK(kel) : 'dl-rbk'}" value="${esc(jasa ? b.accountCode || '' : b.itemCode || '')}" placeholder="${jasa ? 'Kode akun' : b.type === 'Jasa' ? 'Kode produk jasa' : 'Kode barang'}"${used ? ' disabled' : ''}>${jasa && b.accountName ? `<span class="sub">${esc(b.accountName)}</span>` : ''}</td>
+      <td><input data-f="material" class="w" ${jasa ? '' : `list="${kel ? dlKel(kel) : 'dl-rbn'}"`} value="${esc(b.material || '')}" placeholder="${jasa ? 'Uraian jasa, mis. Upah pasang bata' : b.type === 'Jasa' ? `Cari produk ${kel.nama}` : 'Cari barang Zahir'}"${used ? ' disabled' : ''}></td>
       <td><input data-f="wbs" value="${esc(b.wbs || '')}" placeholder="mis. B.01"></td>
       <td class="num"><input data-f="budgetQty" type="number" step="any" min="0" value="${esc(b.budgetQty ?? '')}"></td>
       <td><input data-f="unit" class="s" list="dl-rsat" value="${esc(b.unit || '')}"></td>
@@ -1951,9 +1968,9 @@ async function pgRab(kode) {
     $('#rIndukInfo').textContent = !pk ? 'Pilih proyek dulu.' : ops.length ? 'Kosongkan bila RAB utama.' : 'Tidak ada RAB lain untuk dipilih.'; };
   isiInduk();
   const cocok = (b, f, tr) => {
-    if (b.type === 'Jasa') { if (f === 'accountCode') { const a = akun.find(x => x.v.toLowerCase() === String(b.accountCode).toLowerCase()); b.accountName = a?.nama || ''; b.zahirAccountId = a?.zid || ''; if (a && !b.material) b.material = a.nama; } }
+    if (b.type === 'Jasa' && !kelDari(b.kelompok)) { if (f === 'accountCode') { const a = akun.find(x => x.v.toLowerCase() === String(b.accountCode).toLowerCase()); b.accountName = a?.nama || ''; b.zahirAccountId = a?.zid || ''; if (a && !b.material) b.material = a.nama; } }
     else { const o = f === 'itemCode' ? brg.find(x => x.kode && x.kode.toLowerCase() === String(b.itemCode).toLowerCase()) : f === 'material' ? brg.find(x => x.v.toLowerCase() === String(b.material).toLowerCase()) : null;
-      if (o) { if (f === 'itemCode') b.material = o.v; else if (o.kode) b.itemCode = o.kode; if (!b.unit) b.unit = o.unit || ''; if (!N(b.unitPrice) && o.harga) b.unitPrice = o.harga; b.zahirProductId = o.zid || '';
+      if (o) { if (f === 'itemCode') b.material = o.v; else if (o.kode) b.itemCode = o.kode; if (!b.unit || (b.type === 'Jasa' && b.unit === SAT_JASA())) b.unit = o.unit || b.unit || ''; if (!N(b.unitPrice) && o.harga) b.unitPrice = o.harga; b.zahirProductId = o.zid || '';
         const kk = kelDari(katBrg.get(o.v.toLowerCase())); if (kk && !b.kelompok) { b.kelompok = kk.nama; const sl = tr?.querySelector('[data-f=type]'); if (sl) { sl.querySelector('option[value^="__"]')?.remove(); sl.value = kk.nama; } } } }
     if (tr) for (const k of ['itemCode', 'accountCode', 'material', 'unit', 'unitPrice']) { const el = tr.querySelector(`[data-f=${k}]`); if (el && el !== document.activeElement) el.value = b[k] ?? ''; }
   };
@@ -1990,7 +2007,7 @@ async function pgRab(kode) {
     const tr = e.target.closest('tr[data-i]'); if (tr && e.target.dataset.f === 'type') { const b = RAB.baris[+tr.dataset.i], v = e.target.value, lama = b.type;
       if (v.startsWith('__')) { b.type = v.slice(2); b.kelompok = ''; } else if (KEL.length) { const k = kelDari(v); b.kelompok = k ? k.nama : ''; b.type = k && !k.data.stok ? 'Jasa' : 'Barang'; } else { b.type = v; b.kelompok = ''; }
       if (b.type !== lama) { b.itemCode = b.accountCode = b.accountName = ''; b.zahirProductId = b.zahirAccountId = ''; if (b.type === 'Jasa') b.unit = SAT_JASA(); }
-      else if (b.type === 'Barang' && b.material && b.kelompok && (katBrg.get(String(b.material).toLowerCase()) || '').toLowerCase() !== b.kelompok.toLowerCase()) { b.material = b.itemCode = ''; b.zahirProductId = ''; }   // barang lama bukan anggota kelompok baru
+      else if (b.material && kelDari(b.kelompok) && (katBrg.get(String(b.material).toLowerCase()) || '').toLowerCase() !== b.kelompok.toLowerCase()) { b.material = b.itemCode = ''; b.zahirProductId = ''; }   // produk lama bukan anggota kelompok baru
       gambar(); } if (tr && e.target.dataset.f === 'accountCode') gambar();
   };
   pg.onclick = async e => {
@@ -2215,6 +2232,7 @@ function aliranXhr(url, body, headers, onPesan, onUnggah) {
   return new Promise((ok, no) => {
     const x = new XMLHttpRequest(); let dibaca = 0, akhir = null;
     x.open('POST', url); for (const [k, v] of Object.entries(headers || {})) x.setRequestHeader(k, v);
+    const z = zs.get(); if (z) { x.setRequestHeader('x-zahir-server', z.server); x.setRequestHeader('x-zahir-token', z.token); if (z.client) x.setRequestHeader('x-zahir-client', z.client); }   // sesi Zahir, seperti api()
     const olah = () => { const t = x.responseText; let i; while ((i = t.indexOf('\n', dibaca)) >= 0) { const baris = t.slice(dibaca, i).trim(); dibaca = i + 1; if (!baris) continue; try { const o = JSON.parse(baris); akhir = o; onPesan(o); } catch {} } };
     if (onUnggah && x.upload) x.upload.onprogress = e => { if (e.lengthComputable) onUnggah(e.loaded / e.total); };
     x.onprogress = () => { if (x.status === 200) olah(); };
@@ -2223,7 +2241,7 @@ function aliranXhr(url, body, headers, onPesan, onUnggah) {
     x.send(body);
   });
 }
-const IMPR_LANGKAH = { cek: [['unggah', 'Mengunggah file'], ['baca', 'Membaca isi file'], ['cocok', 'Mencocokkan barang & akun Zahir'], ['cek', 'Memeriksa proyek & budget']], simpan: [['simpan', 'Menyimpan dokumen RAB'], ['selesai', 'Merapikan daftar RAB']] };
+const IMPR_LANGKAH = { pcek: [['unggah', 'Mengunggah file'], ['baca', 'Membaca isi file'], ['cek', 'Memeriksa pelanggan, status & induk']], psimpan: [['simpan', 'Menyimpan proyek'], ['selesai', 'Merapikan daftar proyek']], cek: [['unggah', 'Mengunggah file'], ['baca', 'Membaca isi file'], ['cocok', 'Mencocokkan barang & akun Zahir'], ['cek', 'Memeriksa proyek & budget']], simpan: [['simpan', 'Menyimpan dokumen RAB'], ['selesai', 'Merapikan daftar RAB']] };
 function imprLoader(jenis, judul) {
   return `<div class="imp-load" role="status" aria-live="polite">
     <div class="imp-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="52"/><circle class="val" id="ipArc" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><div class="pct"><b id="ipPct">0%</b><span>${esc(judul)}</span></div></div>
@@ -2313,6 +2331,86 @@ async function imprSimpan() {
     toast(`${okL.length} dokumen RAB diimpor${galL.length ? `, ${galL.length} gagal` : ''}.`, galL.length ? 'warn' : 'sukses');
     await segarkan();
   } catch (e) { toast(e.message, 'galat'); imprPratinjau(); }
+}
+
+
+/* ---------- impor proyek dari Excel/CSV ---------- */
+// alur sama dengan impor RAB: pilih file → periksa per baris (NDJSON) → pratinjau & pilih → simpan per proyek (opsional kirim ke Zahir) → ringkasan.
+const IPJ = { rows: [], peringatan: [], keZahir: false };
+function ipjPilih(pesan) {
+  bukaDlg('Impor proyek dari Excel', `<div class="imp-drop" id="ipDrop" tabindex="0" role="button" aria-label="Pilih file Excel atau CSV proyek">
+      <div class="imp-ic">${ik('unduh')}</div><b>Tarik file Excel / CSV ke sini</b><span>atau klik untuk memilih file (.xlsx, .csv) — maks. 500 proyek</span>
+      <input type="file" id="ipFile" accept=".xlsx,.csv,.txt,text/csv" hidden></div>
+    <div class="imp-help"><div><b>Satu baris = satu proyek.</b> Wajib: Nama Proyek, Pelanggan, Tanggal Mulai, Status. Pelanggan, manajer dan status dicocokkan ke master Zahir; proyek induk di file disimpan lebih dulu sehingga sub-proyek bisa menunjuk kodenya. Kode yang sudah ada di CMS tidak diimpor ulang.</div>
+      <div class="imp-dl"><a class="btn" href="/api/project/impor/template" download>${ik('unduh')}Template + daftar pelanggan & status</a></div></div>
+    <p class="err" id="ipErr">${esc(pesan || '')}</p>`, `<button class="btn ghost" type="button" data-close>Batal</button>`, true);
+  const drop = $('#ipDrop'), inp = $('#ipFile');
+  drop.onclick = () => inp.click(); drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inp.click(); } };
+  inp.onchange = () => inp.files[0] && ipjCek(inp.files[0]);
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) ipjCek(f); };
+}
+async function ipjCek(f) {
+  if (!/\.(xlsx|csv|txt)$/i.test(f.name)) return ipjPilih('Format file belum didukung. Pakai .xlsx atau .csv (file .xls lama: simpan ulang sebagai .xlsx).');
+  if (f.size > 20 * 1024 * 1024) return ipjPilih('File lebih dari 20 MB.');
+  IMPR.nama = f.name; bukaDlg('Impor proyek dari Excel', imprLoader('pcek', 'Memeriksa file'), '', true); imprMaju(2, f.name, 'unggah');
+  try {
+    let n = 1; const akhir = await aliranXhr('/api/project/impor/cek', f, { 'Content-Type': 'application/octet-stream', 'x-nama-file': encodeURIComponent(f.name) }, o => {
+      if (o.tahap === 'baca') { n = Math.max(1, o.n); imprMaju(20, `${o.n} proyek ditemukan`, 'cek'); }
+      else if (o.tahap === 'cek') imprMaju(20 + (o.i / n) * 78, `${o.label} (${o.i + 1} dari ${n})`, 'cek', `${o.i + 1}/${n}`);
+      else if (o.tahap === 'selesai') imprMaju(100, 'Selesai diperiksa', 'cek', `${n}/${n}`);
+    }, p => imprMaju(p * 15, `Mengunggah ${f.name}`, 'unggah', Math.round(p * 100) + '%'));
+    if (!akhir || akhir.tahap !== 'selesai') throw new Error(akhir?.error || 'Pemeriksaan tidak selesai. Coba lagi.');
+    IPJ.rows = akhir.rows.map((r, i) => ({ ...r, _i: i, _pilih: r.status === 'siap' })); IPJ.peringatan = akhir.peringatan || [];
+    setTimeout(ipjPratinjau, 300);
+  } catch (e) { ipjPilih(e.message); }
+}
+function ipjPratinjau() {
+  const R = IPJ.rows, siap = R.filter(r => r.status === 'siap'), galat = R.filter(r => r.status !== 'siap'), bisaZ = boleh('project', 'proses') && S.boot?.zahir;
+  const isi = () => `
+    <div class="imp-sum"><div class="ok"><b>${siap.length}</b><span>proyek siap</span></div><div class="${galat.length ? 'bad' : ''}"><b>${galat.length}</b><span>tidak bisa disimpan</span></div><div><b>${siap.filter(r => r.data.isParent).length}</b><span>proyek induk</span></div><div><b>${esc(rpPendek(siap.reduce((s, r) => s + N(r.data.contractValue), 0)))}</b><span>nilai kontrak</span></div></div>
+    <div class="tbl-wrap imp-tbl"><table class="tbl"><thead><tr><th><input type="checkbox" id="ipAll" aria-label="Pilih semua proyek siap"${siap.length && siap.every(r => r._pilih) ? ' checked' : ''}></th><th>Baris</th><th>Kode</th><th>Nama proyek</th><th>Pelanggan</th><th>Mulai</th><th>Status</th><th class="num">Nilai kontrak</th><th class="num">Estimasi biaya</th><th>Hasil cek</th></tr></thead><tbody>
+    ${R.map(r => { const d = r.data; return `<tr class="${r.status !== 'siap' ? 'x' : ''}"><td><input type="checkbox" data-ip="${r._i}"${r._pilih ? ' checked' : ''}${r.status !== 'siap' ? ' disabled' : ''} aria-label="Pilih ${esc(d.projectCode || d.projectName)}"></td>
+      <td class="muted">${r.baris}</td><td>${d.projectCode ? `<b>${esc(d.projectCode)}</b>` : '<span class="muted">(otomatis)</span>'}</td>
+      <td>${d.parentCode ? `<span class="muted small">${esc(d.parentCode)} ›</span> ` : ''}${esc(d.projectName)}${d.isParent ? ' <span class="imp-badge g">Induk</span>' : ''}</td><td>${esc(d.customer)}</td><td>${esc(d.startDate ? tgl(d.startDate) : '')}</td><td>${esc(d.status)}</td>
+      <td class="num">${esc(rp(d.contractValue))}</td><td class="num">${esc(rp(d.budget))}</td>
+      <td>${r.status === 'siap' ? `<span class="imp-badge ${r.peringatan.length ? 'w' : 'g'}">${r.peringatan.length ? 'Siap · catatan' : 'Siap'}</span>${r.peringatan.length ? `<div class="imp-why">${esc(r.peringatan.join(' '))}</div>` : ''}` : `<span class="imp-badge r">Tidak bisa disimpan</span><div class="imp-why">${esc(r.pesan)}</div>`}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    ${IPJ.peringatan.length ? `<details class="imp-gen"><summary>${IPJ.peringatan.length} catatan saat membaca file</summary><ul class="imp-notes">${IPJ.peringatan.map(p => `<li>${esc(p)}</li>`).join('')}</ul></details>` : ''}
+    ${bisaZ ? `<label class="chk" style="margin-top:12px"><input type="checkbox" id="ipZ"${IPJ.keZahir ? ' checked' : ''}><span>Kirim juga ke Zahir (proyek dibuat di Zahir setelah tersimpan di CMS)</span></label>` : ''}
+    <p class="muted small" style="margin:10px 0 0">${esc(IMPR.nama)} · Proyek yang tidak bisa disimpan: perbaiki di file lalu impor ulang.</p><p class="err" id="ipErr"></p>`;
+  const kaki = () => { const n = R.filter(r => r._pilih).length; return `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn" type="button" id="ipLain">Pilih file lain</button><button class="btn primary" type="button" id="ipOk"${n ? '' : ' disabled'}>Simpan ${n} proyek</button>`; };
+  bukaDlg('Pratinjau impor proyek', isi(), kaki(), true);
+  const segar = () => { const y = $('#dlgBody').scrollTop; $('#dlgBody').innerHTML = isi(); $('#dlgFoot').innerHTML = kaki(); $('#dlgBody').scrollTop = y; ikat(); };
+  const ikat = () => { $('#ipLain').onclick = () => ipjPilih(); $('#ipOk').onclick = ipjSimpan; };
+  $('#dlgBody').onchange = e => { const t = e.target; if (t.id === 'ipZ') IPJ.keZahir = t.checked; else if (t.id === 'ipAll') { for (const r of R) if (r.status === 'siap') r._pilih = t.checked; segar(); } else if (t.dataset.ip != null) { R[+t.dataset.ip]._pilih = t.checked; segar(); } };
+  $('#dlgBody').onclick = null; ikat();
+}
+async function ipjSimpan() {
+  const pilih = IPJ.rows.filter(r => r._pilih); if (!pilih.length) return;
+  const keZ = IPJ.keZahir && boleh('project', 'proses') && S.boot?.zahir;
+  if (keZ) { try { await denganZahir(() => api('/api/project/impor/zahir', { body: {} })); } catch (e) { const er = $('#ipErr'); if (er) er.textContent = e.message; return; } }
+  bukaDlg('Impor proyek dari Excel', imprLoader('psimpan', 'Menyimpan') + `<ul class="imp-live" id="ipLive">${pilih.map((r, i) => `<li data-li="${i}"><i></i><span>${esc(r.data.projectCode || r.data.projectName)}</span><em>Menunggu</em></li>`).join('')}</ul>`, '', true);
+  $('#dlgBody').onchange = null; $('#dlgBody').onclick = null; imprMaju(3, `${pilih.length} proyek`, 'simpan');
+  const n = pilih.length, li = i => document.querySelector(`[data-li="${i}"]`); let k = 0;
+  try {
+    const akhir = await aliranXhr('/api/project/impor/simpan', JSON.stringify({ keZahir: !!keZ, rows: pilih.map(r => r.data) }), { 'Content-Type': 'application/json' }, o => {
+      if (o.tahap === 'simpan') { imprMaju(3 + (k / n) * 92, `${o.label} (${k + 1} dari ${n})`, 'simpan', `${k + 1}/${n}`); const l = li(o.i); if (l) { l.className = 'on'; l.querySelector('em').textContent = keZ ? 'Menyimpan & mengirim…' : 'Menyimpan…'; l.scrollIntoView({ block: 'nearest' }); } }
+      else if (o.tahap === 'hasil') { k++; const l = li(o.i); if (l) { l.className = o.ok ? (o.zahirGagal ? 'warn done' : 'done') : 'bad'; l.querySelector('em').textContent = o.ok ? o.kode + (o.zahir ? ' · ' + o.zahir : '') + (o.zahirGagal ? ' · Zahir gagal: ' + o.zahirGagal : '') : o.pesan; } imprMaju(3 + (k / n) * 92); }
+      else if (o.tahap === 'selesai') imprMaju(100, 'Selesai', 'selesai');
+    });
+    if (!akhir || akhir.tahap !== 'selesai') throw new Error('Penyimpanan terputus. Periksa daftar proyek sebelum mengimpor ulang.');
+    await new Promise(r => setTimeout(r, 300));
+    const okL = akhir.hasil.filter(h => h.ok), galL = akhir.hasil.filter(h => !h.ok), zG = okL.filter(h => h.zahirGagal);
+    bukaDlg('Impor proyek selesai', `<div class="imp-done"><div class="imp-check ${galL.length && !okL.length ? 'bad' : ''}">${galL.length && !okL.length ? '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'}</div>
+      <h3>${okL.length} proyek tersimpan${galL.length ? `, ${galL.length} gagal` : ''}</h3><p class="muted">${esc(IMPR.nama)}${keZ ? ` · ${okL.length - zG.length} terkirim ke Zahir` : ''}</p></div>
+      ${okL.length ? `<div class="imp-codes">${okL.map(h => `<span class="chip">${esc(h.kode)}</span>`).join('')}</div>` : ''}
+      ${zG.length ? `<ul class="imp-notes">${zG.map(h => `<li><b>${esc(h.kode)}</b>: tersimpan di CMS, gagal dikirim ke Zahir — ${esc(h.zahirGagal)}. Kirim ulang dari daftar proyek.</li>`).join('')}</ul>` : ''}
+      ${galL.length ? `<ul class="imp-notes bad">${galL.map(h => `<li><b>${esc(h.label)}</b>: ${esc(h.pesan)}</li>`).join('')}</ul>` : ''}`,
+    `<button class="btn primary" type="button" data-close>Tutup</button>`);
+    toast(`${okL.length} proyek diimpor${galL.length ? `, ${galL.length} gagal` : ''}.`, galL.length || zG.length ? 'warn' : 'sukses');
+    await segarkan();
+  } catch (e) { toast(e.message, 'galat'); ipjPratinjau(); }
 }
 
 
