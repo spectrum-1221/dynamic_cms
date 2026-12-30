@@ -890,3 +890,8 @@ table .dd-cari{right:2px;width:24px;height:24px}
 .cari-kosong{text-align:center;color:var(--muted);padding:28px 12px!important}
 .cari-dlg .dlg-f{margin-top:12px;align-items:center}.cari-tip{margin-right:auto}
 @media (max-width:640px){.cari-tip{display:none}}
+/* kaca pembesar pada pilihan (select) */
+.dd-sel-cari .dd-btn{padding-right:36px}
+.dd-sel-cari>.dd-cari{right:6px}
+.dd-wrap:has(select:disabled)>.dd-cari{display:none}
+.dd-wrap.dd-sel-cari:has(select:disabled) .dd-btn{padding-right:10px}

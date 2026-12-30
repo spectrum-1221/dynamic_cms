@@ -115,7 +115,24 @@ function jadikanSelect(sel) {
     bukaDD(b, items, sel.value, v => { if (v === sel.value) return; VS.set.call(sel, v); upd(); sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); });
   });
   b.addEventListener('keydown', e => { if (DD.anchor === b && kunciDD(e)) return; if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key) && DD.anchor !== b) { e.preventDefault(); b.click(); } });
+  if (perluCariSel(sel)) {   // kaca pembesar untuk pilihan proyek, RAB, gudang, dll.
+    w.classList.add('dd-sel-cari'); const c = document.createElement('button'); c.type = 'button'; c.className = 'dd-cari'; c.tabIndex = -1; c.title = 'Cari (F2)'; c.setAttribute('aria-label', 'Cari ' + judulCari(sel));
+    c.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>'; w.appendChild(c);
+    const cari = () => { if (sel.disabled) return; tutupDD();
+      const items = [...sel.options].filter(o => o.value !== '').map(o => { const tx = o.text, k = tx.indexOf(' — '); return k > 0 ? { v: o.value, t: tx.slice(0, k), l: tx.slice(k + 3) } : { v: o.value, t: tx, l: '' }; });
+      bukaCari(sel, items, { kini: sel.value, fokus: b, pakai: v => { if (v === sel.value) return; VS.set.call(sel, v); upd(); sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); } }); };
+    c.addEventListener('pointerdown', e => e.preventDefault()); c.addEventListener('click', cari);
+    b.addEventListener('keydown', e => { if (e.key === 'F2') { e.preventDefault(); cari(); } });
+  }
   upd();
+}
+// select yang diberi kaca pembesar: pilihan master (proyek, RAB, gudang, tender, PR, kelompok, satuan, …) atau yang pilihannya banyak; tidak untuk select kecil di dalam baris tabel
+const ID_CARI = /^(cP|dP|fp|fg|flP|jjProyek|kvP|tPR|tProj|rProj|tRab|gRab|rInduk|pjParent|pjTender|kgSalin|pdKel|pdSat|pdSatL|rvPilih)$/;
+function perluCariSel(sel) {
+  if ('nocari' in sel.dataset || sel.closest('td')) return false;
+  if (ID_CARI.test(sel.id || '')) return true;
+  const teks = [sel.name, sel.getAttribute('aria-label'), sel.closest('label,.f')?.querySelector(':scope > span')?.textContent].filter(Boolean).join(' ');
+  return /proyek|project|\brab\b|gudang|warehouse|tender|pemasok|vendor|pelanggan|customer|karyawan|akun|kelompok|barang|produk|subkon|\bspk\b|\bpo\b|\bpr\b/i.test(teks) || sel.options.length > 10;
 }
 function jadikanAuto(inp) {
   if (inp.dataset.dl) return; const id = inp.getAttribute('list'); if (!id) return;
@@ -133,19 +150,21 @@ function jadikanAuto(inp) {
     w.classList.add('dd-ada-cari'); const b = document.createElement('button'); b.type = 'button'; b.className = 'dd-cari'; b.tabIndex = -1;
     b.title = 'Cari (F2)'; b.setAttribute('aria-label', 'Cari ' + judulCari(inp)); b.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>';
     b.addEventListener('pointerdown', e => e.preventDefault());
-    b.addEventListener('click', () => { if (!inp.disabled && !inp.readOnly) { tutupDD(); bukaCari(inp, daftar()); } });
-    inp.addEventListener('keydown', e => { if (e.key === 'F2' && !inp.disabled && !inp.readOnly) { e.preventDefault(); tutupDD(); bukaCari(inp, daftar()); } });
+    const cari = () => { if (inp.disabled || inp.readOnly) return; tutupDD(); bukaCari(inp, daftar(), { kini: String(VAL.get.call(inp) || ''), bebas: true,
+      pakai: v => { VAL.set.call(inp, v); inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(tutupDD, 0); } }); };
+    b.addEventListener('click', cari); inp.addEventListener('keydown', e => { if (e.key === 'F2') { e.preventDefault(); cari(); } });
     w.appendChild(b);
   }
 }
 // judul jendela pencarian: label isian, judul kolom tabel, atau placeholder
 function judulCari(inp) {
+  const aria = inp.tagName === 'SELECT' && inp.getAttribute('aria-label'); if (aria) return aria.replace(/^(Pilih|Filter)\s+/i, '');
   const lbl = inp.closest('label,.f')?.querySelector(':scope > span')?.textContent; if (lbl) return lbl.replace('*', '').trim();
   const td = inp.closest('td'), th = td && td.closest('table')?.tHead?.rows[0]?.cells[td.cellIndex]?.textContent; if (th && th.trim()) return th.trim();
   return (inp.placeholder || 'pilihan').replace(/^(Cari|Ketik atau pilih|Pilih)\s+/i, '');
 }
 /* ---------- jendela pencarian (kaca pembesar) untuk isian berdaftar ---------- */
-const CARI = { el: null, inp: null, items: [], lihat: [], aktif: 0 };
+const CARI = { el: null, inp: null, items: [], lihat: [], aktif: 0, opt: {} };
 function cariEl() {
   if (CARI.el) return CARI.el;
   const d = document.createElement('dialog'); d.className = 'dlg cari-dlg'; d.innerHTML = `<div class="dlg-h"><h3 class="cari-j">Cari</h3><button class="icon-btn" type="button" data-tutup aria-label="Tutup"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
@@ -166,23 +185,23 @@ function cariEl() {
 }
 function isiCari() {
   const d = CARI.el, kata = d.querySelector('.cari-q input').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const daftar = CARI.items.filter(x => { const t = (x.v + ' ' + x.l).toLowerCase(); return kata.every(k => t.includes(k)); }); CARI.lihat = daftar;
+  const daftar = CARI.items.filter(x => { const t = ((x.t || x.v) + ' ' + x.v + ' ' + x.l).toLowerCase(); return kata.every(k => t.includes(k)); }); CARI.lihat = daftar;
   const MAKS = 300; if (CARI.aktif >= daftar.length) CARI.aktif = 0;
-  const kini = String(VAL.get.call(CARI.inp) || '');
+  const kini = CARI.opt.kini ?? '';
   d.querySelector('.cari-n').textContent = !CARI.items.length ? '' : daftar.length > MAKS ? `${angka(MAKS)} dari ${angka(daftar.length)} — persempit kata pencarian` : `${angka(daftar.length)} dari ${angka(CARI.items.length)}`;
-  d.querySelector('tbody').innerHTML = daftar.length ? daftar.slice(0, MAKS).map((x, i) => `<tr data-i="${i}" class="${i === CARI.aktif ? 'on' : ''}${x.v === kini ? ' pilih' : ''}" aria-selected="${i === CARI.aktif}"><td><b>${esc(x.v)}</b></td><td>${esc(x.l && x.l !== x.v ? x.l : '')}</td></tr>`).join('')
+  d.querySelector('tbody').innerHTML = daftar.length ? daftar.slice(0, MAKS).map((x, i) => `<tr data-i="${i}" class="${i === CARI.aktif ? 'on' : ''}${x.v === kini ? ' pilih' : ''}" aria-selected="${i === CARI.aktif}"><td><b>${esc(x.t || x.v)}</b></td><td>${esc(x.l && x.l !== (x.t || x.v) ? x.l : '')}</td></tr>`).join('')
     : `<tr><td colspan="2" class="cari-kosong">${CARI.items.length ? 'Tidak ada yang cocok. Coba kata lain atau lebih pendek.' : 'Belum ada pilihan untuk kolom ini.'}</td></tr>`;
   d.querySelector('[data-pakai]').disabled = !daftar.length;
   d.querySelector('tbody tr.on')?.scrollIntoView({ block: 'nearest' });
 }
 function sorotCari(i, jepit = false) { const n = Math.min(CARI.lihat.length, 300); if (!n) return; CARI.aktif = jepit ? Math.max(0, Math.min(n - 1, i)) : (i + n) % n;
   for (const tr of CARI.el.querySelectorAll('tbody tr[data-i]')) { const on = +tr.dataset.i === CARI.aktif; tr.classList.toggle('on', on); tr.setAttribute('aria-selected', String(on)); if (on) tr.scrollIntoView({ block: 'nearest' }); } }
-function pakaiCari(i) { const x = CARI.lihat[i], inp = CARI.inp; if (!x || !inp) return; CARI.el.close();
-  VAL.set.call(inp, x.v); inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(tutupDD, 0); }
-function bukaCari(inp, items) {
-  const d = cariEl(); CARI.inp = inp; CARI.items = items; const kini = String(VAL.get.call(inp) || '');
+function pakaiCari(i) { const x = CARI.lihat[i], f = CARI.opt.pakai; if (!x || !CARI.inp) return; CARI.el.close(); if (f) f(x.v); }
+// buka jendela pencarian; opt: { kini: nilai sekarang, pakai(v): saat dipilih, fokus: elemen yang difokuskan kembali, bebas: teks ketikan boleh jadi kata cari }
+function bukaCari(inp, items, opt = {}) {
+  const d = cariEl(); CARI.inp = opt.fokus || inp; CARI.items = items; CARI.opt = opt; const kini = opt.kini ?? '';
   d.querySelector('.cari-j').textContent = 'Cari ' + judulCari(inp).toLowerCase();
-  const q = d.querySelector('.cari-q input'); q.value = kini && !items.some(x => x.v === kini) ? kini : '';   // teks yang sudah diketik (belum cocok) langsung jadi kata pencarian
+  const q = d.querySelector('.cari-q input'); q.value = opt.bebas && kini && !items.some(x => x.v === kini) ? kini : '';   // teks yang sudah diketik (belum cocok) langsung jadi kata pencarian
   CARI.aktif = 0; isiCari(); const j = CARI.lihat.findIndex(x => x.v === kini); if (j > 0) sorotCari(j, true);
   if (!d.open) d.showModal(); q.focus();
 }

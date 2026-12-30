@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.6.1
+# Dynamic CMS — Contractor Management System v1.6.2
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -57,7 +57,7 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Reports & Analytics**: alur seperti menu Laporan Zahir: kartu kategori (Proyek & Tender, Anggaran, Pengadaan & Stok, Keuangan Proyek) → daftar laporan dengan bintang favorit → dialog filter (periode: hari ini/minggu ini/bulan ini/bulan lalu/3 bulan/tahun ini/tanggal pilihan, proyek, status) → dokumen laporan (keterangan filter, kartu ringkasan, grafik yang bisa dilipat, tabel berheader biru yang bisa diurutkan, total, halaman) dengan tombol muat ulang, filter, unduh CSV, cetak.
   - Filter **Proyek** tampil berhirarki (induk → sub-proyek) dengan centang **Sertakan sub-proyek**: memilih proyek induk ikut menampilkan seluruh sub-proyek di bawahnya.
   - Kolom nilai **Sisa budget** (Rp) di Material Budget vs Actual (juga *Nilai terpakai*), RAB Detail, Lacak Persediaan, Project Cost Summary, dan Project Profitability (dengan *Estimasi biaya (budget)*).
-- **Kaca pembesar** di setiap kolom isian berdaftar (kode/nama barang, akun, pemasok, gudang, dll.) pada RAB, PR, PO, dan transaksi lain: membuka jendela pencarian berisi seluruh daftar (cari beberapa kata sekaligus, ↑ ↓ lalu Enter). Pintasan **F2** di kolom tersebut. Dropdown saat mengetik tetap ada.
+- **Kaca pembesar** di setiap kolom isian berdaftar (kode/nama barang, akun, pemasok, gudang, dll.) pada RAB, PR, PO, dan transaksi lain: membuka jendela pencarian berisi seluruh daftar (cari beberapa kata sekaligus, ↑ ↓ lalu Enter). Pintasan **F2** di kolom tersebut. Dropdown saat mengetik tetap ada. Pilihan seperti **Proyek**, RAB, RAB induk, Gudang, Tender, PR, kelompok, satuan (dan pilihan lain yang isinya lebih dari 10) juga punya kaca pembesar.
 - **Integrasi Zahir**: hubungkan/putuskan perusahaan, sinkron master, dan riwayat aktivitas (siapa mengubah apa, kiriman ke Zahir yang gagal).
 - **Pengaturan**: profil, ambang warning/critical, kontrol budget ketat, gudang bawaan PO, **penomoran dokumen** (pola nomor PR & PO dengan token `{YYYY}` `{YY}` `{MM}` `{DD}` `{####}`; form PR/PO langsung terisi nomor berikutnya dan tetap bisa diketik manual; bila tidak diubah, nomor dibuat ulang saat simpan supaya tidak bentrok antar pengguna), ganti password, alamat akses dari komputer lain.
 
