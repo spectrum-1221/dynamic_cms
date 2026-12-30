@@ -311,3 +311,40 @@ describe('fitur baru — perhitungan murni', () => {
     } finally { console.error = err; }
   });
 });
+
+describe('lisensi.js — tanda tangan Ed25519, perangkat & masa berlaku', () => {
+  const crypto = require('crypto');
+  const LIS = require('../lisensi');
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+
+  it('memverifikasi lisensi sah dengan device cocok atau wildcard, dan toleran terhadap spasi/baris baru', () => {
+    const dev = 'DCMS-1234-ABCD-5678';
+    const kode = LIS.sign({ klien: 'PT Karya', paket: 'Pro', device: dev, berlaku: '2027-12-31', maxRuang: 3, maxUser: 15 }, privateKey);
+    const wrapped = kode.slice(0, 20) + '\n  ' + kode.slice(20);
+    const ok = LIS.verify(wrapped, publicKey, dev, new Date('2026-12-30T05:00:00Z'));
+    assert.equal(ok.valid, true);
+    assert.equal(ok.payload.klien, 'PT Karya');
+    assert.equal(ok.payload.maxRuang, 3);
+    assert.equal(ok.payload.maxUser, 15);
+    const wild = LIS.sign({ klien: 'PT Multi', device: '*' }, privateKey);
+    assert.equal(LIS.verify(wild, publicKey, 'DCMS-9999-0000-1111').valid, true);
+  });
+
+  it('menolak lisensi kadaluarsa, device tidak cocok, dan payload yang dimodifikasi', () => {
+    const dev = 'DCMS-1234-ABCD-5678';
+    const exp = LIS.sign({ klien: 'PT Lama', device: dev, berlaku: '2026-01-01' }, privateKey);
+    const rExp = LIS.verify(exp, publicKey, dev, new Date('2026-12-30T05:00:00Z'));
+    assert.equal(rExp.valid, false);
+    assert.equal(rExp.expired, true);
+
+    const locked = LIS.sign({ klien: 'PT Lain', device: 'DCMS-AAAA-BBBB-CCCC' }, privateKey);
+    const rDev = LIS.verify(locked, publicKey, dev);
+    assert.equal(rDev.valid, false);
+    assert.match(rDev.alasan, /perangkat/);
+
+    const parts = locked.split('.');
+    const forgedPayload = Buffer.from(JSON.stringify({ v: 1, klien: 'Hacker', device: '*' })).toString('base64url');
+    const rTamper = LIS.verify(`${parts[0]}.${forgedPayload}.${parts[2]}`, publicKey, dev);
+    assert.equal(rTamper.valid, false);
+  });
+});

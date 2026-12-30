@@ -29,11 +29,14 @@ async function siapkan() {
   const mock = spawn(process.execPath, [path.join(__dirname, 'mock-zahir.js')], { env: { ...process.env, MOCK_PORT: String(mockPort) }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ok, no) => { mock.stdout.once('data', ok); mock.once('exit', c => no(new Error('mock Zahir berhenti: ' + c))); });
   process.env.PORT = String(await portAcak()); process.env.HOST = '127.0.0.1'; process.env.DATA_ROOT = tmp; process.env.BACKUP_OTOMATIS = 'off';
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+  const LIS = require('../lisensi');
+  const signLisensi = (ov = {}) => LIS.sign({ klien: 'PT Uji', paket: 'Enterprise', device: '*', maxRuang: 0, maxUser: 0, ...ov }, privateKey);
   const server = require('../server');
-  const srv = await server.start();
+  const srv = await server.start({ licensePubKey: publicKey });
   const base = `http://127.0.0.1:${process.env.PORT}`, zahir = `http://127.0.0.1:${mockPort}`;
   const tutup = async () => { await new Promise(r => srv.close(r)); try { srv.closeAllConnections?.(); } catch {} mock.kill(); await require('../db').tutupSemua?.(); if (pg) await pg.stop(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} };
-  return { base, zahir, tmp, tutup };
+  return { base, zahir, tmp, tutup, signLisensi };
 }
 
 // klien HTTP sederhana dengan cookie sesi + header Zahir (seperti browser)

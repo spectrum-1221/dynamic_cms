@@ -13,6 +13,10 @@ const ambil = async (m, f) => (await A.api('/api/m/' + m)).find(f);
 describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
   before(async () => {
     E = await siapkan(); A = klien(E.base, E.zahir);
+    assert.strictEqual((await A.api('/api/auth/status')).lisensi.aktif, false);
+    await assert.rejects(A.daftar('pemilik', 'rahasia123', 'Pemilik Data'), e => e.status === 402 && e.j?.perluLisensi);
+    const act = await A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ klien: 'PT Uji Konstruksi', paket: 'Enterprise' }) } });
+    assert.strictEqual(act.lisensi.aktif, true);
     await A.daftar('pemilik', 'rahasia123', 'Pemilik Data');
     await A.api('/api/ruang', { body: { nama: 'PT Uji Konstruksi' } });
     await A.masukZahir();
@@ -288,6 +292,27 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     await A.api('/api/pengaturan', { method: 'PUT', body: { tingkat2: 0 } });
   });
 
+  it('registrasi pengguna mandiri menunggu verifikasi admin, lalu disetujui atau ditolak', async () => {
+    const C = klien(E.base, E.zahir);
+    const reg = await C.api('/api/auth/daftar', { body: { username: 'budi.reg', nama: 'Budi Santoso', email: 'budi@contoh.co.id', hp: '08123456789', jabatan: 'Purchasing', catatan: 'Tim proyek A', password_enc: await C.enc('rahasia123') } });
+    assert.strictEqual(reg.menunggu, true);
+    await assert.rejects(C.masuk('budi.reg'), e => e.status === 403 && /menunggu verifikasi/i.test(e.message));
+    const tim = await A.api('/api/tim');
+    const p = tim.pendaftar.find(x => x.username === 'budi.reg');
+    assert.ok(p && p.email === 'budi@contoh.co.id' && p.hp === '08123456789');
+    assert.ok((await A.api('/api/boot')).menungguDaftar >= 1);
+    await A.api('/api/tim/terima/' + p.id, { body: { approval: { role: 'Purchasing', modul: require('../public/rules').roleMod('Purchasing'), jenis: [] } } });
+    await C.masuk('budi.reg');
+    const rId = (await C.api('/api/ruang')).ruang.find(r => r.nama === 'PT Uji Konstruksi').id;
+    await C.api('/api/ruang/pilih', { body: { id: rId } });
+    assert.strictEqual((await C.api('/api/boot')).pengguna.hak.role, 'Purchasing');
+    const D = klien(E.base, E.zahir);
+    await D.api('/api/auth/daftar', { body: { username: 'tolak.reg', nama: 'User Ditolak', email: 'x@contoh.co.id', hp: '08123450000', password_enc: await D.enc('rahasia123') } });
+    const p2 = (await A.api('/api/tim')).pendaftar.find(x => x.username === 'tolak.reg');
+    await A.api('/api/tim/tolak/' + p2.id, { body: {} });
+    await assert.rejects(D.masuk('tolak.reg'), e => e.status === 403 && /ditolak/i.test(e.message));
+  });
+
   it('pajak per baris: RAB → PR → PO ke Zahir (line_items.taxes), harga sebelum pajak', async () => {
     const pj = await A.api('/api/zahir/master/pajak'); assert.deepStrictEqual(pj.map(x => [x.kode, x.data.rate, x.data.beli]).sort(), [['PPN', 11, true], ['PPNK', 11, false]]);
     await assert.rejects(A.api('/api/rabdoc', { body: { projectCode: PRJ, date: '2026-03-01', items: [{ type: 'Barang', material: 'Semen Portland 50kg', itemCode: 'SMN-PC50', budgetQty: 1, unit: 'Zak', unitPrice: 1, taxCode: 'PPN', taxRate: 150 }] } }), /tarif pajak 0–100%/);
@@ -352,5 +377,15 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.ok((await A.api('/api/m/project')).some(x => x.projectCode === PRJ), 'proyek ikut terpulihkan');
     await A.api('/api/ruang/pilih', { body: { id: asal } });
     await assert.rejects(A.api('/api/ruang/pulihkan', { raw: true, body: Buffer.from('bukan dump'), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': 'x' } }), /bukan cadangan/);
+  });
+
+  it('lisensi langganan menolak kode rusak/kedaluwarsa dan menegakkan kuota paket', async () => {
+    await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ berlaku: '2020-01-01' }) } }), e => e.status === 400 && /berakhir/i.test(e.message));
+    await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ device: 'DCMS-0000-0000-0000' }) } }), e => e.status === 400 && /perangkat/i.test(e.message));
+    const jmlRuang = (await A.api('/api/ruang')).ruang.length;
+    await A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ paket: 'Starter', maxRuang: jmlRuang, maxUser: 1 }) } });
+    await assert.rejects(A.api('/api/ruang', { body: { nama: 'PT Lebih Kuota' } }), e => e.status === 403 && /Kuota langganan/i.test(e.message));
+    await assert.rejects(A.api('/api/tim', { body: { username: 'baru.kuota', nama: 'User Lebih', password_enc: await A.enc('rahasia123') } }), e => e.status === 403 && /Kuota langganan/i.test(e.message));
+    await A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ paket: 'Enterprise', maxRuang: 0, maxUser: 0 }) } });
   });
 });

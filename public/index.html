@@ -11,6 +11,39 @@
 </head>
 <body>
 
+<!-- ============ AKTIVASI / REGISTRASI LISENSI ============ -->
+<section id="lisensi" class="login hide">
+  <div class="login-side">
+    <div class="login-brand"><img class="mk" src="mark.svg" alt=""><span class="bn"><b>dynamic</b><small>contractor management system</small></span></div>
+    <div class="lic-hero">
+      <div class="lic-badge"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+      <h3>Aktivasi Langganan Klien</h3>
+      <p>Setiap instalasi Dynamic CMS memerlukan kode lisensi resmi sesuai paket langganan perusahaan Anda.</p>
+      <ul class="lic-steps">
+        <li><b>1</b><span>Salin <b>ID Perangkat</b> di sebelah kanan</span></li>
+        <li><b>2</b><span>Kirim ID Perangkat &amp; nama perusahaan ke penyedia Dynamic CMS</span></li>
+        <li><b>3</b><span>Tempel <b>Kode Lisensi</b> (<code>DCMS1...</code>) untuk mengaktifkan aplikasi</span></li>
+      </ul>
+    </div>
+    <p class="login-ver">v<span id="licVer">—</span></p>
+  </div>
+  <div class="login-form">
+    <form id="fLic" class="login-card" autocomplete="off">
+      <h2 id="licJudul">Registrasi Aplikasi</h2>
+      <p class="login-sub" id="licSub">Masukkan kode lisensi langganan untuk mulai menggunakan Dynamic CMS.</p>
+      <div id="licAlert" class="hint warn hide"></div>
+      <div class="lic-dev-box">
+        <span class="lic-dev-lbl">ID Perangkat Anda</span>
+        <div class="lic-dev-row"><code id="licDev">—</code><button type="button" id="btnCopyDev" class="btn small">Salin ID</button></div>
+      </div>
+      <label class="lic-ta-lbl">Kode Lisensi Langganan <i>*</i><textarea id="licKode" rows="4" required placeholder="Tempel kode lisensi DCMS1.... di sini"></textarea></label>
+      <button id="btnLic" class="btn primary wide" type="submit">Aktifkan Lisensi</button>
+      <button id="btnLicBack" type="button" class="btn ghost wide hide" style="margin-top:8px">Kembali ke Aplikasi</button>
+      <p id="licErr" class="err" role="alert"></p>
+    </form>
+  </div>
+</section>
+
 <!-- ============ MASUK / DAFTAR (akun aplikasi) ============ -->
 <section id="login" class="login hide">
   <div class="login-side">
@@ -51,15 +84,38 @@
   </div>
   <div class="login-form">
     <form id="fAuth" class="login-card" autocomplete="on">
-      <h2 id="authJudul">Masuk</h2>
-      <p class="login-sub" id="authSub">Masuk dengan akun Dynamic CMS Anda.</p>
-      <label id="lNama" class="hide">Nama lengkap<input id="aNama" autocomplete="name" placeholder="Nama yang tampil di dokumen"></label>
-      <label>Username<input id="aUser" autocomplete="username" required placeholder="huruf kecil, angka, titik"></label>
-      <label>Password<input id="aPw" type="password" autocomplete="current-password" required></label>
-      <label id="lPw2" class="hide">Ulangi password<input id="aPw2" type="password" autocomplete="new-password"></label>
-      <button id="btnAuth" class="btn primary wide" type="submit">Masuk</button>
-      <p id="authErr" class="err" role="alert"></p>
-      <p class="swap" id="authSwap"></p>
+      <div id="authTabs" class="auth-tabs" role="tablist" aria-label="Mode masuk atau registrasi">
+        <button type="button" role="tab" data-authmode="masuk" class="on" aria-selected="true">Masuk</button>
+        <button type="button" role="tab" data-authmode="daftar" aria-selected="false">Registrasi</button>
+      </div>
+      <div id="authFormWrap">
+        <h2 id="authJudul">Masuk</h2>
+        <p class="login-sub" id="authSub">Masuk dengan akun Dynamic CMS Anda.</p>
+        <label id="lNama" class="hide">Nama lengkap <i>*</i><input id="aNama" autocomplete="name" placeholder="Nama lengkap Anda"></label>
+        <label>Username <i id="uReq" class="hide">*</i><input id="aUser" autocomplete="username" required placeholder="huruf kecil, angka, titik"></label>
+        <div id="regExtra" class="hide">
+          <div class="auth-grid">
+            <label>Email <i>*</i><input id="aEmail" type="email" autocomplete="email" placeholder="nama@perusahaan.co.id"></label>
+            <label>No. HP / WhatsApp <i>*</i><input id="aHp" type="tel" autocomplete="tel" placeholder="08xxxxxxxxxx"></label>
+          </div>
+          <label>Jabatan / Bagian<input id="aJabatan" autocomplete="organization-title" placeholder="mis. Purchasing, Site Manager, Finance"></label>
+          <label>Catatan untuk admin<input id="aCatDaftar" maxlength="200" placeholder="Opsional: nama proyek / tim Anda"></label>
+        </div>
+        <div class="auth-pw">
+          <label>Password<input id="aPw" type="password" autocomplete="current-password" required placeholder="Minimal 8 karakter"></label>
+          <label id="lPw2" class="hide">Ulangi password<input id="aPw2" type="password" autocomplete="new-password" placeholder="Ketik ulang password"></label>
+        </div>
+        <p id="regHint" class="hint hide">Setelah registrasi dikirim, admin / pemilik data CMS perlu menyetujui akun Anda dan mengatur hak aksesnya sebelum bisa masuk.</p>
+        <button id="btnAuth" class="btn primary wide" type="submit">Masuk</button>
+        <p id="authErr" class="err" role="alert"></p>
+        <p class="swap" id="authSwap"></p>
+      </div>
+      <div id="regDone" class="reg-done hide">
+        <div class="reg-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+        <h3>Registrasi Terkirim</h3>
+        <p id="regDoneTxt" class="login-sub"></p>
+        <button type="button" id="btnBackLogin" class="btn primary wide">Kembali ke Masuk</button>
+      </div>
       <div id="aksesBox" class="srv hide"></div>
     </form>
   </div>

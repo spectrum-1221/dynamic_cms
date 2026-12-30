@@ -183,7 +183,8 @@ async function api(url, opt = {}) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const e = new Error(j.error || 'HTTP ' + r.status); e.j = j; e.status = r.status;
-    if (j.login) { tampilkan('login'); } else if (j.pilihRuang) { muatPilih(j.error); }
+    if (j.perluLisensi) { if (!S.status) S.status = {}; S.status.lisensi = j.lisensi; tampilkan('lisensi'); }
+    else if (j.login) { tampilkan('login'); } else if (j.pilihRuang) { muatPilih(j.error); }
     if (j.zahirLogin) e.zahirLogin = true;
     throw e;
   }
@@ -240,30 +241,76 @@ MODUL.po = { title: 'Purchase Order', desc: 'PO dibuat dengan menarik nomor purc
 const JUDUL = Object.fromEntries(NAV.filter(x => x[0] !== 'sec'));
 const SEC_OF = (() => { let s = 'Ringkasan'; const m = {}; for (const [k, l] of NAV) { if (k === 'sec') s = l.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()); else m[k] = s; } return m; })();
 
-/* ---------- layar: masuk / pilih data / aplikasi ---------- */
-function tampilkan(layar) { for (const id of ['login', 'pilih', 'app']) $('#' + id).classList.toggle('hide', id !== layar); if (layar === 'login') siapkanLogin(); }
-let modeDaftar = false;
+/* ---------- layar: aktivasi / masuk / pilih data / aplikasi ---------- */
+function tampilkan(layar, opt = false) { for (const id of ['lisensi', 'login', 'pilih', 'app']) $('#' + id).classList.toggle('hide', id !== layar); if (layar === 'lisensi') siapkanLisensi(opt); if (layar === 'login') siapkanLogin(); }
+async function siapkanLisensi(bisaKembali = false) {
+  $('#licErr').textContent = '';
+  let st = S.status || {};
+  if (!st.lisensi) { try { st = S.status = await (await fetch('/api/auth/status')).json(); } catch {} }
+  const lic = st.lisensi || {};
+  $('#licVer').textContent = st.versi || '—';
+  $('#licDev').textContent = lic.deviceId || '—';
+  const al = $('#licAlert');
+  if (!lic.aktif && lic.pesan) { al.classList.remove('hide'); al.classList.toggle('bad', lic.status === 'kedaluwarsa' || lic.status === 'tidak_valid'); al.textContent = lic.pesan; }
+  else al.classList.add('hide');
+  $('#btnLicBack')?.classList.toggle('hide', !(bisaKembali && lic.aktif));
+}
+$('#btnCopyDev')?.addEventListener('click', async () => { const d = $('#licDev').textContent.trim(); if (!d || d === '—') return; try { await navigator.clipboard.writeText(d); toast('ID Perangkat disalin: ' + d, 'sukses'); } catch { toast('Salin manual ID Perangkat: ' + d); } });
+$('#btnLicBack')?.addEventListener('click', () => mulai());
+$('#fLic')?.addEventListener('submit', async e => {
+  e.preventDefault(); const btn = $('#btnLic'); $('#licErr').textContent = '';
+  const kode = $('#licKode').value.trim(); if (!kode) { $('#licErr').textContent = 'Tempel kode lisensi dulu.'; return; }
+  busy(btn, true, 'Memverifikasi…');
+  try {
+    const r = await api('/api/lisensi/aktivasi', { body: { kode } });
+    toast(r.pesan || 'Lisensi aktif.', 'sukses'); $('#licKode').value = ''; await mulai();
+  } catch (x) { $('#licErr').textContent = x.message; } finally { busy(btn, false); }
+});
+let modeDaftar = false, regMenunggu = '';
 async function siapkanLogin(pesan) {
   $('#authErr').textContent = pesan || '';
   const st = S.status || {}; $('#ver').textContent = st.versi || '—';
-  $('#authJudul').textContent = modeDaftar ? 'Buat akun' : 'Masuk';
-  $('#authSub').textContent = modeDaftar ? 'Akun ini khusus untuk Dynamic CMS. Data CMS yang Anda buat hanya terlihat oleh akun Anda.' : 'Masuk dengan akun Dynamic CMS Anda.';
-  $('#lNama').classList.toggle('hide', !modeDaftar); $('#lPw2').classList.toggle('hide', !modeDaftar);
+  const bolehDaftar = st.daftar !== false;
+  if (!bolehDaftar) modeDaftar = false;
+  $('#authTabs')?.classList.toggle('hide', !bolehDaftar);
+  for (const b of document.querySelectorAll('[data-authmode]')) { const on = (b.dataset.authmode === 'daftar') === modeDaftar; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
+  $('#authFormWrap').classList.toggle('hide', !!regMenunggu);
+  $('#regDone').classList.toggle('hide', !regMenunggu);
+  if (regMenunggu) $('#regDoneTxt').textContent = regMenunggu;
+  $('#authJudul').textContent = modeDaftar ? 'Registrasi Akun' : 'Masuk';
+  $('#authSub').textContent = modeDaftar ? (st.perluVerifikasi ? 'Daftarkan akun Anda. Admin / pemilik data CMS akan memverifikasi pendaftaran sebelum bisa masuk.' : 'Buat akun admin pertama untuk Dynamic CMS.') : 'Masuk dengan akun Dynamic CMS Anda.';
+  $('#lNama').classList.toggle('hide', !modeDaftar); $('#uReq').classList.toggle('hide', !modeDaftar); $('#regExtra').classList.toggle('hide', !modeDaftar); $('#lPw2').classList.toggle('hide', !modeDaftar);
+  $('#regHint').classList.toggle('hide', !(modeDaftar && st.perluVerifikasi));
+  $('#aNama').required = modeDaftar; $('#aEmail').required = modeDaftar; $('#aHp').required = modeDaftar; $('#aPw2').required = modeDaftar;
   $('#aPw').autocomplete = modeDaftar ? 'new-password' : 'current-password';
-  $('#btnAuth').textContent = modeDaftar ? 'Buat akun' : 'Masuk';
-  $('#authSwap').innerHTML = st.daftar === false ? '' : modeDaftar ? 'Sudah punya akun? <a data-swap>Masuk</a>' : 'Belum punya akun? <a data-swap>Buat akun</a>';
+  $('#btnAuth').textContent = modeDaftar ? 'Daftar Sekarang' : 'Masuk';
+  $('#authSwap').innerHTML = !bolehDaftar ? '' : modeDaftar ? 'Sudah punya akun? <a data-swap>Masuk</a>' : 'Belum punya akun? <a data-swap>Daftar akun baru</a>';
   try { const a = await (await fetch('/api/auth/akses')).json(); const box = $('#aksesBox'); if (a && a.lan && a.alamat?.length) { box.classList.remove('hide'); box.innerHTML = `<span class="srv-lbl">Buka dari komputer lain</span>${a.alamat.slice(0, 2).map(x => `<div class="srv-url"><code>${esc(x.url)}</code><span class="srv-dot">●</span></div>`).join('')}${a.tanpa_enkripsi ? '<small>HTTP di jaringan lokal (tanpa enkripsi). Pakai hanya di jaringan kantor tepercaya.</small>' : ''}`; } } catch {}
 }
-$('#authSwap').addEventListener('click', e => { if (e.target.closest('[data-swap]')) { modeDaftar = !modeDaftar; siapkanLogin(); } });
+$('#authTabs')?.addEventListener('click', e => { const b = e.target.closest('[data-authmode]'); if (!b) return; regMenunggu = ''; modeDaftar = b.dataset.authmode === 'daftar'; siapkanLogin(); });
+$('#authSwap').addEventListener('click', e => { if (e.target.closest('[data-swap]')) { regMenunggu = ''; modeDaftar = !modeDaftar; siapkanLogin(); } });
+$('#btnBackLogin')?.addEventListener('click', () => { regMenunggu = ''; modeDaftar = false; siapkanLogin(); });
 $('#fAuth').addEventListener('submit', async e => {
   e.preventDefault(); const btn = $('#btnAuth'); $('#authErr').textContent = '';
   const u = $('#aUser').value.trim().toLowerCase(), pw = $('#aPw').value;
-  if (modeDaftar && pw !== $('#aPw2').value) { $('#authErr').textContent = 'Ulangi password tidak sama.'; return; }
-  busy(btn, true, modeDaftar ? 'Membuat akun…' : 'Masuk…');
+  if (modeDaftar) {
+    if (!$('#aNama').value.trim()) { $('#authErr').textContent = 'Nama lengkap wajib diisi.'; return; }
+    if (!$('#aEmail').value.trim()) { $('#authErr').textContent = 'Email wajib diisi.'; return; }
+    if (!$('#aHp').value.trim()) { $('#authErr').textContent = 'No. HP / WhatsApp wajib diisi.'; return; }
+    if (pw.length < 8) { $('#authErr').textContent = 'Password minimal 8 karakter.'; return; }
+    if (pw !== $('#aPw2').value) { $('#authErr').textContent = 'Ulangi password tidak sama.'; return; }
+  }
+  busy(btn, true, modeDaftar ? 'Mendaftar…' : 'Masuk…');
   try {
-    if (modeDaftar) await api('/api/auth/daftar', { body: { username: u, nama: $('#aNama').value.trim(), password_enc: await encPw(pw) } });
-    else await api('/api/auth/login', { body: { username: u, password_enc: await encPw(pw) } });
-    keep.set('user', u); $('#aPw').value = ''; $('#aPw2').value = ''; await mulai();
+    if (modeDaftar) {
+      const r = await api('/api/auth/daftar', { body: { username: u, nama: $('#aNama').value.trim(), email: $('#aEmail').value.trim(), hp: $('#aHp').value.trim(), jabatan: $('#aJabatan').value.trim(), catatan: $('#aCatDaftar').value.trim(), password_enc: await encPw(pw) } });
+      keep.set('user', u); $('#aPw').value = ''; $('#aPw2').value = '';
+      if (r.menunggu) { regMenunggu = `Akun @${u} (${$('#aNama').value.trim()}) terdaftar dan sedang menunggu persetujuan admin / pemilik data CMS.`; siapkanLogin(); return; }
+    } else {
+      await api('/api/auth/login', { body: { username: u, password_enc: await encPw(pw) } });
+      keep.set('user', u); $('#aPw').value = ''; $('#aPw2').value = '';
+    }
+    await mulai();
   } catch (x) { $('#authErr').textContent = x.message; } finally { busy(btn, false); }
 });
 
@@ -303,14 +350,17 @@ async function keluar() { try { await api('/api/auth/logout', { body: {} }); } c
 /* ---------- aplikasi ---------- */
 async function mulai() {
   try { S.status = await (await fetch('/api/auth/status')).json(); } catch { S.status = {}; }
+  if (S.status.lisensi && !S.status.lisensi.aktif) return tampilkan('lisensi');
   if (!S.status.masuk) { $('#aUser').value = keep.get('user') || ''; return tampilkan('login'); }
   if (!S.status.ruang) return muatPilih();
   tampilkan('app'); await muatBoot(); gambarNav(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
 }
 async function muatBoot() {
   S.boot = await api('/api/boot'); const b = S.boot, u = b.pengguna || {};
+  if (b.versi) document.title = 'Dynamic CMS · v' + b.versi;
   $('#whoName').textContent = u.nama || u.username; $('#whoData').textContent = b.ruang.nama; $('#avatar').textContent = (u.nama || u.username || '?').trim().split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
-  $('#bellN').textContent = b.menunggu || ''; const c = $('#nav .cnt'); if (c) c.textContent = b.menunggu || '';
+  $('#bellN').textContent = b.menunggu || ''; const c = $('#nav [data-nav="approval"] .cnt'); if (c) c.textContent = b.menunggu || '';
+  const cu = $('#nav [data-nav="users"] .cnt'); if (cu) cu.textContent = b.menungguDaftar || '';
   chipZahir();
 }
 function chipZahir() {
@@ -321,7 +371,7 @@ function chipZahir() {
 }
 const aksesKu = k => S.boot?.pengguna?.akses?.[k] || 'tulis';
 function gambarNav() {
-  $('#nav').innerHTML = NAV.filter(([k]) => k === 'sec' || boleh(navMod(k), 'lihat')).filter((x, i, a) => !(x[0] === 'sec' && (!a[i + 1] || a[i + 1][0] === 'sec'))).map(([k, l]) => k === 'sec' ? `<span class="sec">${l}</span>` : `<a href="#/${k}" data-nav="${k}">${ik(k)}<span>${esc(l)}</span>${k === 'approval' ? `<b class="cnt">${S.boot?.menunggu || ''}</b>` : ''}</a>`).join('');
+  $('#nav').innerHTML = NAV.filter(([k]) => k === 'sec' || boleh(navMod(k), 'lihat')).filter((x, i, a) => !(x[0] === 'sec' && (!a[i + 1] || a[i + 1][0] === 'sec'))).map(([k, l]) => k === 'sec' ? `<span class="sec">${l}</span>` : `<a href="#/${k}" data-nav="${k}">${ik(k)}<span>${esc(l)}</span>${k === 'approval' ? `<b class="cnt">${S.boot?.menunggu || ''}</b>` : k === 'users' ? `<b class="cnt">${S.boot?.menungguDaftar || ''}</b>` : ''}</a>`).join('');
 }
 $('#btnSide').addEventListener('click', () => { $('#app').classList.toggle('mini'); keep.set('mini', $('#app').classList.contains('mini')); });
 if (keep.get('mini')) $('#app').classList.add('mini');
@@ -1974,19 +2024,32 @@ async function pgPengguna() {
     return `<span class="pill info">${esc(h.role || 'Standar')}</span><span class="sub">${n}/${meta.length} modul · ${ubah} tulis</span>`;
   };
   const hakTeks = h => h.jenis.length ? h.jenis.map(j => `<span class="pill info">${esc(LABEL_JENIS[j] || j)}</span>`).join(' ') + `<span class="sub">${batasTeks(h.batas)} · tingkat ${N(h.tingkat) || 1}</span>` : '<span class="muted">Tidak bisa approve</span>';
+  const pendaftar = t.pendaftar || [];
+  const pendHtml = pendaftar.length ? `<div class="panel" style="margin-bottom:16px">
+    <div class="panel-h"><h3>Pendaftaran Akun Menunggu Persetujuan <span class="pill warn">${pendaftar.length} menunggu</span></h3></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama &amp; Jabatan</th><th>Username</th><th>Kontak</th><th>Catatan &amp; Tanggal</th><th></th></tr></thead><tbody>
+      ${pendaftar.map(p => `<tr><td><b>${esc(p.nama)}</b>${p.jabatan ? `<span class="sub">${esc(p.jabatan)}</span>` : ''}</td><td>@${esc(p.username)}</td><td>${esc(p.email || '—')}${p.hp ? `<span class="sub">${esc(p.hp)}</span>` : ''}</td><td>${p.catatan_daftar ? esc(p.catatan_daftar) : '<span class="muted">—</span>'}<span class="sub">${waktu(p.dibuat)}</span></td>
+        <td class="act"><button class="btn small primary" type="button" data-terima="${p.id}">Setujui &amp; Atur Rules</button><button class="btn small danger" type="button" data-tolak="${p.id}">Tolak</button></td></tr>`).join('')}
+    </tbody></table></div></div>` : '';
+  const kontakSub = u => [u.jabatan, u.email, u.hp].filter(Boolean).map(esc).join(' · ');
   $('#page').innerHTML = `
-    <div class="phead"><div><h2>Pengguna & Rules Akses</h2><p>Atur role ala Zahir Online dan matriks hak akses per modul untuk data CMS <b>${esc(S.boot.ruang?.nama || '')}</b>.</p></div>
+    <div class="phead"><div><h2>Pengguna & Rules Akses</h2><p>Atur role ala Zahir Online, verifikasi pendaftaran akun, dan matriks hak akses per modul untuk data CMS <b>${esc(S.boot.ruang?.nama || '')}</b>.</p></div>
       <div class="row">${t.kelola ? `<button class="btn primary" type="button" id="uTambah">${ik('plus')}Tambah pengguna</button>` : ''}</div></div>
     ${t.kelola ? '' : '<div class="hint">Hanya pemilik data CMS ini yang bisa menambah pengguna dan mengatur rules hak akses.</div>'}
-    <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama</th><th>Username</th><th>Role & Hak Modul</th><th>Hak Approval</th><th></th></tr></thead><tbody>
-      ${t.pemilik ? `<tr><td><b>${esc(t.pemilik.nama)}</b>${t.pemilik.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}</td><td>@${esc(t.pemilik.username)}</td><td><span class="pill ok">Administrator</span><span class="sub">Pemilik data · akses penuh semua modul</span></td><td><span class="pill ok">Semua jenis</span><span class="sub">tanpa batas · tingkat 3 · kelola pengguna</span></td><td></td></tr>` : ''}
-      ${t.anggota.map(a => `<tr><td><b>${esc(a.nama)}</b>${a.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}${a.aktif ? '' : ' <span class="pill bad">Nonaktif</span>'}</td><td>@${esc(a.username)}</td><td>${ringkasMod(a.approval)}</td><td>${hakTeks(a.approval)}</td>
+    ${pendHtml}
+    <div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nama</th><th>Username &amp; Kontak</th><th>Role & Hak Modul</th><th>Hak Approval</th><th></th></tr></thead><tbody>
+      ${t.pemilik ? `<tr><td><b>${esc(t.pemilik.nama)}</b>${t.pemilik.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}</td><td>@${esc(t.pemilik.username)}${kontakSub(t.pemilik) ? `<span class="sub">${kontakSub(t.pemilik)}</span>` : ''}</td><td><span class="pill ok">Administrator</span><span class="sub">Pemilik data · akses penuh semua modul</span></td><td><span class="pill ok">Semua jenis</span><span class="sub">tanpa batas · tingkat 3 · kelola pengguna</span></td><td></td></tr>` : ''}
+      ${t.anggota.map(a => `<tr><td><b>${esc(a.nama)}</b>${a.id === t.saya ? ' <span class="muted small">(Anda)</span>' : ''}${a.aktif ? '' : ' <span class="pill bad">Nonaktif</span>'}</td><td>@${esc(a.username)}${kontakSub(a) ? `<span class="sub">${kontakSub(a)}</span>` : ''}</td><td>${ringkasMod(a.approval)}</td><td>${hakTeks(a.approval)}</td>
         <td class="act">${t.kelola ? `<button class="btn small" type="button" data-uubah="${a.id}">Atur Rules</button><button class="btn small danger ikon" type="button" data-uhapus="${a.id}" title="Keluarkan ${esc(a.nama)}" aria-label="Keluarkan ${esc(a.nama)}">${TONG}</button>` : ''}</td></tr>`).join('')}
       ${t.anggota.length ? '' : `<tr><td colspan="5"><div class="empty">Belum ada pengguna lain. ${t.kelola ? 'Klik "Tambah pengguna" untuk memberi akses ke rekan kerja.' : ''}</div></td></tr>`}
     </tbody></table></div></div>`;
   const pg = $('#page');
   pg.onclick = async e => {
     if (e.target.closest('#uTambah')) return dlgPengguna();
+    const trm = e.target.closest('[data-terima]'); if (trm) return dlgPengguna(pendaftar.find(p => String(p.id) === trm.dataset.terima), true);
+    const tlk = e.target.closest('[data-tolak]'); if (tlk) { const p = pendaftar.find(x => String(x.id) === tlk.dataset.tolak);
+      if (!(await ask(`Tolak pendaftaran ${p.nama} (@${p.username})?`, 'Tolak'))) return;
+      try { const r = await api('/api/tim/tolak/' + p.id, { body: {} }); toast(r.pesan); await muatBoot(); pgPengguna(); } catch (x) { toast(x.message, 'galat'); } return; }
     const u = e.target.closest('[data-uubah]'); if (u) return dlgPengguna(TIM.anggota.find(a => String(a.id) === u.dataset.uubah));
     const h = e.target.closest('[data-uhapus]'); if (h) { const a = TIM.anggota.find(x => String(x.id) === h.dataset.uhapus);
       if (!(await ask(`Keluarkan ${a.nama} (@${a.username}) dari data CMS ini? ${a.dibuat_di_sini ? 'Akunnya ikut dihapus bila tidak dipakai di data CMS lain.' : 'Akunnya tetap ada, hanya aksesnya ke data ini yang dicabut.'}`, 'Keluarkan'))) return;
@@ -1994,21 +2057,24 @@ async function pgPengguna() {
   };
 }
 let TIM = null;
-function dlgPengguna(a) {
-  const baru = !a, h = a?.approval || RULES.normAturan({ role: 'Purchasing' }, false, TIM.jenis), bisaAkun = baru || a.dibuat_di_sini;
+function dlgPengguna(a, verif = false) {
+  const baru = !a, h = a?.approval || RULES.normAturan({ role: 'Purchasing' }, false, TIM.jenis), bisaAkun = baru || verif || a.dibuat_di_sini;
   const presets = TIM.presets || RULES.PRESET_ROLE, meta = TIM.modulMeta || RULES.ATURAN_MODUL, aksi = RULES.AKSI;
   const roleNow = presets[h.role] ? h.role : 'Custom';
   const modRows = meta.map(([k, nama, acts, procKet]) => `<tr>
     <td><b>${esc(nama)}</b>${procKet ? `<span class="sub">${esc(procKet)}</span>` : ''}</td>
     ${aksi.map(ac => `<td style="text-align:center">${acts.includes(ac) ? `<input type="checkbox" data-mod="${esc(k)}" data-ak="${ac}"${h.modul?.[k]?.[ac] ? ' checked' : ''}>` : '<span class="muted">—</span>'}</td>`).join('')}
     <td><button class="btn ghost small" type="button" data-modall="${esc(k)}">Semua</button></td></tr>`).join('');
-  bukaDlg(baru ? 'Tambah pengguna' : 'Atur Rules — ' + a.nama, `
-    ${baru ? `<p class="muted" style="margin-top:0">Buat akun baru atau hubungkan akun yang sudah ada, lalu pilih Role Preset ala Zahir Online atau atur centang per modul.</p>` : ''}
+  bukaDlg(verif ? `Setujui Pendaftaran — ${a.nama}` : baru ? 'Tambah pengguna' : 'Atur Rules — ' + a.nama, `
+    ${verif ? `<p class="hint" style="margin-top:0;margin-bottom:12px">Akun <b>@${esc(a.username)}</b> mendaftar mandiri${a.catatan_daftar ? ` (${esc(a.catatan_daftar)})` : ''}. Tentukan role preset &amp; hak akses modulnya lalu klik <b>Setujui &amp; Simpan</b>.</p>` : baru ? `<p class="muted" style="margin-top:0">Buat akun baru atau hubungkan akun yang sudah ada, lalu pilih Role Preset ala Zahir Online atau atur centang per modul.</p>` : ''}
     <div class="fgrid">
       <label class="f"><span>Username <i>*</i></span><input id="uUser" value="${esc(a?.username || '')}" autocomplete="off" placeholder="mis. budi.purchasing"${baru ? '' : ' disabled'}></label>
-      <label class="f"><span>Nama lengkap${baru ? ' <i>*</i>' : ''}</span><input id="uNama" value="${esc(a?.nama || '')}"${bisaAkun ? '' : ' disabled'}></label>
-      ${bisaAkun ? `<label class="f"><span>${baru ? 'Password' : 'Password baru'}</span><input id="uPw" type="password" autocomplete="new-password" placeholder="${baru ? 'Minimal 8 karakter' : 'Kosongkan bila tidak diganti'}"></label>` : ''}
-      ${!baru && a.dibuat_di_sini ? `<label class="f chk"><input type="checkbox" id="uAktif"${a.aktif ? ' checked' : ''}><span>Akun aktif (bisa masuk)</span></label>` : ''}
+      <label class="f"><span>Nama lengkap${baru || verif ? ' <i>*</i>' : ''}</span><input id="uNama" value="${esc(a?.nama || '')}"${bisaAkun ? '' : ' disabled'}></label>
+      ${bisaAkun ? `<label class="f"><span>Email</span><input id="uEmail" type="email" value="${esc(a?.email || '')}" placeholder="opsional"></label>
+      <label class="f"><span>No. HP / WhatsApp</span><input id="uHp" type="tel" value="${esc(a?.hp || '')}" placeholder="opsional"></label>
+      <label class="f"><span>Jabatan / Bagian</span><input id="uJabatan" value="${esc(a?.jabatan || '')}" placeholder="opsional"></label>` : ''}
+      ${bisaAkun && !verif ? `<label class="f"><span>${baru ? 'Password' : 'Password baru'}</span><input id="uPw" type="password" autocomplete="new-password" placeholder="${baru ? 'Minimal 8 karakter' : 'Kosongkan bila tidak diganti'}"></label>` : ''}
+      ${!baru && !verif && a.dibuat_di_sini ? `<label class="f chk"><input type="checkbox" id="uAktif"${a.aktif ? ' checked' : ''}><span>Akun aktif (bisa masuk)</span></label>` : ''}
     </div>
     <h4 style="margin:16px 0 6px">Preset Role (Zahir Online)</h4>
     <div class="fgrid"><label class="f"><span>Role</span><select id="uRole">${Object.keys(presets).map(r => `<option value="${esc(r)}"${r === roleNow ? ' selected' : ''}>${esc(r)}</option>`).join('')}<option value="Custom"${roleNow === 'Custom' ? ' selected' : ''}>Custom (diatur manual)</option></select><small id="uRoleKet">${esc(presets[roleNow]?.ket || 'Hak akses disesuaikan secara manual.')}</small></label>
@@ -2019,7 +2085,7 @@ function dlgPengguna(a) {
     <h4 style="margin:14px 0 6px">Hak approval (Approval Center)</h4>
     <div class="cekgrid">${TIM.jenis.map(j => `<label class="chk"><input type="checkbox" data-jenis="${esc(j)}"${h.jenis.includes(j) ? ' checked' : ''}><span>${esc(LABEL_JENIS[j] || j)}</span></label>`).join('')}</div>
     <p class="err" id="uErr"></p>`,
-    `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="uOk">${baru ? 'Tambah pengguna' : 'Simpan rules'}</button>`, true);
+    `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="uOk">${verif ? 'Setujui &amp; Simpan' : baru ? 'Tambah pengguna' : 'Simpan rules'}</button>`, true);
   const bd = $('#dlgBody');
   $('#uRole').onchange = () => {
     const r = $('#uRole').value, p = presets[r];
@@ -2042,17 +2108,33 @@ function dlgPengguna(a) {
     for (const c of bd.querySelectorAll('[data-mod]')) { modul[c.dataset.mod] = modul[c.dataset.mod] || {}; modul[c.dataset.mod][c.dataset.ak] = c.checked; }
     const approval = { role: $('#uRole').value, modul, jenis: [...bd.querySelectorAll('[data-jenis]:checked')].map(x => x.dataset.jenis), batas: N($('#uBatas').value), tingkat: N($('#uTingkat').value) || 1 };
     const body = { approval }; const pw = $('#uPw')?.value || '';
-    if (baru) { body.username = $('#uUser').value.trim().toLowerCase(); body.nama = $('#uNama').value.trim(); if (!body.username) return void ($('#uErr').textContent = 'Username wajib diisi.'); }
-    else if (a.dibuat_di_sini) { body.nama = $('#uNama').value.trim(); body.aktif = $('#uAktif').checked; }
+    if (bisaAkun) { body.nama = $('#uNama').value.trim(); body.email = $('#uEmail')?.value.trim() || ''; body.hp = $('#uHp')?.value.trim() || ''; body.jabatan = $('#uJabatan')?.value.trim() || ''; }
+    if (baru) { body.username = $('#uUser').value.trim().toLowerCase(); if (!body.username) return void ($('#uErr').textContent = 'Username wajib diisi.'); }
+    else if (!verif && a.dibuat_di_sini) { body.aktif = $('#uAktif').checked; }
     if (pw) { if (pw.length < 8) return void ($('#uErr').textContent = 'Password minimal 8 karakter.'); }
     busy(btn, true, 'Menyimpan…');
-    try { if (pw) body.password_enc = await encPw(pw); const r = await api('/api/tim' + (baru ? '' : '/' + a.id), { method: baru ? 'POST' : 'PUT', body }); tutupDlg(); toast(r.pesan || 'Tersimpan.'); pgPengguna(); }
-    catch (x) { $('#uErr').textContent = x.message; } finally { busy(btn, false); }
+    try {
+      if (pw) body.password_enc = await encPw(pw);
+      const url = verif ? '/api/tim/terima/' + a.id : '/api/tim' + (baru ? '' : '/' + a.id);
+      const r = await api(url, { method: verif || baru ? 'POST' : 'PUT', body });
+      tutupDlg(); toast(r.pesan || 'Tersimpan.', 'sukses'); await muatBoot(); pgPengguna();
+    } catch (x) { $('#uErr').textContent = x.message; } finally { busy(btn, false); }
   };
 }
 async function pgSetelan() {
   const s = await api('/api/pengaturan'); const gud = await sumber('@gudang'); let akses = null; try { akses = await api('/api/auth/akses'); } catch {}
+  const lic = S.boot.lisensi || {};
+  const licHtml = `<div class="panel"><div class="panel-h"><h3>Langganan &amp; Lisensi Aplikasi</h3><span class="pill ${lic.aktif ? (lic.sisaHari != null && lic.sisaHari <= 14 ? 'warn' : 'ok') : 'bad'}">${lic.aktif ? esc(lic.paket || 'Aktif') : 'Tidak Aktif'}</span></div>
+    <div class="fgrid">
+      <div class="f"><span>Klien terdaftar</span><div class="ro">${esc(lic.klien || '—')}</div></div>
+      <div class="f"><span>ID Lisensi</span><div class="ro mono">${esc(lic.id || '—')}</div></div>
+      <div class="f"><span>Berlaku sampai</span><div class="ro">${lic.berlaku ? `${tgl(lic.berlaku)} (${lic.sisaHari} hari lagi)` : 'Selamanya'}</div></div>
+      <div class="f"><span>Kuota Paket</span><div class="ro">${lic.maxRuang ? `${lic.maxRuang} Data CMS` : 'Data tak terbatas'} · ${lic.maxUser ? `${lic.maxUser} Pengguna` : 'User tak terbatas'}</div></div>
+      <div class="f full"><span>ID Perangkat</span><div class="ro mono">${esc(lic.deviceId || '—')}</div></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn" type="button" id="btnGantiLic">Perbarui / Ganti Kode Lisensi</button></div></div>`;
   $('#page').innerHTML = `<div class="phead"><div><h2>Pengaturan</h2><p>Profil perusahaan, kebijakan kontrol anggaran, dan bawaan PO untuk data <b>${esc(S.boot.ruang.nama)}</b>.</p></div><div class="row">${boleh('settings', 'ubah') ? '<button class="btn primary" type="button" data-aksi="simpanSet">Simpan pengaturan</button>' : ''}</div></div>
+  ${licHtml}
   <div class="grid2 even">
     <div class="panel"><h3 style="margin-bottom:12px">Profil perusahaan</h3><div class="fgrid">
       <label class="f full"><span>Nama perusahaan</span><input id="sNama" value="${esc(s.companyName)}" placeholder="Tampil di laporan cetak"></label>
@@ -2082,7 +2164,7 @@ async function pgSetelan() {
   ${S.boot.pengguna.pemilik ? `<div class="panel" id="cadPanel"><h3 style="margin-bottom:4px">Cadangan data</h3><p class="muted small" style="margin:0 0 12px">Cadangan berisi seluruh isi data CMS ini (proyek, RAB, PR/PO, stok, biaya, approval, lampiran). Pemulihan selalu dibuat sebagai <b>data CMS baru</b>, data yang sedang dipakai tidak pernah ditimpa. Hanya pemilik data yang bisa membuat dan mengunduh cadangan.</p><div id="cadIsi" class="muted">Memuat…</div></div>` : ''}`;
   const contoh = () => { for (const [i, c] of [['#sNoPR', '#cNoPR'], ['#sNoPO', '#cNoPO']]) { const p = $(i).value.trim(); const ok = /\{#+\}/.test(p) && (p.match(/\{#+\}/g) || []).length === 1; $(c).textContent = ok ? contohNomor(p) : 'pola harus memuat satu {####}'; $(c).classList.toggle('neg', !ok); } };
   contoh(); $('#page').oninput = e => { if (e.target.id === 'sNoPR' || e.target.id === 'sNoPO') contoh(); };
-  $('#page').onclick = async e => { const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); }
+  $('#page').onclick = async e => { if (e.target.closest('#btnGantiLic')) { tampilkan('lisensi', true); return; } const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); }
     const c = e.target.closest('[data-cad]'); if (!c) return;
     if (c.dataset.cad === 'buat') { busy(c, true, 'Membuat cadangan…'); try { toast((await api('/api/cadangan', { body: {} })).pesan, 'sukses'); await gambarCadangan(); } catch (x) { toast(x.message, 'galat'); } finally { busy(c, false); } }
     if (c.dataset.cad === 'pulih') dlgPulihkan(c.dataset.n);

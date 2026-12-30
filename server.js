@@ -7,12 +7,15 @@ const os = require('os'); const fs = require('fs');
 const crypto = require('crypto');
 const compression = require('compression');
 const db = require('./db');
+const LIS = require('./lisensi');
+let LICENSE_PUB_OVERRIDE = null;   // hanya dipakai opsi start() di test suite; proses produksi memakai LIS.PUBLIC_KEY_PEM
 
 if (parseInt(process.versions.node.split('.')[0], 10) < 18) { console.error(`Butuh Node.js 18 atau lebih baru (terpasang: ${process.version}).`); process.exit(1); }
 if (process.env.ZAHIR_INSECURE_TLS === '1') { process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; console.warn('PERINGATAN: verifikasi sertifikat TLS dimatikan (ZAHIR_INSECURE_TLS=1) — hanya untuk pengembangan.'); }
 
 const app = express();
-const APP_VERSION = require('./package.json').version;
+const PKG = require('./package.json');
+const APP_VERSION = PKG.buildNumber ? `${PKG.version} (build ${PKG.buildNumber})` : PKG.version;
 const PORT = Number(process.env.PORT) || 3620;
 const HOST = process.env.HOST || '127.0.0.1';          // bawaan: hanya komputer ini. HOST=0.0.0.0 untuk akses jaringan (wajib HTTPS: TLS_CERT+TLS_KEY, atau di belakang reverse proxy HTTPS + TRUST_PROXY).
 const TLS_CERT = process.env.TLS_CERT || '', TLS_KEY = process.env.TLS_KEY || '';
@@ -137,17 +140,43 @@ const appLocked = k => { const f = APP_FAIL.get(k); if (!f) return false; if (f.
 const appFail = k => { const f = APP_FAIL.get(k) || { n: 0, until: 0 }; f.n++; if (f.n >= 5) f.until = Date.now() + 5 * 60e3; APP_FAIL.set(k, f); };
 // siapa yang boleh membuka data CMS: pemiliknya, anggota yang ditambahkan pemilik (menu Pengguna), atau admin untuk data lama tanpa pemilik
 const AKSES_RUANG = `r.dibuat_oleh = $U OR (r.dibuat_oleh IS NULL AND $A) OR EXISTS (SELECT 1 FROM ruang_anggota a WHERE a.ruang_id = r.id AND a.pengguna_id = $U)`;
-const OPEN = new Set(['GET /version', 'GET /auth/pubkey', 'GET /api/auth/status', 'POST /api/auth/login', 'POST /api/auth/daftar', 'GET /api/auth/akses', 'POST /api/auth/akses']);
+const OPEN = new Set(['GET /version', 'GET /auth/pubkey', 'GET /api/auth/status', 'POST /api/auth/login', 'POST /api/auth/daftar', 'POST /api/auth/logout', 'GET /api/auth/akses', 'POST /api/auth/akses', 'GET /api/lisensi', 'POST /api/lisensi/aktivasi']);
+const BEBAS_LISENSI = new Set(['GET /version', 'GET /auth/pubkey', 'GET /api/auth/status', 'POST /api/auth/logout', 'GET /api/auth/akses', 'POST /api/auth/akses', 'GET /api/lisensi', 'POST /api/lisensi/aktivasi']);
+async function infoLisensi() {
+  const pub = LICENSE_PUB_OVERRIDE || LIS.PUBLIC_KEY_PEM, dev = LIS.deviceId();
+  const r = (await db.pool.query(`SELECT kode, diaktifkan FROM lisensi WHERE id = 1`)).rows[0];
+  if (!r) return { aktif: false, status: 'belum', pesan: 'Aplikasi belum diregistrasi. Masukkan Kode Lisensi langganan dari penyedia Dynamic CMS.', deviceId: dev };
+  const v = LIS.verify(r.kode, pub, dev);
+  if (!v.valid) return { aktif: false, status: v.expired ? 'kedaluwarsa' : 'tidak_valid', pesan: v.alasan, info: v.payload || null, deviceId: dev, diaktifkan: r.diaktifkan };
+  return { aktif: true, status: 'aktif', deviceId: dev, diaktifkan: r.diaktifkan, sisaHari: v.sisaHari, ...v.payload };
+}
+async function cekKuotaRuang() {
+  const lic = await infoLisensi();
+  if (lic.maxRuang > 0 && (await db.pool.query(`SELECT count(*)::int AS n FROM ruang`)).rows[0].n >= lic.maxRuang) {
+    throw bad(`Kuota langganan "${lic.paket}" tercapai: maksimal ${lic.maxRuang} data CMS / perusahaan.`, 403);
+  }
+}
+async function cekKuotaUser() {
+  const lic = await infoLisensi();
+  if (lic.maxUser > 0 && (await db.pool.query(`SELECT count(*)::int AS n FROM pengguna WHERE aktif = true`)).rows[0].n >= lic.maxUser) {
+    throw bad(`Kuota langganan "${lic.paket}" tercapai: maksimal ${lic.maxUser} pengguna aktif.`, 403);
+  }
+}
 app.use(async (req, res, next) => {
   try {
     const p = req.path; if (!(p.startsWith('/api/') || p.startsWith('/auth/') || p === '/version')) return next();
+    const kunci = req.method + ' ' + p;
+    if (!BEBAS_LISENSI.has(kunci)) {
+      const lic = await infoLisensi();
+      if (!lic.aktif) return res.status(402).json({ error: lic.pesan, perluLisensi: true, lisensi: lic });
+    }
     req.sesi = null; const tok = cookieOf(req);
     if (tok) {
       const r = await db.pool.query(`SELECT s.id, s.pengguna_id, s.ruang_id, s.terakhir, p.username, p.nama, p.peran, p.aktif, r.nama AS ruang_nama, r.schema_name, r.db_name, r.dibuat_oleh AS ruang_pemilik
         FROM sesi s JOIN pengguna p ON p.id = s.pengguna_id LEFT JOIN ruang r ON r.id = s.ruang_id AND (${AKSES_RUANG.replace(/\$U/g, 's.pengguna_id').replace(/\$A/g, "p.peran = 'admin'")}) WHERE s.id = $1 AND s.kedaluwarsa > now()`, [sha(tok)]);
       const x = r.rows[0]; if (x && x.aktif) { req.sesi = x; if (Date.now() - new Date(x.terakhir).getTime() > 5 * 60e3) db.pool.query(`UPDATE sesi SET terakhir = now(), kedaluwarsa = now() + interval '${SESS_HOURS} hours' WHERE id = $1`, [x.id]).catch(() => {}); }
     }
-    if (OPEN.has(req.method + ' ' + p)) return next();
+    if (OPEN.has(kunci)) return next();
     if (!req.sesi) return res.status(401).json({ error: 'Silakan masuk dulu.', login: true });
     if (p.startsWith('/api/') && !/^\/api\/(auth|ruang|pengguna|reset)(\/|$)/.test(p)) {
       if (!req.sesi.schema_name) return res.status(409).json({ error: 'Pilih data CMS dulu.', pilihRuang: true });
@@ -386,6 +415,10 @@ async function makeRuang(nama, dbIn, userId) {
 // Pendaftaran terbuka: siapa pun yang bisa membuka aplikasi boleh membuat akun sendiri. Semua akun setara; data CMS (ruang) milik pembuatnya
 // dan tidak terlihat/terbuka oleh akun lain. DAFTAR=off menutup pendaftaran (mis. setelah semua orang terdaftar).
 const DAFTAR_OPEN = !/^(off|tutup|0|false|no)$/i.test(String(process.env.DAFTAR || ''));
+const DAFTAR_VERIFIKASI = !/^(off|auto|0|false|no)$/i.test(String(process.env.DAFTAR_VERIFIKASI || ''));
+const adaPengguna = async () => !!(await db.pool.query(`SELECT 1 FROM pengguna LIMIT 1`)).rowCount;
+const emailOk = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+const hpOk = s => /^[+\d][\d\s().-]{5,24}$/.test(s);
 // Alamat untuk membuka aplikasi dari komputer lain (seperti Zahir Insight): IP lokal komputer ini + port.
 function aksesInfo() {
   const os = require('os'); const sch = (TLS_CERT && TLS_KEY) ? 'https' : 'http'; const lokal = isLoopbackHost(HOST); const alamat = [];
@@ -407,24 +440,48 @@ app.post('/api/auth/akses', wrap(async (req, res) => {
   if (!Object.keys(o).length) throw bad('Tidak ada perubahan.');
   res.json({ ok: true, mulai_ulang: true }); setTimeout(() => hook.setAkses(o), 300);
 }));
+app.get('/api/lisensi', wrap(async (req, res) => { res.json(await infoLisensi()); }));
+app.post('/api/lisensi/aktivasi', wrap(async (req, res) => {
+  const pub = LICENSE_PUB_OVERRIDE || LIS.PUBLIC_KEY_PEM;
+  const v = LIS.verify(req.body?.kode, pub, LIS.deviceId());
+  if (!v.valid) throw bad(v.alasan, 400);
+  await db.pool.query(`INSERT INTO lisensi (id, kode, diaktifkan) VALUES (1, $1, now()) ON CONFLICT (id) DO UPDATE SET kode = EXCLUDED.kode, diaktifkan = now()`, [v.kode]);
+  const lic = await infoLisensi();
+  res.json({ ok: true, lisensi: lic, pesan: `Lisensi aktif untuk ${v.payload.klien} (Paket ${v.payload.paket}).` });
+}));
 app.get('/api/auth/status', wrap(async (req, res) => {
-  res.json({ daftar: DAFTAR_OPEN, masuk: !!req.sesi, pengguna: req.sesi ? pubUser(req.sesi) : null, ruang: req.sesi?.ruang_id ? { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama } : null, versi: APP_VERSION });
+  const punyaUser = await adaPengguna();
+  res.json({ daftar: DAFTAR_OPEN, perluVerifikasi: punyaUser && DAFTAR_VERIFIKASI, lisensi: await infoLisensi(), masuk: !!req.sesi, pengguna: req.sesi ? pubUser(req.sesi) : null, ruang: req.sesi?.ruang_id ? { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama } : null, versi: APP_VERSION });
 }));
 app.post('/api/auth/daftar', wrap(async (req, res) => {
   if (authThrottled(req)) throw bad('Terlalu banyak permintaan. Coba lagi satu menit lagi.', 429);
   if (!DAFTAR_OPEN) throw bad('Pendaftaran ditutup oleh administrator server.', 403);
   const b = req.body || {}; const u = String(b.username || '').trim().toLowerCase(); const nama = String(b.nama || '').trim().slice(0, 80) || u; const pw = pwFrom(b.password_enc);
-  if (!userOk(u)) throw bad('Username 3–32 karakter: huruf kecil, angka, titik, minus, atau garis bawah.'); if (pw.length < 8) throw bad('Password minimal 8 karakter.');
+  const email = String(b.email || '').trim().toLowerCase().slice(0, 120), hp = String(b.hp || '').trim().slice(0, 30), jabatan = String(b.jabatan || '').trim().slice(0, 80), catatan = String(b.catatan || '').trim().slice(0, 240);
+  if (!userOk(u)) throw bad('Username 3–32 karakter: huruf kecil, angka, titik, minus, atau garis bawah.');
+  if (email && !emailOk(email)) throw bad('Format email tidak valid.');
+  if (hp && !hpOk(hp)) throw bad('Format no. HP / WhatsApp tidak valid.');
+  if (pw.length < 8) throw bad('Password minimal 8 karakter.');
+  const pertama = !(await adaPengguna());
+  const perluVerif = !pertama && DAFTAR_VERIFIKASI;
+  if (!perluVerif) await cekKuotaUser();
   const hash = await hashPw(pw); let id;
-  try { id = (await db.pool.query(`INSERT INTO pengguna (username, nama, hash, peran) VALUES ($1,$2,$3,'user') RETURNING id`, [u, nama, hash])).rows[0].id; }
-  catch (e) { if (e.code === '23505') throw bad('Username sudah dipakai. Pilih username lain.', 409); throw e; }
-  await newSession(res, id, null); res.json({ ok: true });   // setelah daftar → pengguna membuat data CMS pertamanya
+  try {
+    id = (await db.pool.query(
+      `INSERT INTO pengguna (username, nama, hash, peran, aktif, email, hp, jabatan, status_daftar, catatan_daftar) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      [u, nama, hash, pertama ? 'admin' : 'user', !perluVerif, email, hp, jabatan, perluVerif ? 'menunggu' : 'disetujui', catatan]
+    )).rows[0].id;
+  } catch (e) { if (e.code === '23505') throw bad('Username sudah dipakai. Pilih username lain.', 409); throw e; }
+  if (perluVerif) return res.json({ ok: true, menunggu: true, pesan: 'Registrasi terkirim. Menunggu verifikasi admin / pemilik data CMS sebelum bisa masuk.' });
+  await newSession(res, id, null); res.json({ ok: true, menunggu: false });   // setelah daftar akun pertama / mode auto → langsung masuk
 }));
 app.post('/api/auth/login', wrap(async (req, res) => {
   if (authThrottled(req)) throw bad('Terlalu banyak permintaan. Coba lagi satu menit lagi.', 429);
   const b = req.body || {}; const u = String(b.username || '').trim().toLowerCase(); const k = lockKey(req, u);
   if (appLocked(k)) throw bad('Terlalu banyak percobaan salah. Coba lagi dalam beberapa menit.', 429);
   const pw = pwFrom(b.password_enc); const x = (await db.pool.query(`SELECT * FROM pengguna WHERE username = $1`, [u])).rows[0];
+  if (x && x.status_daftar === 'menunggu' && !x.aktif) throw bad('Akun Anda masih menunggu verifikasi & persetujuan admin / pemilik data CMS.', 403);
+  if (x && x.status_daftar === 'ditolak') throw bad('Pendaftaran akun Anda ditolak oleh admin.', 403);
   const ok = x && x.aktif && await checkPw(pw, x.hash); if (!ok) { appFail(k); throw bad('Username atau password salah.', 401); }
   APP_FAIL.delete(k);
   await newSession(res, x.id, null); res.json({ ok: true });   // selalu tampilkan daftar data CMS
@@ -460,7 +517,7 @@ app.get('/api/ruang', wrap(async (req, res) => {
   await Promise.all(Array.from({ length: Math.min(8, target.length) }, worker));
   res.json({ aktif: req.sesi.ruang_id, ruang: rows });
 }));
-app.post('/api/ruang', wrap(async (req, res) => { const r = await makeRuang(req.body?.nama, req.body?.db, req.sesi.pengguna_id); await db.pool.query(`UPDATE sesi SET ruang_id = $1 WHERE id = $2`, [r.id, req.sesi.id]); await db.pool.query(`UPDATE ruang SET terakhir_dibuka = now() WHERE id = $1`, [r.id]); res.json({ ok: true, id: r.id }); }));
+app.post('/api/ruang', wrap(async (req, res) => { await cekKuotaRuang(); const r = await makeRuang(req.body?.nama, req.body?.db, req.sesi.pengguna_id); await db.pool.query(`UPDATE sesi SET ruang_id = $1 WHERE id = $2`, [r.id, req.sesi.id]); await db.pool.query(`UPDATE ruang SET terakhir_dibuka = now() WHERE id = $1`, [r.id]); res.json({ ok: true, id: r.id }); }));
 app.post('/api/ruang/pilih', wrap(async (req, res) => {
   const id = Number(req.body?.id); await bolehBuka(req, id);
   await db.pool.query(`UPDATE sesi SET ruang_id = $1 WHERE id = $2`, [id, req.sesi.id]); await db.pool.query(`UPDATE ruang SET terakhir_dibuka = now() WHERE id = $1`, [id]); res.json({ ok: true });
@@ -479,7 +536,7 @@ app.post('/api/reset', wrap(async (req, res) => {   // hapus SEMUA data CMS mili
 }));
 app.get('/api/pengguna', wrap(async (req, res) => { needAdmin(req); res.json((await db.pool.query(`SELECT id, username, nama, peran, aktif, dibuat FROM pengguna ORDER BY id`)).rows); }));
 app.post('/api/pengguna', wrap(async (req, res) => {
-  needAdmin(req); const b = req.body || {}; const u = String(b.username || '').trim().toLowerCase(); const pw = pwFrom(b.password_enc);
+  needAdmin(req); await cekKuotaUser(); const b = req.body || {}; const u = String(b.username || '').trim().toLowerCase(); const pw = pwFrom(b.password_enc);
   if (!userOk(u)) throw bad('Username 3–32 karakter: huruf kecil, angka, titik, minus, atau garis bawah.'); if (pw.length < 8) throw bad('Password minimal 8 karakter.');
   if ((await db.pool.query(`SELECT 1 FROM pengguna WHERE username = $1`, [u])).rowCount) throw bad('Username sudah dipakai.', 409);
   await db.pool.query(`INSERT INTO pengguna (username, nama, hash, peran) VALUES ($1,$2,$3,$4)`, [u, String(b.nama || '').trim().slice(0, 80) || u, await hashPw(pw), b.peran === 'admin' ? 'admin' : 'user']); res.json({ ok: true });
@@ -536,34 +593,66 @@ async function cekAkses(req, modul, aksi = 'lihat') {
 const needPemilik = req => { if (!pemilikData(req)) throw bad('Hanya pemilik data CMS ini yang boleh mengelola pengguna.', 403); };
 app.get('/api/tim', wrap(async (req, res) => {
   const rid = req.sesi.ruang_id, atur = await aturApproval();
-  const pem = (await db.pool.query(`SELECT p.id, p.username, p.nama FROM ruang r JOIN pengguna p ON p.id = r.dibuat_oleh WHERE r.id = $1`, [rid])).rows[0] || null;
-  const ang = (await db.pool.query(`SELECT p.id, p.username, p.nama, p.aktif, a.dibuat_di_sini, a.ditambah FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 ORDER BY a.ditambah, p.id`, [rid])).rows
+  const pem = (await db.pool.query(`SELECT p.id, p.username, p.nama, p.email, p.hp, p.jabatan FROM ruang r JOIN pengguna p ON p.id = r.dibuat_oleh WHERE r.id = $1`, [rid])).rows[0] || null;
+  const ang = (await db.pool.query(`SELECT p.id, p.username, p.nama, p.email, p.hp, p.jabatan, p.aktif, a.dibuat_di_sini, a.ditambah FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 ORDER BY a.ditambah, p.id`, [rid])).rows
     .map(x => { const h = RULES.normAturan(atur[x.id], false, JENIS_APPROVAL); return { ...x, approval: h, akses: RULES.keAksesRingkas(h) }; });
-  res.json({ pemilik: pem, anggota: ang, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL, modul: require('./public/modul').AKSES, modulMeta: RULES.ATURAN_MODUL, aksiLabel: RULES.AKSI_LABEL, presets: RULES.PRESET_ROLE });
+  const pendaftar = pemilikData(req) ? (await db.pool.query(`SELECT id, username, nama, email, hp, jabatan, catatan_daftar, dibuat FROM pengguna WHERE status_daftar = 'menunggu' ORDER BY dibuat ASC, id ASC`)).rows : [];
+  res.json({ pemilik: pem, anggota: ang, pendaftar, kelola: pemilikData(req), saya: req.sesi.pengguna_id, jenis: JENIS_APPROVAL, modul: require('./public/modul').AKSES, modulMeta: RULES.ATURAN_MODUL, aksiLabel: RULES.AKSI_LABEL, presets: RULES.PRESET_ROLE });
 }));
 const bersihHak = (b, akses) => RULES.bersihAturan({ ...(b || {}), ...(akses && !b?.modul ? { akses } : {}) }, JENIS_APPROVAL);
 async function simpanHak(id, hak) { const atur = await aturApproval(); atur[id] = hak; await db.q(`INSERT INTO pengaturan (k, v) VALUES ('approver', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [atur]); }
 app.post('/api/tim', wrap(async (req, res) => {
   needPemilik(req); const b = req.body || {}, rid = req.sesi.ruang_id;
   const u = String(b.username || '').trim().toLowerCase(); if (!userOk(u)) throw bad('Username 3–32 karakter: huruf kecil, angka, titik, minus, atau garis bawah.');
+  const email = String(b.email || '').trim().toLowerCase().slice(0, 120), hp = String(b.hp || '').trim().slice(0, 30), jabatan = String(b.jabatan || '').trim().slice(0, 80);
+  if (email && !emailOk(email)) throw bad('Format email tidak valid.');
+  if (hp && !hpOk(hp)) throw bad('Format no. HP tidak valid.');
   let x = (await db.pool.query(`SELECT * FROM pengguna WHERE username = $1`, [u])).rows[0], baru = false;
   if (x && x.id === req.sesi.pengguna_id) throw bad('Itu akun Anda sendiri (pemilik data).');
   if (!x) {   // akun baru
+    await cekKuotaUser();
     const pw = b.password_enc ? pwFrom(b.password_enc) : ''; if (pw.length < 8) throw bad('Password minimal 8 karakter.');
     const nama = String(b.nama || '').trim().slice(0, 80); if (!nama) throw bad('Nama wajib diisi.');
-    x = (await db.pool.query(`INSERT INTO pengguna (username, nama, hash, peran) VALUES ($1,$2,$3,'user') RETURNING *`, [u, nama, await hashPw(pw)])).rows[0]; baru = true;
+    x = (await db.pool.query(`INSERT INTO pengguna (username, nama, hash, peran, email, hp, jabatan, status_daftar) VALUES ($1,$2,$3,'user',$4,$5,$6,'disetujui') RETURNING *`, [u, nama, await hashPw(pw), email, hp, jabatan])).rows[0]; baru = true;
   } else if (b.password_enc) throw bad(`Username ${u} sudah terdaftar. Kosongkan password untuk menambahkan akun yang sudah ada ini ke data CMS.`, 409);
   const ada = (await db.pool.query(`INSERT INTO ruang_anggota (ruang_id, pengguna_id, dibuat_di_sini) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1`, [rid, x.id, baru])).rowCount;
   if (!ada) throw bad(`${x.nama} sudah menjadi pengguna data CMS ini.`, 409);
   await simpanHak(x.id, bersihHak(b.approval, b.akses)); await L.catat(db, siapa(req).nama, 'tambah pengguna', 'pengguna', u, baru ? 'akun baru' : 'akun yang sudah ada');
   res.json({ ok: true, pesan: baru ? `Akun ${u} dibuat dan bisa membuka data CMS ini.` : `${x.nama} (${u}) sekarang bisa membuka data CMS ini.` });
 }));
+app.post('/api/tim/terima/:id', wrap(async (req, res) => {
+  needPemilik(req); await cekKuotaUser(); const id = Number(req.params.id), b = req.body || {}, rid = req.sesi.ruang_id;
+  const u = (await db.pool.query(`SELECT id, username, nama, email, hp, jabatan, status_daftar FROM pengguna WHERE id = $1`, [id])).rows[0];
+  if (!u || u.status_daftar !== 'menunggu') throw bad('Pendaftaran tidak ditemukan atau sudah diproses.', 404);
+  const nama = b.nama != null && String(b.nama).trim() ? String(b.nama).trim().slice(0, 80) : u.nama;
+  const email = b.email != null ? String(b.email).trim().toLowerCase().slice(0, 120) : u.email;
+  const hp = b.hp != null ? String(b.hp).trim().slice(0, 30) : u.hp;
+  const jabatan = b.jabatan != null ? String(b.jabatan).trim().slice(0, 80) : u.jabatan;
+  if (email && !emailOk(email)) throw bad('Format email tidak valid.');
+  if (hp && !hpOk(hp)) throw bad('Format no. HP tidak valid.');
+  await db.pool.query(`UPDATE pengguna SET aktif = true, status_daftar = 'disetujui', nama = $2, email = $3, hp = $4, jabatan = $5 WHERE id = $1`, [id, nama, email, hp, jabatan]);
+  await db.pool.query(`INSERT INTO ruang_anggota (ruang_id, pengguna_id, dibuat_di_sini) VALUES ($1,$2,true) ON CONFLICT (ruang_id, pengguna_id) DO NOTHING`, [rid, id]);
+  await simpanHak(id, bersihHak(b.approval, b.akses));
+  await L.catat(db, siapa(req).nama, 'setujui pendaftaran', 'pengguna', u.username, `${nama}${jabatan ? ' · ' + jabatan : ''}`);
+  res.json({ ok: true, pesan: `Pendaftaran ${nama} (@${u.username}) disetujui dan ditambahkan ke data CMS.` });
+}));
+app.post('/api/tim/tolak/:id', wrap(async (req, res) => {
+  needPemilik(req); const id = Number(req.params.id);
+  const r = (await db.pool.query(`UPDATE pengguna SET aktif = false, status_daftar = 'ditolak' WHERE id = $1 AND status_daftar = 'menunggu' RETURNING username, nama`, [id])).rows[0];
+  if (!r) throw bad('Pendaftaran tidak ditemukan atau sudah diproses.', 404);
+  await db.pool.query(`DELETE FROM sesi WHERE pengguna_id = $1`, [id]);
+  await L.catat(db, siapa(req).nama, 'tolak pendaftaran', 'pengguna', r.username, r.nama);
+  res.json({ ok: true, pesan: `Pendaftaran ${r.nama} (@${r.username}) ditolak.` });
+}));
 app.put('/api/tim/:id', wrap(async (req, res) => {
   needPemilik(req); const id = Number(req.params.id), b = req.body || {}, rid = req.sesi.ruang_id;
   const a = (await db.pool.query(`SELECT a.*, p.username, p.nama FROM ruang_anggota a JOIN pengguna p ON p.id = a.pengguna_id WHERE a.ruang_id = $1 AND a.pengguna_id = $2`, [rid, id])).rows[0]; if (!a) throw bad('Pengguna tidak ditemukan di data CMS ini.', 404);
   if (b.approval || b.akses) { const lama = (await aturApproval())[id] || {}; await simpanHak(id, bersihHak(b.approval || lama, b.akses || lama.akses)); }
-  if (a.dibuat_di_sini) {   // akun yang dibuat dari data ini: nama & password boleh diatur pemilik
+  if (a.dibuat_di_sini) {   // akun yang dibuat dari data ini: nama, kontak & password boleh diatur pemilik
     if (b.nama != null && String(b.nama).trim()) await db.pool.query(`UPDATE pengguna SET nama = $1 WHERE id = $2`, [String(b.nama).trim().slice(0, 80), id]);
+    if (b.email != null) { const em = String(b.email).trim().toLowerCase().slice(0, 120); if (em && !emailOk(em)) throw bad('Format email tidak valid.'); await db.pool.query(`UPDATE pengguna SET email = $1 WHERE id = $2`, [em, id]); }
+    if (b.hp != null) { const h = String(b.hp).trim().slice(0, 30); if (h && !hpOk(h)) throw bad('Format no. HP tidak valid.'); await db.pool.query(`UPDATE pengguna SET hp = $1 WHERE id = $2`, [h, id]); }
+    if (b.jabatan != null) await db.pool.query(`UPDATE pengguna SET jabatan = $1 WHERE id = $2`, [String(b.jabatan).trim().slice(0, 80), id]);
     if (typeof b.aktif === 'boolean') { await db.pool.query(`UPDATE pengguna SET aktif = $1 WHERE id = $2`, [b.aktif, id]); if (!b.aktif) await db.pool.query(`DELETE FROM sesi WHERE pengguna_id = $1`, [id]); }
     if (b.password_enc) { const pw = pwFrom(b.password_enc); if (pw.length < 8) throw bad('Password minimal 8 karakter.'); await db.pool.query(`UPDATE pengguna SET hash = $1 WHERE id = $2`, [await hashPw(pw), id]); await db.pool.query(`DELETE FROM sesi WHERE pengguna_id = $1`, [id]); }
   } else if (b.password_enc || b.nama != null || typeof b.aktif === 'boolean') throw bad(`Akun ${a.username} tidak dibuat dari data CMS ini; nama dan password-nya hanya bisa diubah pemilik akun.`, 403);
@@ -605,6 +694,7 @@ async function pulihkanKeRuangBaru(req, file, nama) {
   return { id: Number(id), nama, pesan: `Cadangan dipulihkan sebagai data CMS baru "${nama}".` };
 }
 app.post('/api/ruang/pulihkan', express.raw({ type: 'application/octet-stream', limit: '1gb' }), wrap(async (req, res) => {
+  await cekKuotaRuang();
   if (Buffer.isBuffer(req.body)) {   // unggahan file
     if (!req.body.length) throw bad('File cadangan kosong.');
     const tmp = path.join(os.tmpdir(), `dcms-pulih-${process.pid}-${Date.now()}.dump`); fs.writeFileSync(tmp, req.body);
@@ -621,7 +711,8 @@ app.get('/api/boot', wrap(async (req, res) => {
   const z = (await db.q(`SELECT k, v FROM pengaturan WHERE k IN ('zahir','zahir_sinkron','receipt_sinkron','proyek_tarik')`)).rows; const zv = Object.fromEntries(z.map(x => [x.k, x.v]));
   const master = await repo.masterCounts(db);
   const menunggu = (await db.q(`SELECT count(*)::int AS n FROM approvals WHERE status = 'Menunggu'`)).rows[0].n;
-  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null, proyekTarik: zv.proyek_tarik || null, master, menunggu, pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req), akses: await aksesModul(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
+  const menungguDaftar = pemilikData(req) ? (await db.pool.query(`SELECT count(*)::int AS n FROM pengguna WHERE status_daftar = 'menunggu'`)).rows[0].n : 0;
+  res.json({ pengaturan: set, zahir: zv.zahir || null, sinkron: zv.zahir_sinkron || {}, receiptSinkron: zv.receipt_sinkron || null, proyekTarik: zv.proyek_tarik || null, master, menunggu, menungguDaftar, lisensi: await infoLisensi(), pengguna: { ...pubUser(req.sesi), pemilik: pemilikData(req), hak: await hakApproval(req), akses: await aksesModul(req) }, ruang: { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama }, versi: APP_VERSION });
 }));
 app.get('/api/pengaturan', wrap(async (req, res) => { await cekAkses(req, 'settings', 'lihat'); res.json(await L.pengaturan(db)); }));
 app.put('/api/pengaturan', wrap(async (req, res) => {
@@ -1778,7 +1869,8 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Tidak ditemukan' })
 app.use((e, req, res, next) => { if (e && e.type && /^(entity|request)\./.test(e.type)) e.status = e.status || 400; if (e && e.type === 'entity.too.large') e.message = 'Data yang dikirim terlalu besar.'; else if (e && e.type === 'entity.parse.failed') e.message = 'Format data tidak valid.'; kirimGalat(req, res, e); });
 
 // start(): dipakai langsung (node server.js) maupun oleh pembungkus desktop (desktop/main.js) yang memanggilnya di proses yang sama.
-function start() {
+function start(opts = {}) {
+  LICENSE_PUB_OVERRIDE = opts.licensePubKey || null;
   if (PLAIN_LAN) console.warn('[peringatan] Mode HTTP di jaringan lokal: hanya melayani alamat IP privat. Lalu lintas tidak terenkripsi di kabel/Wi-Fi; untuk keamanan penuh isi TLS_CERT+TLS_KEY atau pakai reverse proxy HTTPS (README: "Akses dari beberapa komputer").');
   const tls = TLS_CERT && TLS_KEY ? { cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) } : null;
   return db.init().then(() => new Promise((ok, no) => { const srv = (tls ? require('https').createServer(tls, app) : require('http').createServer(app)); srv.once('error', no); srv.listen(PORT, HOST, () => { CAD.mulaiOtomatis(); const sch = tls ? 'https' : 'http'; console.log(`Dynamic CMS v${APP_VERSION} → ${sch}://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}` + (HOST === '0.0.0.0' ? ' (juga dari komputer lain lewat alamat/hostname server)' : '') + (TRUST_PROXY ? ' · di belakang reverse proxy' : '') + (DAFTAR_OPEN ? '' : ' · pendaftaran ditutup')); const ak = aksesInfo(); if (ak.alamat.length) console.log('Dari komputer lain di jaringan, buka: ' + ak.alamat.map(x => x.url).join('  atau  ')); ok(srv); }); }))

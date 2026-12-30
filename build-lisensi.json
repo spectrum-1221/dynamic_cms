@@ -1,0 +1,39 @@
+{
+  "appId": "id.co.zahir.cms.licensegen",
+  "productName": "Generator Lisensi Dynamic CMS",
+  "directories": {
+    "output": "dist-lisensi"
+  },
+  "extraMetadata": {
+    "name": "generator-lisensi-dynamic-cms",
+    "productName": "Generator Lisensi Dynamic CMS",
+    "main": "scripts/license-electron.js",
+    "dependencies": {}
+  },
+  "npmRebuild": false,
+  "nodeGypRebuild": false,
+  "files": [
+    "scripts/license-electron.js",
+    "scripts/license-gui.js",
+    "scripts/license-gui.html",
+    "scripts/license-gui-client.js",
+    "lisensi.js",
+    "keys/license-private.pem",
+    "build-resources/icon.ico",
+    "package.json",
+    "!node_modules/**"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "build-resources/icon.ico",
+    "requestedExecutionLevel": "asInvoker",
+    "artifactName": "Generator Lisensi Dynamic CMS.exe"
+  },
+  "afterPack": "scripts/winres-lisensi.js",
+  "electronVersion": "33.4.11"
+}

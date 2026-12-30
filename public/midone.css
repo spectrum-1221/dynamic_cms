@@ -925,6 +925,203 @@ input:focus,
   background: var(--m-warn);
 }
 
+/* ---- Halaman Masuk & Registrasi Akun ---- */
+.login-card {
+  max-width: 460px;
+  padding: 26px 30px 24px;
+  border: 1px solid var(--m-border);
+}
+.login-card > #authFormWrap > label,
+#regExtra > label,
+.auth-pw > label,
+.auth-grid > label {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--m-ink-2);
+  margin-bottom: 12px;
+}
+.login-card label i {
+  color: var(--m-danger);
+  font-style: normal;
+}
+.login-card label input {
+  margin-top: 5px;
+  font-weight: 400;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  margin-bottom: 18px;
+}
+.auth-tabs button {
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--m-ink-2);
+  font: 600 13.5px var(--font);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.auth-tabs button.on {
+  background: var(--m-card);
+  color: var(--m-primary);
+  box-shadow: var(--m-shadow-card);
+}
+.auth-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+}
+#regHint {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+}
+.reg-done {
+  text-align: center;
+  padding: 12px 4px 6px;
+}
+.reg-ic {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--m-success-soft);
+  color: var(--m-success);
+}
+.reg-ic svg {
+  width: 28px;
+  height: 28px;
+  stroke-width: 2.5;
+}
+.reg-done h3 {
+  font-size: 18px;
+  margin-bottom: 6px;
+}
+@media (max-width: 520px) {
+  .auth-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---- Halaman Aktivasi Lisensi Langganan ---- */
+.lic-hero {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: 440px;
+  gap: 14px;
+}
+.lic-badge {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  background: var(--m-primary-soft);
+  color: var(--m-primary);
+}
+.lic-badge svg {
+  width: 30px;
+  height: 30px;
+  stroke-width: 2;
+}
+.lic-hero h3 {
+  font-size: 24px;
+  margin: 0;
+}
+.lic-hero p {
+  margin: 0;
+  color: var(--m-ink-2);
+  font-size: 14.5px;
+}
+.lic-steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.lic-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--m-card);
+  border: 1px solid var(--m-border);
+  font-size: 13.5px;
+}
+.lic-steps li b {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--m-primary);
+  color: #fff;
+  font-size: 12px;
+  flex: none;
+}
+.lic-dev-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  margin: 12px 0 14px;
+}
+.lic-dev-lbl {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--m-muted);
+  margin-bottom: 6px;
+}
+.lic-dev-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lic-dev-row code {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--m-primary);
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+.lic-ta-lbl {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--m-ink-2);
+  margin-bottom: 14px;
+}
+.lic-ta-lbl textarea {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--m-input);
+  border-radius: 10px;
+  background: var(--m-card);
+  color: var(--m-ink);
+  font: 12.5px/1.45 var(--mono);
+  resize: vertical;
+}
+#licAlert {
+  margin: 0 0 12px;
+}
+
 /* Midone Pagination (< 1 2 >) */
 .tbl-foot {
   margin-top: 12px;

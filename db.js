@@ -94,7 +94,11 @@ const GLOBAL = [
      dibuat_di_sini boolean NOT NULL DEFAULT false, ditambah timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (ruang_id, pengguna_id))`,
   `CREATE TABLE IF NOT EXISTS sesi (
      id text PRIMARY KEY, pengguna_id int NOT NULL REFERENCES pengguna(id) ON DELETE CASCADE, ruang_id int REFERENCES ruang(id) ON DELETE SET NULL,
-     dibuat timestamptz NOT NULL DEFAULT now(), terakhir timestamptz NOT NULL DEFAULT now(), kedaluwarsa timestamptz NOT NULL)`
+     dibuat timestamptz NOT NULL DEFAULT now(), terakhir timestamptz NOT NULL DEFAULT now(), kedaluwarsa timestamptz NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS lisensi (
+     id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+     kode text NOT NULL,
+     diaktifkan timestamptz NOT NULL DEFAULT now())`
 ];
 const DATA = [
   // ---- data master Zahir (per entitas 1 tabel) ----
@@ -522,6 +526,11 @@ async function init() {
   await ensureDatabase();
   for (const s of GLOBAL) await pool.query(s);
   await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS db_name text`); await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS terakhir_dibuka timestamptz`);
+  await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS hp text NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS jabatan text NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS status_daftar text NOT NULL DEFAULT 'disetujui'`);
+  await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS catatan_daftar text NOT NULL DEFAULT ''`);
   await pool.query(`ALTER TABLE ruang DROP CONSTRAINT IF EXISTS ruang_schema_name_key`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ruang_lokasi ON ruang (coalesce(db_name, ''), schema_name)`);
   const legacy = null;   // data dari versi sebelum ada login: tetap dipakai sebagai "Ruang Utama"
