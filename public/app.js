@@ -380,7 +380,7 @@ async function muatPilih(pesan) {
 const LANG_PILL = { trial: 'info', langganan: 'ok', trial_berakhir: 'bad', berakhir: 'bad', tidak_valid: 'bad' };
 function chipLangganan(l) {
   if (!l || !l.status || l.status === 'tanpa_data') return '<span class="muted">—</span>';
-  const lv = l.status === 'langganan' && l.sisaHari != null && l.sisaHari <= 14 ? 'warn' : l.status === 'trial' && l.sisaHari <= 7 ? 'warn' : LANG_PILL[l.status] || 'abu';
+  const lv = l.status === 'trial' && l.sisaHari <= 7 ? 'warn' : LANG_PILL[l.status] || 'abu';   // berlangganan selalu hijau
   const ket = l.status === 'langganan' ? (l.paket ? `Paket ${l.paket}` : '') : l.status === 'trial' ? 'Belum berlangganan' : 'Hanya baca';
   return `<span class="pill ${lv}">${esc(l.label || l.status)}</span>${ket ? `<span class="sub">${esc(ket)}</span>` : ''}`;
 }
@@ -391,19 +391,19 @@ function akhirLangganan(l) {
   const akhir = pakaiLisensi ? l.berlaku : l.trialSampai;
   if (pakaiLisensi && !akhir) return 'Tanpa batas';
   const sisa = l.sisaHari, lewat = (sisa != null && sisa < 0) || ['berakhir', 'trial_berakhir'].includes(l.status);
-  return `<b>${esc(tgl(akhir))}</b><span class="sub${lewat ? ' neg' : sisa != null && sisa <= 14 ? ' warn-t' : ''}">${lewat ? 'sudah berakhir' : sisa != null ? (sisa === 0 ? 'berakhir hari ini' : `${angka(sisa)} hari lagi`) : ''}</span>`;
+  return `<b>${esc(tgl(akhir))}</b><span class="sub${lewat ? ' neg' : l.status === 'trial' && sisa != null && sisa <= 7 ? ' warn-t' : ''}">${lewat ? 'sudah berakhir' : sisa != null ? (sisa === 0 ? 'berakhir hari ini' : `${angka(sisa)} hari lagi`) : ''}</span>`;
 }
 // pita di atas halaman: trial (sisa hari), langganan hampir habis, atau data hanya baca
 function gambarLangganan() {
   const bar = $('#langBar'), l = S.boot?.lisensi; if (!bar) return;
   if (!l || l.status === 'tanpa_data' || (l.status === 'langganan' && (l.sisaHari == null || l.sisaHari > 14))) { bar.hidden = true; return; }
   const bisa = S.boot.pengguna?.pemilik || S.boot.pengguna?.peran === 'admin';
-  const aksi = bisa ? `<a class="btn small" href="#/settings" data-langganan>${l.aktif ? 'Tempel kode lisensi' : 'Aktifkan langganan'}</a>` : '<span class="small">Minta pemilik data CMS ini menempel kode lisensi.</span>';
+  const aksi = bisa ? `<a class="btn small" href="#/settings" data-langganan>${l.status === 'langganan' ? 'Perpanjang' : l.aktif ? 'Tempel kode lisensi' : 'Aktifkan langganan'}</a>` : '<span class="small">Minta pemilik data CMS ini menempel kode lisensi.</span>';
   const teks = l.status === 'trial' ? `<b>Trial</b> · tersisa ${angka(l.sisaHari)} hari (sampai ${tgl(l.trialSampai)}). Setelah itu data ini hanya bisa dibaca sampai kode lisensi ditempel.`
-    : l.status === 'langganan' ? `<b>Langganan ${esc(l.paket || '')}</b> berakhir dalam ${angka(l.sisaHari)} hari (${tgl(l.berlaku)}). Minta kode perpanjangan ke penyedia Dynamic CMS.`
+    : l.status === 'langganan' ? `<b>Berlangganan</b>${l.paket ? ` · Paket ${esc(l.paket)}` : ''} — aktif sampai ${tgl(l.berlaku)} (${l.sisaHari === 0 ? 'hari ini terakhir' : angka(l.sisaHari) + ' hari lagi'}). Untuk perpanjangan, minta kode baru ke penyedia Dynamic CMS sebelum tanggal tersebut.`
     : `<b>${esc(l.label)} — data hanya baca.</b> ${esc(l.pesan.replace(/ Data hanya bisa dibaca.*$/, ''))} Data, laporan, ekspor, dan cadangan tetap bisa dibuka; tambah, ubah, hapus, dan kirim/tarik Zahir dinonaktifkan.`;
-  bar.className = 'lang-bar ' + (l.aktif ? (l.status === 'trial' && l.sisaHari > 7 ? 'info' : 'warn') : 'bad');
-  bar.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${l.aktif ? '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' : '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'}</svg><span class="lb-t">${teks}</span>${aksi}`;
+  bar.className = 'lang-bar ' + (l.status === 'langganan' ? 'ok' : l.aktif ? (l.sisaHari > 7 ? 'info' : 'warn') : 'bad');
+  bar.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${l.status === 'langganan' ? '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 10"/>' : l.aktif ? '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' : '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'}</svg><span class="lb-t">${teks}</span>${aksi}`;
   bar.hidden = false;
 }
 document.addEventListener('click', e => { if (e.target.closest('[data-langganan]')) setTimeout(() => $('#langPanel')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 350); });
@@ -2236,7 +2236,7 @@ function dlgPengguna(a, verif = false) {
   };
 }
 function panelLangganan(lic, bisa) {
-  const pill = `<span class="pill ${lic.status === 'langganan' && lic.sisaHari != null && lic.sisaHari <= 14 ? 'warn' : LANG_PILL[lic.status] || 'abu'}">${esc(lic.label || '—')}</span>`;
+  const pill = `<span class="pill ${LANG_PILL[lic.status] || 'abu'}">${esc(lic.label || '—')}${lic.status === 'langganan' && lic.paket ? ' · Paket ' + esc(lic.paket) : ''}</span>`;
   const baris = [['Status', lic.status === 'trial' ? `Trial — tersisa ${angka(lic.sisaHari)} hari` : lic.aktif ? 'Berlangganan' : `${lic.label} — hanya baca`],
     ['Masa trial', lic.trialMulai ? `${tgl(lic.trialMulai)} s.d. ${tgl(lic.trialSampai)} (${lic.trialHari} hari)` : '—'],
     ...(lic.id ? [['Atas nama', lic.klien || '—'], ['Paket', lic.paket || '—'], ['ID lisensi', `<span class="mono">${esc(lic.id)}</span>`, true], ['Berlaku sampai', lic.berlaku ? `${tgl(lic.berlaku)}${lic.sisaHari != null ? ` (${lic.sisaHari >= 0 ? angka(lic.sisaHari) + ' hari lagi' : 'sudah lewat'})` : ''}` : 'Tanpa batas waktu'], ['Kuota pengguna', lic.maxUser ? `${lic.maxUser} pengguna untuk data ini` : 'Tak terbatas'], ['Diaktifkan', waktu(lic.diaktifkan) || '—']] : [])];

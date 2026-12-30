@@ -905,6 +905,7 @@ table .dd-cari{right:2px;width:24px;height:24px}
 .lang-bar[hidden]{display:none}
 .lang-bar svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .lang-bar .lb-t{flex:1;min-width:0}.lang-bar .btn{flex:none}
+.lang-bar.ok{background:var(--green-50);border-color:#BFE3CC;color:#1E6B3E}
 .lang-bar.info{background:var(--blue-50);border-color:#CFE2F2;color:#164E7E}
 .lang-bar.warn{background:var(--amber-50);border-color:#F1DFB8;color:#7A5410}
 .lang-bar.bad{background:var(--red-50);border-color:#F3CEC8;color:#8E2A1E}
