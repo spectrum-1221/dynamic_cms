@@ -482,6 +482,9 @@ input.in-angka{text-align:right;font-variant-numeric:tabular-nums}
 .cs-vs>div{display:grid;grid-template-columns:150px 1fr 56px;align-items:center;gap:12px;font-size:13.5px}
 .cs-vs b{text-align:right;font-variant-numeric:tabular-nums}
 .cs-t .cs-row{cursor:pointer}
+.cs-t .cs-grp td{background:#EEF4FA;border-top:2px solid #D5E3F0;font-size:13.5px}.cs-t .cs-grp td.num{font-weight:600}
+.cs-subw{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;white-space:nowrap;cursor:pointer}.cs-subw input{width:16px;height:16px;margin:0}
+.cs-gab{margin:-4px 0 10px}
 .cs-t .cs-row:hover td{background:#F7FAFD}
 .cs-t .cs-row:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .cs-t .cs-car{display:inline-block;width:16px;color:var(--muted);transition:transform .15s ease}
@@ -857,3 +860,38 @@ tr.rev-ubah td { background: rgba(227, 146, 32, .08); }
 .co-cari{display:flex;align-items:center;gap:10px;margin:0 0 10px}
 .co-cari input{flex:1;max-width:420px}
 .tbl.co tr.hide{display:none}
+
+/* kaca pembesar di isian berdaftar + jendela pencarian */
+.dd-auto.dd-ada-cari input{padding-right:58px!important}
+.dd-ada-cari .dd-ikon{right:32px}
+.dd-cari{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:26px;height:26px;display:flex;align-items:center;justify-content:center;border:0;border-radius:7px;background:transparent;color:var(--blue);cursor:pointer;padding:0}
+.dd-cari svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.dd-cari:hover{background:var(--blue-50)}
+.dd-auto input:disabled~.dd-cari,.dd-auto input[readonly]~.dd-cari{display:none}
+.dd-auto.dd-ada-cari:has(input:disabled) input{padding-right:10px!important}
+/* di tabel baris transaksi: kaca pembesar menggantikan panah supaya kolom tidak sempit (dropdown tetap muncul saat kolom diklik) */
+.trx-grid .dd-auto.dd-ada-cari input,.tbl .dd-auto.dd-ada-cari input,table .dd-auto.dd-ada-cari input{padding-right:28px!important}
+.trx-grid .dd-ada-cari .dd-ikon,.tbl .dd-ada-cari .dd-ikon,table .dd-ada-cari .dd-ikon{display:none}
+table .dd-cari{right:2px;width:24px;height:24px}
+.trx-grid .dd-cari,.tbl .dd-cari{right:2px;width:24px;height:24px}
+.cari-dlg{width:min(760px,calc(100vw - 32px));padding:0}
+.cari-q{display:flex;align-items:center;gap:10px;margin:4px 22px 10px;padding:0 12px;border:1px solid #D5DDE6;border-radius:10px;background:#fff}
+.cari-q:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-50)}
+.cari-q svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round}
+.cari-q input{flex:1;min-width:0;height:42px;border:0!important;outline:0;box-shadow:none!important;padding:0!important;font-size:15px;background:transparent}
+.cari-n{white-space:nowrap}
+.cari-b{height:min(52vh,460px);overflow:auto;margin:0 22px;border:1px solid var(--line);border-radius:10px}
+.cari-t{margin:0}.cari-t thead th{position:sticky;top:0;z-index:1}
+.cari-t td:first-child{width:42%}
+.cari-t tbody tr[data-i]{cursor:pointer}
+.cari-t tbody tr[data-i]:hover td{background:#F7FAFD}
+.cari-t tbody tr.on td{background:var(--blue-50)}
+.cari-t tbody tr.pilih td:first-child b::after{content:" ✓";color:var(--blue)}
+.cari-kosong{text-align:center;color:var(--muted);padding:28px 12px!important}
+.cari-dlg .dlg-f{margin-top:12px;align-items:center}.cari-tip{margin-right:auto}
+@media (max-width:640px){.cari-tip{display:none}}
+/* kaca pembesar pada pilihan (select) */
+.dd-sel-cari .dd-btn{padding-right:36px}
+.dd-sel-cari>.dd-cari{right:6px}
+.dd-wrap:has(select:disabled)>.dd-cari{display:none}
+.dd-wrap.dd-sel-cari:has(select:disabled) .dd-btn{padding-right:10px}

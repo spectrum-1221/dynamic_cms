@@ -53,6 +53,13 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     const rk = await A.api('/api/project/PRJ-INDUK/rekap');
     assert.deepStrictEqual(rk.baris.map(x => [x.kode, x.tingkat, x.rab]), [['PRJ-INDUK', 0, 10000000], ['PRJ-SUB-1', 1, 50000000]]);
     assert.strictEqual(rk.total.rab, 60000000); assert.deepStrictEqual([rk.total.budget, rk.total.subBudget, rk.total.kontrak], [500000000, 200000000, 700000000]);
+    // Project Costing gabungan: induk + sub-proyek, pos dikelompokkan per proyek; budget total = estimasi biaya induk
+    const cg = await A.api('/api/costing/PRJ-INDUK?sub=1');
+    assert.strictEqual(cg.gabung, true); assert.deepStrictEqual(cg.kodeProyek, ['PRJ-INDUK', 'PRJ-SUB-1']);
+    assert.deepStrictEqual(cg.pos.map(x => [x.proyek, x.material, x.budget]), [['PRJ-INDUK', 'Manajemen kawasan', 10000000], ['PRJ-SUB-1', 'Pondasi blok A', 50000000]]);
+    assert.deepStrictEqual([cg.ringkas.rab, cg.ringkas.budget, cg.proyekList.map(x => [x.kode, x.tingkat, x.budget])], [60000000, 500000000, [['PRJ-INDUK', 0, 10000000], ['PRJ-SUB-1', 1, 200000000]]]);
+    const c1 = await A.api('/api/costing/PRJ-INDUK'); assert.ok(!c1.gabung); assert.deepStrictEqual(c1.pos.map(x => x.material), ['Manajemen kawasan']);
+    assert.strictEqual((await A.api('/api/costing/PRJ-SUB-1?sub=1')).gabung, false);   // tanpa sub-proyek: sama seperti biasa
     // kirim sub-proyek ke Zahir: induk ikut dikirim lebih dulu sebagai is_parent, sub membawa parent {id}
     await A.api(`/api/m/project/${sub.row.id}/zahir`, { body: {} });
     const lg = await (await fetch(E.zahir + '/__log')).json();
