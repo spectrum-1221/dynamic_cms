@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.7.0
+# Dynamic CMS — Contractor Management System v1.7.1
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -83,7 +83,7 @@ Semua aturan bisnis dijalankan di server dalam satu transaksi PostgreSQL (`logik
   - **Trial** — 30 hari sejak data dibuat (ubah lewat env `TRIAL_HARI`). Tanggal mulai trial juga disimpan di dalam data, jadi data yang dipulihkan dari cadangan tetap membawa tanggal trial aslinya.
   - **Berlangganan** — kode lisensi `DCMS1…` ditempel di **Pengaturan → Langganan data CMS ini** (hanya pemilik data / admin). Satu kode lisensi hanya untuk satu data CMS; kode perpanjangan dengan ID lisensi yang sama boleh ditempel ulang di data yang sama. Kuota pengguna paket (`maxUser`) dihitung per data (pemilik + anggota).
   - **Trial berakhir / Langganan berakhir / Lisensi tidak sah** — data **hanya baca**: semua halaman, laporan, ekspor, dan cadangan tetap bisa dibuka; tambah, ubah, hapus, kirim & tarik Zahir ditolak (HTTP 402 `hanyaBaca`) sampai kode lisensi baru ditempel.
-- Pita status di atas halaman (trial, langganan ≤ 14 hari lagi, hanya baca) dan kolom **Langganan** di daftar data CMS.
+- Pita status di atas halaman (trial, langganan ≤ 14 hari lagi, hanya baca) dan kolom **Langganan** (status + nama paket) serta **Masa berakhir** (tanggal akhir trial/langganan + sisa hari) di daftar data CMS.
 - Kode lisensi lama (satu untuk seluruh aplikasi, versi 1.6.x) otomatis dipindah ke data CMS yang terakhir dibuka saat pertama dijalankan.
 - Generator lisensi tetap sama (`npm run lisensi` / Generator Lisensi). Isian *Maksimal Data CMS* tidak dipakai lagi.
 

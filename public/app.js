@@ -380,9 +380,18 @@ async function muatPilih(pesan) {
 const LANG_PILL = { trial: 'info', langganan: 'ok', trial_berakhir: 'bad', berakhir: 'bad', tidak_valid: 'bad' };
 function chipLangganan(l) {
   if (!l || !l.status || l.status === 'tanpa_data') return '<span class="muted">—</span>';
-  const ket = l.status === 'trial' ? `${l.sisaHari} hari lagi` : l.status === 'langganan' ? (l.berlaku ? `s.d. ${tgl(l.berlaku)}` : 'tanpa batas') : 'hanya baca';
   const lv = l.status === 'langganan' && l.sisaHari != null && l.sisaHari <= 14 ? 'warn' : l.status === 'trial' && l.sisaHari <= 7 ? 'warn' : LANG_PILL[l.status] || 'abu';
-  return `<span class="pill ${lv}">${esc(l.label || l.status)}${l.status === 'langganan' && l.paket ? ' · ' + esc(l.paket) : ''}</span><span class="sub">${esc(ket)}</span>`;
+  const ket = l.status === 'langganan' ? (l.paket ? `Paket ${l.paket}` : '') : l.status === 'trial' ? 'Belum berlangganan' : 'Hanya baca';
+  return `<span class="pill ${lv}">${esc(l.label || l.status)}</span>${ket ? `<span class="sub">${esc(ket)}</span>` : ''}`;
+}
+// kolom Masa berakhir: tanggal akhir trial atau akhir langganan, dengan sisa hari
+function akhirLangganan(l) {
+  if (!l || !l.status || l.status === 'tanpa_data') return '<span class="muted">—</span>';
+  const pakaiLisensi = ['langganan', 'berakhir', 'tidak_valid'].includes(l.status);
+  const akhir = pakaiLisensi ? l.berlaku : l.trialSampai;
+  if (pakaiLisensi && !akhir) return 'Tanpa batas';
+  const sisa = l.sisaHari, lewat = (sisa != null && sisa < 0) || ['berakhir', 'trial_berakhir'].includes(l.status);
+  return `<b>${esc(tgl(akhir))}</b><span class="sub${lewat ? ' neg' : sisa != null && sisa <= 14 ? ' warn-t' : ''}">${lewat ? 'sudah berakhir' : sisa != null ? (sisa === 0 ? 'berakhir hari ini' : `${angka(sisa)} hari lagi`) : ''}</span>`;
 }
 // pita di atas halaman: trial (sisa hari), langganan hampir habis, atau data hanya baca
 function gambarLangganan() {
@@ -401,8 +410,8 @@ document.addEventListener('click', e => { if (e.target.closest('[data-langganan]
 function gambarPilih() {
   const q = $('#pQ').value.trim().toLowerCase(); const rows = PILIH.filter(r => !q || (r.nama + ' ' + (r.zahir || '')).toLowerCase().includes(q));
   $('#pCnt').textContent = `${PILIH.length} data CMS`;
-  $('#pBody').innerHTML = rows.length ? rows.map(r => `<tr class="r${PILIH.indexOf(r) === pSel ? ' sel' : ''}" data-id="${r.id}" data-i="${PILIH.indexOf(r)}" tabindex="0"><td><div class="nm">${esc(r.nama)}</div><div class="sl">${r.dibagikan ? `Dibagikan oleh ${esc(r.pembuat || '-')}` : esc(r.db_name || '')}</div></td><td>${r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'}</td><td class="num">${r.proyek ?? '—'}</td><td class="num">${r.menunggu ? `<span class="badge expired">${r.menunggu}</span>` : '0'}</td><td>${chipLangganan(r.langganan)}</td><td>${waktu(r.terakhir_dibuka) || '—'}</td></tr>`).join('')
-    : `<tr><td colspan="6"><div class="empty">${PILIH.length ? 'Tidak ada yang cocok.' : 'Belum ada data CMS. Buat data pertama Anda.'}</div></td></tr>`;
+  $('#pBody').innerHTML = rows.length ? rows.map(r => `<tr class="r${PILIH.indexOf(r) === pSel ? ' sel' : ''}" data-id="${r.id}" data-i="${PILIH.indexOf(r)}" tabindex="0"><td><div class="nm">${esc(r.nama)}</div><div class="sl">${r.dibagikan ? `Dibagikan oleh ${esc(r.pembuat || '-')}` : esc(r.db_name || '')}</div></td><td>${r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'}</td><td class="num">${r.proyek ?? '—'}</td><td class="num">${r.menunggu ? `<span class="badge expired">${r.menunggu}</span>` : '0'}</td><td>${chipLangganan(r.langganan)}</td><td>${akhirLangganan(r.langganan)}</td><td>${waktu(r.terakhir_dibuka) || '—'}</td></tr>`).join('')
+    : `<tr><td colspan="7"><div class="empty">${PILIH.length ? 'Tidak ada yang cocok.' : 'Belum ada data CMS. Buat data pertama Anda.'}</div></td></tr>`;
 }
 $('#pQ').addEventListener('input', gambarPilih);
 // satu klik langsung membuka data (sebelumnya klik pertama menggambar ulang tabel sehingga klik dua kali tidak pernah sampai)
