@@ -128,6 +128,63 @@ function jadikanAuto(inp) {
   inp.addEventListener('input', () => { if (DD.anchor === inp) { DD.items = daftar(); DD.aktif = 0; isiDD(); } else if (document.activeElement === inp) buka(); });
   inp.addEventListener('keydown', e => { if (DD.anchor === inp) kunciDD(e); else if (e.key === 'ArrowDown') { e.preventDefault(); buka(); } });
   inp.addEventListener('blur', () => setTimeout(() => { if (DD.anchor === inp && document.activeElement !== inp) tutupDD(); }, 120));
+  // tombol kaca pembesar: buka jendela pencarian (selain dropdown) — tidak dipasang bila kolom sudah punya tombol pilih sendiri atau berada di bilah filter
+  if (!inp.closest('.pick')?.querySelector('.pick-btn') && !inp.closest('.tools') && !('nocari' in inp.dataset)) {
+    w.classList.add('dd-ada-cari'); const b = document.createElement('button'); b.type = 'button'; b.className = 'dd-cari'; b.tabIndex = -1;
+    b.title = 'Cari (F2)'; b.setAttribute('aria-label', 'Cari ' + judulCari(inp)); b.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>';
+    b.addEventListener('pointerdown', e => e.preventDefault());
+    b.addEventListener('click', () => { if (!inp.disabled && !inp.readOnly) { tutupDD(); bukaCari(inp, daftar()); } });
+    inp.addEventListener('keydown', e => { if (e.key === 'F2' && !inp.disabled && !inp.readOnly) { e.preventDefault(); tutupDD(); bukaCari(inp, daftar()); } });
+    w.appendChild(b);
+  }
+}
+// judul jendela pencarian: label isian, judul kolom tabel, atau placeholder
+function judulCari(inp) {
+  const lbl = inp.closest('label,.f')?.querySelector(':scope > span')?.textContent; if (lbl) return lbl.replace('*', '').trim();
+  const td = inp.closest('td'), th = td && td.closest('table')?.tHead?.rows[0]?.cells[td.cellIndex]?.textContent; if (th && th.trim()) return th.trim();
+  return (inp.placeholder || 'pilihan').replace(/^(Cari|Ketik atau pilih|Pilih)\s+/i, '');
+}
+/* ---------- jendela pencarian (kaca pembesar) untuk isian berdaftar ---------- */
+const CARI = { el: null, inp: null, items: [], lihat: [], aktif: 0 };
+function cariEl() {
+  if (CARI.el) return CARI.el;
+  const d = document.createElement('dialog'); d.className = 'dlg cari-dlg'; d.innerHTML = `<div class="dlg-h"><h3 class="cari-j">Cari</h3><button class="icon-btn" type="button" data-tutup aria-label="Tutup"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="cari-q"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input type="search" autocomplete="off" placeholder="Ketik kode atau nama, boleh beberapa kata" aria-label="Kata pencarian"><span class="cari-n muted small"></span></div>
+    <div class="cari-b"><table class="tbl cari-t"><thead><tr><th>Pilihan</th><th>Keterangan</th></tr></thead><tbody></tbody></table></div>
+    <div class="dlg-f"><span class="muted small cari-tip">↑ ↓ pilih baris · Enter gunakan · Esc tutup</span><button class="btn ghost" type="button" data-tutup>Batal</button><button class="btn primary" type="button" data-pakai>Gunakan</button></div>`;
+  document.body.appendChild(d); CARI.el = d;
+  const q = d.querySelector('.cari-q input');
+  q.addEventListener('input', () => { CARI.aktif = 0; isiCari(); });
+  q.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sorotCari(CARI.aktif + (e.key === 'ArrowDown' ? 1 : -1)); }
+    else if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); sorotCari(CARI.aktif + (e.key === 'PageDown' ? 10 : -10), true); }
+    else if (e.key === 'Enter') { e.preventDefault(); pakaiCari(CARI.aktif); } });
+  d.addEventListener('click', e => { if (e.target.closest('[data-tutup]')) return d.close(); if (e.target.closest('[data-pakai]')) return pakaiCari(CARI.aktif);
+    const tr = e.target.closest('tr[data-i]'); if (tr) { if (e.detail > 1 || CARI.aktif === +tr.dataset.i) pakaiCari(+tr.dataset.i); else sorotCari(+tr.dataset.i); } });
+  d.addEventListener('close', () => { const a = CARI.inp; CARI.inp = null; if (a && document.contains(a)) a.focus({ preventScroll: true }); });
+  return d;
+}
+function isiCari() {
+  const d = CARI.el, kata = d.querySelector('.cari-q input').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const daftar = CARI.items.filter(x => { const t = (x.v + ' ' + x.l).toLowerCase(); return kata.every(k => t.includes(k)); }); CARI.lihat = daftar;
+  const MAKS = 300; if (CARI.aktif >= daftar.length) CARI.aktif = 0;
+  const kini = String(VAL.get.call(CARI.inp) || '');
+  d.querySelector('.cari-n').textContent = !CARI.items.length ? '' : daftar.length > MAKS ? `${angka(MAKS)} dari ${angka(daftar.length)} — persempit kata pencarian` : `${angka(daftar.length)} dari ${angka(CARI.items.length)}`;
+  d.querySelector('tbody').innerHTML = daftar.length ? daftar.slice(0, MAKS).map((x, i) => `<tr data-i="${i}" class="${i === CARI.aktif ? 'on' : ''}${x.v === kini ? ' pilih' : ''}" aria-selected="${i === CARI.aktif}"><td><b>${esc(x.v)}</b></td><td>${esc(x.l && x.l !== x.v ? x.l : '')}</td></tr>`).join('')
+    : `<tr><td colspan="2" class="cari-kosong">${CARI.items.length ? 'Tidak ada yang cocok. Coba kata lain atau lebih pendek.' : 'Belum ada pilihan untuk kolom ini.'}</td></tr>`;
+  d.querySelector('[data-pakai]').disabled = !daftar.length;
+  d.querySelector('tbody tr.on')?.scrollIntoView({ block: 'nearest' });
+}
+function sorotCari(i, jepit = false) { const n = Math.min(CARI.lihat.length, 300); if (!n) return; CARI.aktif = jepit ? Math.max(0, Math.min(n - 1, i)) : (i + n) % n;
+  for (const tr of CARI.el.querySelectorAll('tbody tr[data-i]')) { const on = +tr.dataset.i === CARI.aktif; tr.classList.toggle('on', on); tr.setAttribute('aria-selected', String(on)); if (on) tr.scrollIntoView({ block: 'nearest' }); } }
+function pakaiCari(i) { const x = CARI.lihat[i], inp = CARI.inp; if (!x || !inp) return; CARI.el.close();
+  VAL.set.call(inp, x.v); inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(tutupDD, 0); }
+function bukaCari(inp, items) {
+  const d = cariEl(); CARI.inp = inp; CARI.items = items; const kini = String(VAL.get.call(inp) || '');
+  d.querySelector('.cari-j').textContent = 'Cari ' + judulCari(inp).toLowerCase();
+  const q = d.querySelector('.cari-q input'); q.value = kini && !items.some(x => x.v === kini) ? kini : '';   // teks yang sudah diketik (belum cocok) langsung jadi kata pencarian
+  CARI.aktif = 0; isiCari(); const j = CARI.lihat.findIndex(x => x.v === kini); if (j > 0) sorotCari(j, true);
+  if (!d.open) d.showModal(); q.focus();
 }
 new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) {
   if (n.matches?.('select')) jadikanSelect(n); n.querySelectorAll?.('select').forEach(jadikanSelect);
@@ -990,36 +1047,42 @@ function dlgBiaya() {
 
 /* ---------- laporan ---------- */
 /* ---------- Project Costing: Budget → Committed → Actual per pos RAB ---------- */
-const CST = { buka: new Set(), tarik: {} };
+const CST = { buka: new Set(), tarik: {}, sub: true };
+const subCosting = fp => CST.sub && turunanProyek(fp).size > 1;
 async function pgCosting() {
   const proyek = await muat('project', true);
   const fp = proyek.some(p => p.projectCode === TAB.filterP) ? TAB.filterP : proyek[0]?.projectCode || ''; TAB.filterP = fp;
   $('#page').innerHTML = `<div class="phead"><div><h2>Project Costing</h2><p>Budget, komitmen PO, dan biaya actual per pos anggaran (RAB). Actual diambil dari buku besar Zahir per proyek dan pemakaian material.</p></div>
-    <div class="row"><select id="cP" class="dsb-f" aria-label="Pilih proyek">${proyek.map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === fp ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>
+    <div class="row"><select id="cP" class="dsb-f" aria-label="Pilih proyek">${opsiProyekPohon(fp)}</select>${fp && turunanProyek(fp).size > 1 ? `<label class="chk cs-subw"><input type="checkbox" id="cSub"${CST.sub ? ' checked' : ''}><span>Sertakan sub-proyek <small class="muted">(${turunanProyek(fp).size - 1})</small></span></label>` : ''}
     <button class="btn" type="button" id="cTarik"${fp ? '' : ' disabled'}>${ik('zahir')}Tarik dari Zahir</button><button class="btn small" type="button" id="cCsv"${fp ? '' : ' disabled'}>${ik('unduh')}CSV</button><button class="btn small" type="button" id="cCetak"${fp ? '' : ' disabled'}>${ik('cetak')}Cetak</button><a class="btn ghost" href="#/cost/daftar">Daftar biaya & penyesuaian</a></div></div>
     <div id="cIsi">${fp ? '<div class="lap-load"><span class="spin"></span>Menghitung biaya proyek…</div>' : '<div class="empty">Belum ada proyek. Buat proyek di Project Management.</div>'}</div>`;
   $('#cP').onchange = e => { TAB.filterP = e.target.value; pgCosting(); };
+  if ($('#cSub')) $('#cSub').onchange = e => { CST.sub = e.target.checked; pgCosting(); };
   $('#cTarik').onclick = () => tarikGL(fp, true);
-  $('#cCsv').onclick = () => { const d = CST.data; if (!d) return; const kol = [['rabDoc', 'No. RAB'], ['kode', 'Kode'], ['material', 'Pos anggaran'], ['type', 'Jenis'], ['wbs', 'WBS'], ['budget', 'Budget'], ['committed', 'Committed'], ['actual', 'Actual'], ['sisa', 'Sisa'], ['pakai', 'Terpakai %'], ['status', 'Status']];
-    const rows = [...d.pos.map(x => ({ ...x, pakai: Math.round(x.pakai * 10) / 10 })), ...(d.lain.length ? [{ rabDoc: '', kode: '', material: 'Biaya tanpa pos RAB', type: '', wbs: '', budget: 0, committed: 0, actual: d.ringkas.lain, sisa: 0, pakai: 0, status: 'Perlu dipetakan' }] : [])];
+  $('#cCsv').onclick = () => { const d = CST.data; if (!d) return; const kol = [...(d.gabung ? [['proyek', 'Proyek']] : []), ['rabDoc', 'No. RAB'], ['kode', 'Kode'], ['material', 'Pos anggaran'], ['type', 'Jenis'], ['wbs', 'WBS'], ['budget', 'Budget'], ['committed', 'Committed'], ['actual', 'Actual'], ['sisa', 'Sisa'], ['pakai', 'Terpakai %'], ['status', 'Status']];
+    const rows = [...d.pos.map(x => ({ ...x, pakai: Math.round(x.pakai * 10) / 10 })), ...(d.lain.length ? [{ proyek: '', rabDoc: '', kode: '', material: 'Biaya tanpa pos RAB', type: '', wbs: '', budget: 0, committed: 0, actual: d.ringkas.lain, sisa: 0, pakai: 0, status: 'Perlu dipetakan' }] : [])];
     unduhCSV(`costing-${fp}-${hariIni()}`, kol, rows); };
-  $('#cCetak').onclick = () => { const d = CST.data, t = $('#cIsi .cs-t'); if (!d || !t) return; cetak(`Project Costing — ${d.proyek.kode} ${d.proyek.nama}`, t.outerHTML); };
+  $('#cCetak').onclick = () => { const d = CST.data, t = $('#cIsi .cs-t'); if (!d || !t) return; cetak(`Project Costing — ${d.proyek.kode} ${d.proyek.nama}${d.gabung ? ' (termasuk sub-proyek)' : ''}`, t.outerHTML); };
   if (!fp) return;
   await gambarCosting(fp);
   // tarik otomatis bila sudah masuk Zahir dan terakhir ditarik > 15 menit lalu
-  const d = CST.data; const lama = !d?.sinkron || Date.now() - Date.parse(d.sinkron.waktu) > 15 * 60e3;
+  const d = CST.data; const lama = !d?.sinkron || (d.gabung && !d.sinkronSemua) || Date.now() - Date.parse(d.sinkron.waktu) > 15 * 60e3;
   if (lama && S.boot.zahir && zs.get() && !CST.tarik[fp]) tarikGL(fp, false);
 }
 async function tarikGL(fp, manual) {
   const st = $('#cSync'); CST.tarik[fp] = true; if (st) st.innerHTML = '<span class="spin kecil"></span>Menarik buku besar Zahir…';
-  try { const f = () => api(`/api/costing/${encodeURIComponent(fp)}/tarik`, { body: {} }); const r = manual ? await denganZahir(f) : await f(); if (manual) toast(r.pesan, 'sukses'); if (TAB.filterP === fp && HAL === 'cost') await gambarCosting(fp); }
+  try {
+    const daftar = subCosting(fp) ? [...turunanProyek(fp)] : [fp]; let n = 0, pesan = '';
+    for (const k of daftar) { if (st && daftar.length > 1) st.innerHTML = `<span class="spin kecil"></span>Menarik buku besar Zahir ${++n}/${daftar.length} (${esc(k)})…`;
+      const f = () => api(`/api/costing/${encodeURIComponent(k)}/tarik`, { body: {} }); const r = manual ? await denganZahir(f) : await f(); pesan = daftar.length > 1 ? `Buku besar ${daftar.length} proyek (induk + sub-proyek) sudah ditarik.` : r.pesan; }
+    if (manual) toast(pesan, 'sukses'); if (TAB.filterP === fp && HAL === 'cost') await gambarCosting(fp); }
   catch (x) { if (manual) toast(x.message, 'galat'); else if ($('#cSync')) $('#cSync').innerHTML = `<span class="neg">Gagal menarik otomatis: ${esc(x.message)}</span>`; }
   finally { setTimeout(() => { delete CST.tarik[fp]; }, 15 * 60e3); }
 }
 async function gambarCosting(fp) {
-  let d; try { d = CST.data = await api('/api/costing/' + encodeURIComponent(fp)); } catch (x) { $('#cIsi').innerHTML = `<div class="hint bad">${esc(x.message)}</div>`; return; }
+  let d; try { d = CST.data = await api('/api/costing/' + encodeURIComponent(fp) + (subCosting(fp) ? '?sub=1' : '')); } catch (x) { $('#cIsi').innerHTML = `<div class="hint bad">${esc(x.message)}</div>`; return; }
   const r = d.ringkas, set = S.boot.pengaturan; const selisihNeg = r.selisih < -0.5;
-  const gap = r.pctBiaya - r.progres; const kpi = [['Budget', r.budget, d.proyek.budget ? 'Estimasi biaya proyek' : 'Total RAB (estimasi biaya kosong)'], ['Committed', r.committed, 'PO terbuka (belum jadi actual)'], ['Actual', r.actual, r.lain ? `termasuk ${rpRingkas(r.lain)} tanpa pos RAB` : 'Sudah menjadi biaya'],
+  const gap = r.pctBiaya - r.progres; const kpi = [['Budget', r.budget, d.gabung ? (d.budgetDari === 'induk' ? 'Estimasi biaya proyek induk' : 'Jumlah budget sub-proyek') : d.proyek.budget ? 'Estimasi biaya proyek' : 'Total RAB (estimasi biaya kosong)'], ['Committed', r.committed, 'PO terbuka (belum jadi actual)'], ['Actual', r.actual, r.lain ? `termasuk ${rpRingkas(r.lain)} tanpa pos RAB` : 'Sudah menjadi biaya'],
     ['Sisa budget', r.sisa, `${angka(Math.round(r.pctPakai))}% terpakai`, r.sisa < 0 ? 'bad' : r.pctPakai >= N(set.criticalAt || 90) ? 'warn' : ''], ['Perkiraan biaya akhir', r.akhir, 'Actual + committed + sisa pos'], [selisihNeg ? 'Perkiraan over budget' : 'Perkiraan di bawah budget', Math.abs(r.selisih), d.proyek.kontrak ? `Laba kotor perkiraan ${rpRingkas(r.laba)}` : '', selisihNeg ? 'bad' : 'ok']];
   const baris = (x, i) => `<tr class="cs-row${CST.buka.has(x.id) ? ' open' : ''}" data-pos="${esc(x.id)}" tabindex="0" aria-expanded="${CST.buka.has(x.id)}"><td><span class="cs-car" aria-hidden="true">▸</span><b>${esc(x.material)}</b><span class="sub">${esc([x.rabDoc && x.rabDoc + '/' + x.line, x.kode, x.wbs].filter(Boolean).join(' · '))}</span></td>
     <td>${x.type === 'Jasa' ? '<span class="pill info">Jasa</span>' : '<span class="pill abu">Barang</span>'}</td><td class="num">${rp(x.budget)}</td><td class="num">${rp(x.committed)}</td><td class="num">${rp(x.actual)}</td><td class="num${x.sisa < 0 ? ' neg' : ''}">${rp(x.sisa)}</td>
@@ -1027,7 +1090,8 @@ async function gambarCosting(fp) {
     ${CST.buka.has(x.id) ? `<tr class="cs-det"><td colspan="8">${sumberTabel(x.sumber)}</td></tr>` : ''}`;
   const lainRow = d.lain.length ? `<tr class="cs-row${CST.buka.has('__lain') ? ' open' : ''}" data-pos="__lain" tabindex="0"><td><span class="cs-car" aria-hidden="true">▸</span><b>Biaya tanpa pos RAB</b><span class="sub">akun/barang yang tidak ada di RAB proyek ini</span></td><td></td><td class="num">—</td><td class="num">—</td><td class="num">${rp(r.lain)}</td><td class="num">—</td><td></td><td><span class="pill warn">Perlu dipetakan</span></td></tr>${CST.buka.has('__lain') ? `<tr class="cs-det"><td colspan="8">${sumberTabel(d.lain)}</td></tr>` : ''}` : '';
   $('#cIsi').innerHTML = `
-    <div class="cs-sync" id="cSync">${d.sinkron ? `Buku besar Zahir terakhir ditarik ${waktu(d.sinkron.waktu)} (${tgl(d.sinkron.dari)} s.d. ${tgl(d.sinkron.sampai)}, ${angka(d.sinkron.baris)} baris).` : S.boot.zahir ? 'Buku besar Zahir belum pernah ditarik untuk proyek ini. Klik "Tarik dari Zahir".' : 'Zahir belum terhubung: Actual hanya dari pemakaian material dan input manual.'}</div>
+    ${d.gabung ? `<div class="hint cs-gab">Gabungan <b>${esc(d.proyek.kode)}</b> dan ${angka(d.kodeProyek.length - 1)} sub-proyek di bawahnya. Pos anggaran dikelompokkan per proyek.</div>` : ''}
+    <div class="cs-sync" id="cSync">${d.gabung && !d.sinkronSemua && S.boot.zahir ? 'Sebagian proyek belum pernah ditarik dari buku besar Zahir. Klik "Tarik dari Zahir" untuk menarik semuanya.' : d.sinkron ? `Buku besar Zahir terakhir ditarik ${waktu(d.sinkron.waktu)} (${tgl(d.sinkron.dari)} s.d. ${tgl(d.sinkron.sampai)}, ${angka(d.sinkron.baris)} baris).` : S.boot.zahir ? 'Buku besar Zahir belum pernah ditarik untuk proyek ini. Klik "Tarik dari Zahir".' : 'Zahir belum terhubung: Actual hanya dari pemakaian material dan input manual.'}</div>
     <div class="lap-kpi cs-kpi">${kpi.map(([l, v, sub, lv]) => `<div class="lk ${lv || ''}"><span>${esc(l)}</span><b title="${esc(rp(v))}">${rpRingkas(v)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`).join('')}</div>
     <div class="grid2 even">
       <div class="panel"><div class="panel-h"><h3>Biaya vs progress fisik</h3></div>
@@ -1038,11 +1102,16 @@ async function gambarCosting(fp) {
     </div>
     <div class="panel"><div class="panel-h"><h3>Pos anggaran (RAB)</h3><span class="muted small">Klik baris untuk melihat PO, faktur/buku besar, dan pemakaian yang membentuk angkanya</span></div>
       ${d.pos.length || d.lain.length ? `<div class="tbl-wrap"><table class="tbl cs-t"><thead><tr><th>Pos anggaran</th><th>Jenis</th><th class="num">Budget</th><th class="num">Committed</th><th class="num">Actual</th><th class="num">Sisa</th><th>Terpakai</th><th>Status</th></tr></thead>
-        <tbody>${d.pos.map(baris).join('')}${lainRow}</tbody>
+        <tbody>${d.gabung ? grupCosting(d, baris) : d.pos.map(baris).join('')}${lainRow}</tbody>
         <tfoot><tr><td>Total</td><td></td><td class="num">${rp(r.rab)}</td><td class="num">${rp(r.committed)}</td><td class="num">${rp(r.actual)}</td><td class="num${r.rab - r.committed - r.actual < 0 ? ' neg' : ''}">${rp(r.rab - r.committed - r.actual)}</td><td></td><td></td></tr></tfoot></table></div>
         <div class="cs-leg"><span><i class="a"></i>Actual</span><span><i class="c"></i>Committed</span></div>` : '<div class="empty">Proyek ini belum punya RAB. Buat RAB di menu RAB & Budget.</div>'}
     </div>`;
   const t = $('#cIsi .cs-t'); if (t) { t.onclick = e => { const tr = e.target.closest('.cs-row'); if (tr) toggleCostingRow(tr); }; t.onkeydown = e => { const tr = e.target.closest('.cs-row'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleCostingRow(tr); } }; }
+}
+// tabel costing gabungan: satu kelompok per proyek (induk → sub) dengan subtotal
+function grupCosting(d, baris) {
+  return d.proyekList.map(p => { const isi = d.pos.filter(x => x.proyek === p.kode); if (!isi.length && !p.lain) return '';
+    return `<tr class="cs-grp"><td colspan="2">${'\u00a0\u00a0\u00a0'.repeat(p.tingkat)}${p.tingkat ? '└ ' : ''}<b>${esc(p.kode)}</b> — ${esc(p.nama)}${!isi.length ? ' <span class="muted small">(tanpa RAB)</span>' : ''}</td><td class="num">${rp(p.rab)}</td><td class="num">${rp(p.committed)}</td><td class="num">${rp(p.actual)}</td><td class="num${p.rab - p.committed - p.actual < 0 ? ' neg' : ''}">${rp(p.rab - p.committed - p.actual)}</td><td colspan="2" class="muted small">${[p.budget && p.budget !== p.rab ? `Estimasi biaya ${rpRingkas(p.budget)}` : '', p.lain ? `${rpRingkas(p.lain)} tanpa pos RAB` : ''].filter(Boolean).join(' · ')}</td></tr>${isi.map(baris).join('')}`; }).join('');
 }
 function toggleCostingRow(tr) {
   const k = tr.dataset.pos, d = CST.data; if (!k || !d) return;
@@ -1948,7 +2017,7 @@ async function pgRab(kode) {
       <td><input data-f="material" class="w" ${jasa ? '' : `list="${kel ? dlKel(kel) : 'dl-rbn'}"`} value="${esc(b.material || '')}" placeholder="${jasa ? 'Uraian jasa, mis. Upah pasang bata' : b.type === 'Jasa' ? `Cari produk ${kel.nama}` : 'Cari barang Zahir'}"${used ? ' disabled' : ''}></td>
       <td><input data-f="wbs" value="${esc(b.wbs || '')}" placeholder="mis. B.01"></td>
       <td class="num"><input data-f="budgetQty" type="number" step="any" min="0" value="${esc(b.budgetQty ?? '')}"></td>
-      <td><input data-f="unit" class="s" list="dl-rsat" value="${esc(b.unit || '')}"></td>
+      <td><input data-f="unit" class="s" list="dl-rsat" data-nocari value="${esc(b.unit || '')}"></td>
       <td class="num"><input data-f="unitPrice" type="number" step="any" min="0" value="${esc(b.unitPrice ?? '')}"></td>
       <td>${selPajak(b, false)}</td>
       <td class="num jml">${jmlHtml(N(b.budgetQty) * N(b.unitPrice), b)}</td>${baru ? '' : `<td class="num">${used ? `${angka(used)} ${esc(b.unit || '')}` : '—'}</td>`}

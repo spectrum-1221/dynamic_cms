@@ -804,6 +804,48 @@ async function costing(projectCode) {
     return hitungCosting(all, projectCode, set);
   } finally { c.release(); }
 }
+// Project Costing gabungan: proyek + seluruh sub-proyeknya (bertingkat). Pos tiap proyek diberi kode proyeknya; ringkasan dijumlahkan.
+// Budget total = estimasi biaya proyek induk (seperti Rekap induk: biasanya sudah mencakup sub-proyek); bila kosong, jumlah budget sub-proyek.
+// Kelompok induk sendiri memakai total RAB-nya sendiri sebagai budget, supaya estimasi induk tidak terhitung dua kali.
+async function costingGabung(projectCode) {
+  const c = await db.connect();
+  try {
+    const anak = await turunanProyek(c, projectCode);
+    if (!anak.length) return { ...(await costingDengan(c, projectCode)), gabung: false };
+    const all = await ambilModul(c, ['project', 'rab', 'procurement', 'cost', 'progress']), set = await pengaturan(c);
+    all.pengaturanZ = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {};
+    const induk = all.project.find(x => x.projectCode === projectCode); if (!induk) throw bad('Proyek tidak ditemukan.', 404);
+    const kode = [projectCode, ...anak.map(a => a.kode)].filter((k, i, a) => a.indexOf(k) === i && all.project.some(x => x.projectCode === k));
+    const tingkat = new Map([[projectCode, 0], ...anak.map(a => [a.kode, a.lv])]);
+    const pos = [], lain = [], proyek = [], per = {}; const t = { budget: 0, rab: 0, committed: 0, actual: 0, lain: 0, akhir: 0, kontrak: 0, bobot: 0, progresB: 0 };
+    for (const k of kode) {
+      const h = hitungCosting(all, k, set); const p = all.project.find(x => x.projectCode === k);
+      const tanpaRab = !h.pos.length;
+      if (tanpaRab && !h.lain.length && k === projectCode) continue;   // induk kosong: tidak perlu jadi kelompok
+      const budget = k === projectCode ? h.ringkas.rab : h.ringkas.budget;
+      for (const x of h.pos) pos.push({ ...x, proyek: k });
+      for (const s of h.lain) lain.push({ ...s, proyek: k, ket: `[${k}] ${s.ket || ''}`.trim() });
+      for (const x of h.pos) for (const s of x.sumber) { const b = bulanDari(s.tgl); if (!b) continue; per[b] = per[b] || { actual: 0, po: 0 }; if (s.jenis === 'PO') per[b].po += s.nilai; else per[b].actual += s.nilai; }
+      for (const s of h.lain) { const b = bulanDari(s.tgl); if (!b) continue; per[b] = per[b] || { actual: 0, po: 0 }; per[b].actual += s.nilai; }
+      t.budget += budget; t.rab += h.ringkas.rab; t.committed += h.ringkas.committed; t.actual += h.ringkas.actual; t.lain += h.ringkas.lain; t.akhir += h.ringkas.akhir;
+      if (k !== projectCode || !tanpaRab) { t.kontrak += N(p.contractValue); const w = budget || h.ringkas.rab || 1; t.bobot += w; t.progresB += h.ringkas.progres * w; }
+      proyek.push({ kode: k, nama: p.projectName, tingkat: tingkat.get(k) || 0, budget, rab: h.ringkas.rab, committed: h.ringkas.committed, actual: h.ringkas.actual, lain: h.ringkas.lain, sisa: budget - h.ringkas.committed - h.ringkas.actual, progres: h.ringkas.progres, sinkron: h.sinkron });
+    }
+    const kontrak = N(induk.contractValue) || t.kontrak, budget = N(induk.budget) || t.budget;   // nilai kontrak induk bila diisi, kalau tidak jumlah kontrak sub-proyek
+    let ka = 0, kp = 0; const bulan = Object.keys(per).sort().map(b => { ka += per[b].actual; kp += per[b].po; return { bulan: b, actual: ka, po: kp }; });
+    const progres = t.bobot ? t.progresB / t.bobot : 0, pctBiaya = t.akhir ? t.actual / t.akhir * 100 : 0;
+    const sinkronList = proyek.map(x => x.sinkron).filter(Boolean); const sinkron = sinkronList.length ? sinkronList.reduce((a, b) => (Date.parse(a.waktu) <= Date.parse(b.waktu) ? a : b)) : null;   // yang paling lama ditarik
+    return { gabung: true, kodeProyek: kode, proyekList: proyek,
+      proyek: { kode: induk.projectCode, nama: induk.projectName, pelanggan: induk.customer || '', budget: N(induk.budget), kontrak, status: induk.status || '' }, budgetDari: N(induk.budget) ? 'induk' : 'sub',
+      ringkas: { budget, rab: t.rab, committed: t.committed, actual: t.actual, lain: t.lain, sisa: budget - t.committed - t.actual, akhir: t.akhir, selisih: budget - t.akhir, laba: kontrak - t.akhir, progres, pctBiaya, pctPakai: budget ? (t.committed + t.actual) / budget * 100 : 0 },
+      pos, lain, bulan, sinkron, sinkronSemua: proyek.every(x => x.sinkron) };
+  } finally { c.release(); }
+}
+async function costingDengan(c, projectCode) {
+  const all = await ambilModul(c, ['project', 'rab', 'procurement', 'cost', 'progress'], projectCode), set = await pengaturan(c);
+  all.pengaturanZ = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {};
+  return hitungCosting(all, projectCode, set);
+}
 const DEPS_LAPORAN = {
   budget: ['project', 'rab', 'procurement'],
   cost: ['project', 'cost'],
@@ -1067,4 +1109,4 @@ async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
     return { material, kode, proyek, ringkas, baris };
   } finally { c.release(); }
 }
-module.exports = { pajakBaris, rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+module.exports = { pajakBaris, rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, costingGabung, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };

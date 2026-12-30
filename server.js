@@ -1773,7 +1773,8 @@ async function lapZahir(ctx, def, d1, d2) {
   return { mentah: out, ep, period };
 }
 // ---- Project Costing ----
-app.get('/api/costing/:proyek', wrap(async (req, res) => { await cekAkses(req, 'cost', 'lihat'); res.json(await cachedRead(req, `costing:${req.params.proyek}`, () => L.costing(req.params.proyek))); }));
+app.get('/api/costing/:proyek', wrap(async (req, res) => { await cekAkses(req, 'cost', 'lihat'); const sub = req.query.sub === '1';
+  res.json(await cachedRead(req, `costing:${req.params.proyek}${sub ? ':sub' : ''}`, () => sub ? L.costingGabung(req.params.proyek) : L.costing(req.params.proyek))); }));
 // Actual dari buku besar Zahir: /api/v2/reports/general_ledger difilter project[code] = kode proyek CMS (= kode proyek di Zahir).
 // BELUM TERVERIFIKASI bentuk baris; dibaca longgar (akun, debit/kredit atau amount+sign, transaksi, barang). Yang diambil: akun biaya
 // (kode berawalan sesuai Pengaturan "akunBiaya", bawaan 5 dan 6) dan akun jasa yang dipakai di RAB. Nilai = debit − kredit.
