@@ -21,3 +21,6 @@
 - Ke Zahir: GET master & laporan; POST/PUT proyek; POST kelompok produk & produk; POST/PUT/DELETE pesanan pembelian; POST faktur penjualan dari termin (BELUM TERVERIFIKASI).
 - Uji: `npm test` (unit), `npm run test:integrasi` (server + PostgreSQL bawaan/`TEST_DATABASE_URL` + `tests/mock-zahir.js`), `tests/e2e.js` (Playwright). CI: `.github/workflows/ci.yml`.
 - File baru di root yang dipakai server wajib ditambahkan ke `build.files` di `package.json` (aplikasi desktop).
+- Impor proyek: `impor.js dokumenProyek` + rute `/api/project/impor/{template,cek,zahir,simpan}` (NDJSON seperti impor RAB; `cek` memakai `cekBarisProyek` tanpa menyimpan, `simpan` mengurutkan induk lebih dulu lalu `L.simpan('project')` + opsional `kirimProyekZahir`). `aliranXhr` di browser ikut mengirim header sesi Zahir.
+- Jasa berbasis produk: baris RAB `type='Jasa'` dengan `kelompok` non-stok membawa `itemCode/zahirProductId` (tanpa akun). Validasi: jasa wajib akun **atau** produk. PO: jasa yang punya produk dikirim sebagai `line_items[].product`.
+- Laporan: filter proyek memakai urutan hirarki (`pohonDatar`) dan opsi *Sertakan sub-proyek* (`LAP.f.sub`, `turunanProyek`). Kolom nilai *Sisa budget* (Rp) ada di Material Budget vs Actual, RAB Detail, Lacak Persediaan, Project Cost Summary, dan Project Profitability.

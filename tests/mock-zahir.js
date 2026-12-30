@@ -10,7 +10,7 @@ const BARANG = [{ id: 'zb1', code: 'SMN-PC50', name: 'Semen Portland 50kg', unit
   { id: 'zb2', code: 'BSI-12', name: 'Besi Beton 12 mm', unit: { id: 'u2', name: 'Kg' }, purchase_price: 15000, quantity: 1800 },
   { id: 'zb3', code: 'PSR-BTN', name: 'Pasir Beton', unit: { id: 'u3', name: 'M3' }, purchase_price: 250000, quantity: 35 },
   { id: 'zb4', code: 'BTA-MRH', name: 'Batu Bata Merah', unit: { id: 'u4', name: 'Pcs' }, purchase_price: 1000, quantity: 12000, minimum_stock: '500', category: { name: 'Material dinding' } },
-  { id: 'zb5', code: 'JS-ANGKUT', name: 'Jasa Angkut', unit: { id: 'u9', name: 'Pcs' }, is_service: true, is_tracked_as_inventory: false }];
+  { id: 'zb5', code: 'JS-ANGKUT', name: 'Jasa Angkut', unit: { id: 'u9', name: 'Pcs' }, is_service: true, is_tracked_as_inventory: false, category: { name: 'JASA' } }];
 const GUDANG = [{ id: 'g1', code: 'GPA', name: 'Gudang Proyek A' }, { id: 'g2', code: 'HQ', name: 'Head Quarter' }];
 const PROJ_LOG = [];
 const KAT_LOG = [];

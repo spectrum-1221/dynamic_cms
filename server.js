@@ -1236,6 +1236,119 @@ app.post('/api/m/project/:id/zahir', zwrap(async (req, res) => {
   const ctx = await bukaZahir(req); const k = (await db.q(`SELECT kode FROM projects WHERE id = $1`, [Number(req.params.id) || 0])).rows[0]?.kode; if (!k) throw bad('Proyek tidak ditemukan.', 404);
   const z = await kirimProyekZahir(ctx, k, siapa(req).nama, String(req.body?.alasan || '').trim().slice(0, 500)); res.json({ ...z, pesan: `Proyek ${k} ${z.baru ? 'dibuat' : 'diperbarui'} di Zahir.` + (z.peringatan ? ' ' + z.peringatan : '') });
 }));
+// ---- impor proyek dari Excel/CSV: template → cek (pratinjau) → simpan (opsional sekaligus kirim ke Zahir) ----
+const KOLOM_IMPOR_PROYEK = ['Kode Proyek', 'Nama Proyek', 'Pelanggan', 'Manajer Proyek', 'Contact Person', 'Jenis Kontraktor', 'Lokasi', 'Tanggal Mulai', 'Tanggal Selesai', 'Estimasi Selesai', 'Status',
+  'Job Order (Ya/Tidak)', 'Nomor Order', 'Nilai Kontrak', 'Estimasi Biaya', 'Aktif (Ya/Tidak)', 'Proyek Induk (Ya/Tidak)', 'Kode Induk'];
+app.get('/api/project/impor/template', wrap(async (req, res) => {
+  await cekAkses(req, 'project', 'tambah');
+  const { JENIS_KONTRAKTOR, STATUS_PROYEK } = require('./public/modul');
+  const st = (await repo.listMaster(db, 'status').catch(() => [])).map(x => x.nama); const status = st.length ? st : STATUS_PROYEK;
+  const kontak = (await repo.listMaster(db, 'kontak').catch(() => [])); const pel = kontak.filter(k => k.data?.pelanggan !== false).slice(0, 2000), kar = kontak.filter(k => k.data?.karyawan === true).slice(0, 2000);
+  const induk = (await db.q(`SELECT kode, project_name FROM projects WHERE is_parent ORDER BY kode`)).rows;
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Impor Proyek');
+  ws.addRow(KOLOM_IMPOR_PROYEK); ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1B74B5' } };
+  const p1 = pel[0]?.nama || 'PT Pelanggan Contoh', m1 = kar[0]?.nama || '', s1 = status.includes('In Progress') ? 'In Progress' : status[0] || '';
+  ws.addRow(['PRJ-IMP-001', 'Kawasan Perumahan Contoh', p1, m1, 'Budi', 'General Contractor', 'Bekasi', hariIniStr(), '', '', s1, 'Tidak', '', 5000000000, 4000000000, 'Ya', 'Ya', '']);
+  ws.addRow(['PRJ-IMP-002', 'Blok A Kawasan Contoh', p1, m1, '', 'Sipil & Infrastruktur', 'Bekasi', hariIniStr(), '', '', s1, 'Tidak', '', 1500000000, 1200000000, 'Ya', 'Tidak', 'PRJ-IMP-001']);
+  ws.columns = [14, 30, 28, 22, 16, 20, 16, 13, 13, 13, 14, 12, 14, 16, 16, 10, 12, 14].map(width => ({ width }));
+  for (const c of [14, 15]) ws.getColumn(c).numFmt = '#,##0';
+  const pt = wb.addWorksheet('Petunjuk'); pt.columns = [{ width: 115 }];
+  for (const t of ['Cara impor proyek', '• Satu baris = satu proyek. Hapus 2 baris contoh sebelum mengimpor.',
+    '• Wajib: Nama Proyek, Pelanggan, Tanggal Mulai, Status. Kode Proyek boleh kosong (dibuat otomatis); kode yang sudah ada di CMS tidak diimpor ulang.',
+    '• Pelanggan dan Manajer Proyek harus sama dengan nama kontak di Zahir (lihat sheet "Daftar Pelanggan" / "Daftar Karyawan"). Status: lihat sheet "Daftar Status".',
+    `• Jenis Kontraktor (boleh kosong): ${JENIS_KONTRAKTOR.join(', ')}.`,
+    '• Tanggal: 25/12/2026 atau 2026-12-25. Nilai boleh ditulis 1.250.000 atau 1250000. Kolom Ya/Tidak: Ya atau Tidak (kosong = bawaan).',
+    '• Proyek induk: isi "Proyek Induk" = Ya. Sub-proyek: isi "Kode Induk" dengan kode proyek induk yang sudah ada di CMS atau ada di file ini (induk disimpan lebih dulu).',
+    '• Setelah diperiksa, pilih proyek yang akan disimpan. Centang "Kirim juga ke Zahir" bila proyek ikut dibuat di Zahir.']) pt.addRow([t]);
+  pt.getRow(1).font = { bold: true, size: 13 };
+  const daftar = (nama, judul, isi, lebar) => { const w = wb.addWorksheet(nama); w.addRow(judul); w.getRow(1).font = { bold: true }; for (const r of isi) w.addRow(r); w.columns = lebar.map(width => ({ width })); };
+  daftar('Daftar Status', ['Status'], status.map(x => [x]), [24]);
+  daftar('Daftar Pelanggan', ['Nama', 'Kode'], pel.map(k => [k.nama, k.kode || '']), [40, 16]);
+  daftar('Daftar Karyawan', ['Nama', 'Kode'], kar.map(k => [k.nama, k.kode || '']), [40, 16]);
+  daftar('Proyek Induk', ['Kode Induk', 'Nama Proyek'], induk.map(r => [r.kode, r.project_name || '']), [16, 40]);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="template-impor-proyek.xlsx"');
+  res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+}));
+// periksa satu baris proyek tanpa menyimpan: data wajib, tanggal, nilai, kode dobel/sudah ada, induk, dan pelanggan/manajer/status cocok master Zahir
+async function cekBarisProyek(d, ctx) {
+  const { JENIS_KONTRAKTOR } = require('./public/modul'); const galat = [], catatan = [];
+  if (!d.projectName) galat.push('Nama proyek wajib diisi.'); if (!d.customer) galat.push('Pelanggan wajib diisi.'); if (!d.startDate) galat.push('Tanggal mulai wajib diisi.'); if (!d.status) galat.push('Status wajib diisi.');
+  if (d.contractValue < 0 || d.budget < 0) galat.push('Nilai kontrak dan estimasi biaya tidak boleh negatif.');
+  if (d.endDate && d.startDate && d.endDate < d.startDate) galat.push('Tanggal selesai lebih awal dari tanggal mulai.');
+  if (d.projectType) { const j = JENIS_KONTRAKTOR.find(x => x.toLowerCase() === d.projectType.toLowerCase()); if (j) d.projectType = j; else galat.push(`Jenis kontraktor "${d.projectType}" tidak dikenal.`); }
+  if (d.projectCode) {
+    const k = d.projectCode.toLowerCase();
+    if (ctx.kodeFile.get(k) > 1) galat.push(`Kode ${d.projectCode} dipakai lebih dari sekali di file.`);
+    if (ctx.kodeCms.has(k)) galat.push(`Kode ${d.projectCode} sudah ada di CMS.`);
+  }
+  if (d.parentCode) {
+    const k = d.parentCode.toLowerCase();
+    if (d.projectCode && k === d.projectCode.toLowerCase()) galat.push('Kode induk tidak boleh sama dengan kode proyek itu sendiri.');
+    else if (ctx.indukCms.has(k)) d.parentCode = ctx.indukCms.get(k);
+    else if (ctx.indukFile.has(k)) { d.parentCode = ctx.indukFile.get(k); catatan.push(`Induk ${d.parentCode} ikut diimpor dari file ini (disimpan lebih dulu).`); }
+    else if (ctx.kodeCms.has(k) || ctx.kodeFile.has(k)) galat.push(`Proyek ${d.parentCode} belum ditandai sebagai proyek induk.`);
+    else galat.push(`Proyek induk ${d.parentCode} tidak ditemukan di CMS maupun di file.`);
+  }
+  if (d.isParent && d.parentCode) galat.push('Proyek induk tidak boleh punya induk lagi.');
+  if (d.customer || d.manager || d.status) {
+    try {
+      const st = d.status ? await cocokMaster('status', [d.status]) : null;
+      if (d.status && ctx.adaStatus && !st) throw bad(`Status "${d.status}" tidak ada di status proyek Zahir (lihat sheet "Daftar Status").`);
+      if (st) d.status = st.nama;
+      await bodyProyek(d);
+    } catch (e) { if (e.status && e.status < 500) galat.push(e.message); else throw e; }
+  }
+  return { galat, catatan };
+}
+app.post('/api/project/impor/cek', express.raw({ type: 'application/octet-stream', limit: '20mb' }), wrap(async (req, res) => {
+  await cekAkses(req, 'project', 'tambah');
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw bad('File kosong.');
+  const IMP = require('./impor'); const hasil = IMP.dokumenProyek(IMP.bacaTabel(req.body, decodeURIComponent(String(req.get('x-nama-file') || ''))));
+  const kirim = aliran(res), n = hasil.rows.length;
+  kirim({ tahap: 'baca', n });
+  const pr = (await db.q(`SELECT kode, is_parent FROM projects`)).rows;
+  const kodeFile = new Map(); for (const r of hasil.rows) if (r.data.projectCode) { const k = r.data.projectCode.toLowerCase(); kodeFile.set(k, (kodeFile.get(k) || 0) + 1); }
+  const ctx = { kodeFile, kodeCms: new Set(pr.map(r => r.kode.toLowerCase())), indukCms: new Map(pr.filter(r => r.is_parent).map(r => [r.kode.toLowerCase(), r.kode])),
+    indukFile: new Map(hasil.rows.filter(r => r.data.isParent && r.data.projectCode).map(r => [r.data.projectCode.toLowerCase(), r.data.projectCode])),
+    adaStatus: (await db.q(`SELECT 1 FROM master_project_statuses LIMIT 1`)).rowCount > 0 };
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const r = hasil.rows[i]; const label = r.data.projectCode || r.data.projectName || `Baris ${r.baris}`;
+    if (i % 10 === 0) kirim({ tahap: 'cek', i, n, label });
+    const { galat, catatan } = await cekBarisProyek(r.data, ctx);
+    const g = [...r.cat.filter(c => c.galat).map(c => c.teks), ...galat];
+    out.push({ baris: r.baris, data: r.data, status: g.length ? 'galat' : 'siap', pesan: g.join(' '), peringatan: catatan });
+  }
+  kirim({ tahap: 'selesai', rows: out, peringatan: hasil.peringatan.slice(0, 50) });
+  res.end();
+}));
+// pastikan sudah masuk Zahir sebelum menyimpan dengan "kirim ke Zahir" (dipanggil lewat denganZahir di browser)
+app.post('/api/project/impor/zahir', zwrap(async (req, res) => { await cekAkses(req, 'project', 'proses'); await bukaZahir(req); res.json({ ok: true }); }));
+app.post('/api/project/impor/simpan', wrap(async (req, res) => {
+  await cekAkses(req, 'project', 'tambah');
+  const keZ = req.body?.keZahir === true; if (keZ) await cekAkses(req, 'project', 'proses');
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 500).filter(r => r && typeof r === 'object') : []; if (!rows.length) throw bad('Tidak ada proyek yang dipilih.');
+  let ctx = null; if (keZ) { try { ctx = await bukaZahir(req); } catch (e) { if (e.zahirLogin) return res.status(401).json({ error: e.message, zahirLogin: true }); throw e; } }
+  // induk lebih dulu, supaya sub-proyek bisa menunjuk induk yang baru diimpor
+  const urut = rows.map((d, i) => ({ d, i })).sort((a, b) => (b.d.isParent ? 1 : 0) - (a.d.isParent ? 1 : 0) || a.i - b.i);
+  const kirim = aliran(res), u = siapa(req), hasil = []; const n = urut.length;
+  for (let j = 0; j < n; j++) {
+    const { d, i } = urut[j]; const label = d.projectCode || d.projectName || `Proyek ${i + 1}`;
+    kirim({ tahap: 'simpan', i, n, label });
+    const body = {}; for (const k of ['projectCode', 'projectName', 'customer', 'manager', 'contactPerson', 'projectType', 'location', 'startDate', 'endDate', 'estFinishDate', 'status', 'jobOrder', 'orderNumber', 'contractValue', 'budget', 'isActive', 'isParent', 'parentCode']) if (d[k] !== undefined) body[k] = d[k];
+    let h;
+    try {
+      const out = await L.simpan('project', body, u);
+      h = { label, ok: true, kode: out.row.kode };
+      if (keZ) { try { const z = await kirimProyekZahir(ctx, out.row.kode, u.nama, 'Impor proyek'); h.zahir = z.baru ? 'dibuat di Zahir' : 'diperbarui di Zahir'; if (z.peringatan) h.catatan = z.peringatan; } catch (e) { h.zahirGagal = e.message; } }
+    } catch (e) { h = { label, ok: false, pesan: e.status && e.status < 500 ? e.message : 'Gagal disimpan: ' + e.message }; }
+    hasil.push(h); kirim({ tahap: 'hasil', i, n, ...h });
+  }
+  await L.catat(null, u.nama, 'impor proyek', 'project', null, `${hasil.filter(h => h.ok).length} proyek diimpor dari Excel${keZ ? ' (dikirim ke Zahir)' : ''}`).catch(() => {});
+  kirim({ tahap: 'selesai', ok: hasil.filter(h => h.ok).length, gagal: hasil.filter(h => !h.ok).length, hasil });
+  res.end();
+}));
 // ---- dokumen RAB, Import Excel/CSV, Revisi, Termin, Kurva S, Lampiran ----
 function parseCsvText(text) {
   const s = String(text || '').replace(/^\uFEFF/, '');
@@ -1568,7 +1681,9 @@ async function kirimPOZahir(ctx, pr, kode, nomor, ubah = false, alasan = '') {
   for (const [n, it] of L.itemsPR(pr).entries()) {
     const rabRow = (await db.q(`SELECT * FROM rab_items WHERE project_code = $1 AND material = $2 AND type = $3 AND ($4 = '' OR rab_doc = $4)`, [pr.projectCode, it.material, it.type === 'Jasa' ? 'Jasa' : 'Barang', pr.rabDoc || ''])).rows[0];
     const rab = rabRow ? repo.rowToDoc('rab', rabRow) : {};
-    if (it.type === 'Jasa') {   // baris jasa: memakai akun Zahir (BELUM TERVERIFIKASI: line_items.account pada pesanan pembelian)
+    // jasa berbasis produk (kelompok produk non-stok) → dikirim sebagai baris produk seperti barang
+    const jasaProduk = it.type === 'Jasa' && !!(it.zahirProductId || rab.zahirProductId || it.itemCode || rab.itemCode);
+    if (it.type === 'Jasa' && !jasaProduk) {   // baris jasa: memakai akun Zahir (BELUM TERVERIFIKASI: line_items.account pada pesanan pembelian)
       const akun = await cocokMaster('akun', [it.zahirAccountId, rab.zahirAccountId, it.accountCode, rab.accountCode]);
       if (!akun) throw bad(`Baris ${n + 1}: akun jasa "${it.accountCode || rab.accountCode || ''}" tidak ditemukan di akun Zahir. Sinkronkan akun di Integrasi Zahir.`);
       const sat = await cocokMaster('satuan', [it.unit, 'Pcs']);
@@ -1694,7 +1809,7 @@ app.post('/api/costing/:proyek/tarik', zwrap(async (req, res) => {
     if (rentang) await c.query(`DELETE FROM project_costs WHERE source = 'GL Zahir' AND project_code = $1 AND date BETWEEN $2 AND $3`, [kode, d1, d2]);
     else await c.query(`DELETE FROM project_costs WHERE source = 'GL Zahir' AND project_code = $1`, [kode]);
     for (const x of baris) {
-      const pos = rab.find(r => r.data.type === 'Jasa' && String(r.data.accountCode) === x.akun) || (x.produk && rab.find(r => r.data.type !== 'Jasa' && r.data.itemCode === x.produk)) || null;
+      const pos = rab.find(r => r.data.type === 'Jasa' && String(r.data.accountCode) === x.akun) || (x.produk && rab.find(r => r.data.itemCode === x.produk)) || null;
       const v = Math.round((x.debit - x.kredit) * 100) / 100; total += v; n++;
       await L.tambah(c, 'cost', { projectCode: kode, costCode: x.akun, accountCode: x.akun, description: `${x.no ? x.no + ' · ' : ''}${x.ket || x.namaAkun}`.slice(0, 300), costType: 'Actual', amount: v, date: x.tgl || d2, status: 'Posted', source: 'GL Zahir', zahirRef: x.no, ...(pos ? { rabLine: String(pos.id) } : {}) }, siapa(req).nama);
     }

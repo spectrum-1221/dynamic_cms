@@ -163,4 +163,57 @@ function dokumenRab(tabel) {
   for (const d of out) if (d.items.length > 300) throw Object.assign(new Error(`Dokumen ${d.rabNo || d.projectCode} berisi ${d.items.length} baris; maksimal 300 baris per dokumen RAB.`), { status: 400 });
   return { docs: out, peringatan, kolom: Object.keys(peta) };
 }
-module.exports = { bacaZip, bacaXlsx, bacaTeks, bacaTabel, angka, petakan, barisRab, dokumenRab, tanggalKe };
+// ---------- impor proyek (Project Management) ----------
+// Satu baris = satu proyek. Kolom dikenali dari judul (template: /api/project/impor/template).
+const POLA_PRJ = [
+  ['projectCode', /^(kode|kode proyek|project code|no\.? proyek|nomor proyek)$/i],
+  ['projectName', /^(nama|nama proyek|project name|proyek)$/i],
+  ['customer', /^(pelanggan|customer|klien|client)$/i],
+  ['manager', /^(manajer|manajer proyek|manager|project manager|pm)$/i],
+  ['contactPerson', /^(contact person|cp|kontak|narahubung)$/i],
+  ['projectType', /^(jenis|jenis kontraktor|tipe|jenis proyek)$/i],
+  ['location', /^(lokasi|location|alamat)$/i],
+  ['startDate', /^(tanggal mulai|tgl\.? mulai|mulai|start|start date)$/i],
+  ['endDate', /^(tanggal selesai|tgl\.? selesai|selesai|finish|finish date|end date)$/i],
+  ['estFinishDate', /^(estimasi selesai|est\.? selesai|perkiraan selesai|estimated finish( date)?)$/i],
+  ['status', /^(status|status proyek)$/i],
+  ['jobOrder', /^(job order)( \(ya\/tidak\))?$/i],
+  ['orderNumber', /^(nomor order|no\.? order|order number)$/i],
+  ['contractValue', /^(nilai kontrak|budget pendapatan|anggaran pendapatan|contract value|budget revenue)/i],
+  ['budget', /^(estimasi biaya|budget|anggaran biaya|budget biaya|cost estimation)/i],
+  ['isActive', /^(aktif|active)( \(ya\/tidak\))?$/i],
+  ['isParent', /^(proyek induk|is parent)( \(ya\/tidak\))?$/i],
+  ['parentCode', /^(kode induk|kode proyek induk|induk proyek|induk|parent|parent code)$/i],
+];
+const PRJ_TEKS = { projectCode: 60, projectName: 200, customer: 200, manager: 200, contactPerson: 200, projectType: 60, location: 300, status: 80, orderNumber: 80, parentCode: 60 };
+// ya/tidak → boolean; '' → bawaan
+function yaTidak(v, bawaan) {
+  if (typeof v === 'boolean') return v; const s = String(v ?? '').trim().toLowerCase(); if (!s) return bawaan;
+  if (/^(ya|y|yes|true|1|aktif|benar|v|x|✓)$/.test(s)) return true; if (/^(tidak|t|no|n|false|0|nonaktif|tidak aktif|salah|-)$/.test(s)) return false; return null;
+}
+// '2026-13-40' → '' (tanggal mustahil)
+const tanggalSah = t => { if (!t) return ''; const d = new Date(t + 'T00:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === t ? t : ''; };
+function dokumenProyek(tabel) {
+  let hi = -1, peta = null;
+  for (let i = 0; i < Math.min(15, tabel.length); i++) {
+    const h = tabel[i].map(x => String(x ?? '').trim().replace(/\s+/g, ' ')); const p = {}, pakai = new Set();
+    for (const [k, re] of POLA_PRJ) { const j = h.findIndex((x, n) => re.test(x) && !pakai.has(n)); if (j >= 0) { p[k] = j; pakai.add(j); } }
+    if (p.projectName != null) { hi = i; peta = p; break; }
+  }
+  if (hi < 0) throw Object.assign(new Error('Judul kolom tidak dikenali. Gunakan template impor proyek: kolom wajib "Nama Proyek", "Pelanggan", "Tanggal Mulai" dan "Status".'), { status: 400 });
+  const rows = [], peringatan = [];
+  for (let i = hi + 1; i < tabel.length; i++) {
+    const r = tabel[i]; const sel = k => peta[k] != null ? r[peta[k]] : '';
+    if (!r.some(v => String(v ?? '').trim())) continue;
+    const d = {}, cat = [];
+    for (const [k, max] of Object.entries(PRJ_TEKS)) d[k] = String(sel(k) ?? '').trim().slice(0, max);
+    for (const k of ['startDate', 'endDate', 'estFinishDate']) { const m = sel(k); d[k] = tanggalSah(tanggalKe(m)); if (m !== '' && m != null && !d[k]) cat.push({ galat: true, teks: `Tanggal "${m}" tidak terbaca (pakai 25/12/2026 atau 2026-12-25).` }); }
+    for (const k of ['contractValue', 'budget']) { const m = sel(k); const x = m === '' || m == null ? 0 : angka(m); if (!Number.isFinite(x)) cat.push({ galat: true, teks: `${k === 'budget' ? 'Estimasi biaya' : 'Nilai kontrak'} "${m}" bukan angka.` }); d[k] = Number.isFinite(x) ? x : 0; }
+    for (const [k, bawaan, label] of [['jobOrder', false, 'Job order'], ['isActive', true, 'Aktif'], ['isParent', false, 'Proyek induk']]) { const b = yaTidak(sel(k), bawaan); if (b === null) cat.push({ galat: true, teks: `${label} "${sel(k)}" harus Ya atau Tidak.` }); d[k] = b === null ? bawaan : b; }
+    rows.push({ baris: i + 1, data: d, cat });
+  }
+  if (!rows.length) throw Object.assign(new Error('Tidak ada baris proyek di file.'), { status: 400 });
+  if (rows.length > 500) throw Object.assign(new Error(`File berisi ${rows.length} proyek; maksimal 500 proyek per impor.`), { status: 400 });
+  return { rows, peringatan, kolom: Object.keys(peta) };
+}
+module.exports = { bacaZip, bacaXlsx, bacaTeks, bacaTabel, angka, petakan, barisRab, dokumenRab, tanggalKe, dokumenProyek, yaTidak };

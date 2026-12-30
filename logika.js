@@ -822,9 +822,9 @@ async function lapJejak(c) {
   const peta = new Map();
   const baris = (pj, kode, mat, unit) => { kode = String(kode || '').trim(); const nama = (kode && kodeNama.get(kode.toLowerCase())) || String(mat || '').trim(); if (!nama) return null;
     const k = (pj || '') + '\u0000' + nama.toLowerCase(); let b = peta.get(k);
-    if (!b) peta.set(k, b = { pj: pj || '', kode, nama, unit: unit || '', rab: 0, pr: 0, prBelum: 0, po: 0, terimaPo: 0, terima: 0, pakai: 0 });
+    if (!b) peta.set(k, b = { pj: pj || '', kode, nama, unit: unit || '', rab: 0, rabNilai: 0, pr: 0, prBelum: 0, po: 0, terimaPo: 0, terima: 0, pakai: 0 });
     if (!b.kode && kode) b.kode = kode; if (!b.unit && unit) b.unit = unit; return b; };
-  for (const r of (await c.query(`SELECT project_code, item_code, material, max(unit) AS unit, sum(budget_qty)::float8 AS q FROM rab_items WHERE type = 'Barang' GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) b.rab += N(r.q); }
+  for (const r of (await c.query(`SELECT project_code, item_code, material, max(unit) AS unit, sum(budget_qty)::float8 AS q, sum(budget_qty * unit_price)::float8 AS v FROM rab_items WHERE type = 'Barang' GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.rab += N(r.q); b.rabNilai += N(r.v); } }
   for (const r of (await c.query(`SELECT p.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.request_qty)::float8 AS q, sum(i.request_qty) FILTER (WHERE p.status <> 'PO Issued')::float8 AS belum
       FROM purchase_request_items i JOIN purchase_requests p ON p.id = i.pr_id WHERE coalesce(i.type, 'Barang') = 'Barang' AND p.status NOT IN ('Ditolak', 'Cancelled', 'Dibatalkan') GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) { b.pr += N(r.q); b.prBelum += N(r.belum); } }
   for (const r of (await c.query(`SELECT o.project_code, i.item_code, i.material, max(i.unit) AS unit, sum(i.request_qty)::float8 AS q FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.po_id WHERE coalesce(i.type, 'Barang') = 'Barang' GROUP BY 1, 2, 3`)).rows) { const b = baris(r.project_code, r.item_code, r.material, r.unit); if (b) b.po += N(r.q); }
@@ -842,7 +842,7 @@ async function lapJejak(c) {
     const poBelum = Math.max(0, b.po - b.terimaPo), sisaRab = b.rab ? b.rab - b.pr : 0;
     const status = b.rab && b.pr > b.rab + 1e-9 ? 'PR melebihi RAB' : b.prBelum > 0 ? 'Belum PO' : poBelum > 0 ? 'Menunggu penerimaan' : b.rab && sisaRab > 0 && !b.pr ? 'Belum diminta' : b.rab && sisaRab > 0 ? 'Sebagian diminta' : b.pr || b.terima ? 'Tuntas' : 'Hanya di RAB';
     return { Proyek: label(b.pj), 'Kode barang': b.kode, Material: b.nama, Satuan: b.unit, RAB: R(b.rab), PR: R(b.pr), PO: R(b.po), 'Belum PO': R(b.prBelum), Diterima: R(b.terima), 'Belum diterima': R(poBelum),
-      Dipakai: R(b.pakai), 'Sisa RAB': R(sisaRab), '% diterima': b.po ? Math.round(b.terimaPo / b.po * 1000) / 10 : 0, Stok: R(stok.get(b.nama.toLowerCase()) || 0), Status: status };
+      Dipakai: R(b.pakai), 'Sisa RAB': R(sisaRab), 'Sisa budget': b.rab ? Math.round(sisaRab * (b.rabNilai / b.rab) * 100) / 100 : 0, '% diterima': b.po ? Math.round(b.terimaPo / b.po * 1000) / 10 : 0, Stok: R(stok.get(b.nama.toLowerCase()) || 0), Status: status };
   });
 }
 async function laporan(jenis) {
@@ -869,7 +869,7 @@ async function laporan(jenis) {
       const m = metrik(r, all.procurement);
       const recs = receipts.filter(x => cocokRec(x, r));
       const recQty = recs.reduce((a, x) => a + N(x.qty), 0), recNilai = Math.round(recs.reduce((a, x) => a + N(x.amount), 0) * 100) / 100;
-      return { Proyek: `${r.projectCode}${nama(r.projectCode) ? ' — ' + nama(r.projectCode) : ''}`, Material: r.material, Satuan: r.unit, 'Budget qty': r.budgetQty, Actual: m.actual, 'Receipt qty': recQty, 'Actual Receipt': recNilai, Committed: m.committed, Reserved: m.reserved, 'PR tertahan': m.requested, Sisa: m.available, 'Terpakai %': Math.round(m.utilized * 10) / 10, 'Nilai budget': m.budgetAmount, Status: r.status };
+      return { Proyek: `${r.projectCode}${nama(r.projectCode) ? ' — ' + nama(r.projectCode) : ''}`, Material: r.material, Satuan: r.unit, 'Budget qty': r.budgetQty, Actual: m.actual, 'Receipt qty': recQty, 'Actual Receipt': recNilai, Committed: m.committed, Reserved: m.reserved, 'PR tertahan': m.requested, Sisa: m.available, 'Terpakai %': Math.round(m.utilized * 10) / 10, 'Nilai budget': m.budgetAmount, 'Nilai terpakai': Math.round((m.budgetAmount - m.available * N(r.unitPrice)) * 100) / 100, 'Sisa budget': Math.round(m.available * N(r.unitPrice) * 100) / 100, Status: r.status };
     });
     if (jenis === 'cost') return all.project.map(p => {
       const b = all.cost.filter(x => x.projectCode === p.projectCode && x.status !== 'Cancelled');
@@ -883,11 +883,13 @@ async function laporan(jenis) {
       const rec = Math.round(receipts.filter(x => x.projectCode === p.projectCode).reduce((a, x) => a + N(x.amount), 0) * 100) / 100;
       const biaya = biayaCost || rec;
       const kontrak = N(p.contractValue);
-      return { Proyek: `${p.projectCode} — ${p.projectName}`, Pelanggan: p.customer, 'Nilai kontrak': kontrak, 'Actual Receipt': rec, 'Biaya (actual + accrual)': biaya, 'Laba kotor': kontrak - biaya, 'Margin %': kontrak ? Math.round((kontrak - biaya) / kontrak * 1000) / 10 : 0 };
+      return { Proyek: `${p.projectCode} — ${p.projectName}`, Pelanggan: p.customer, 'Nilai kontrak': kontrak, 'Estimasi biaya (budget)': N(p.budget), 'Actual Receipt': rec, 'Biaya (actual + accrual)': biaya, 'Sisa budget': N(p.budget) - biaya, 'Laba kotor': kontrak - biaya, 'Margin %': kontrak ? Math.round((kontrak - biaya) / kontrak * 1000) / 10 : 0 };
     });
     if (jenis === 'procurement') return hitung('procurement', all.procurement, all, set).map(r => ({ Tanggal: r.requestDate || '', 'No. PR': r.kode, RAB: r.rabDoc || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '', Barang: r.material || '', Baris: r.itemCount, Total: Math.round(totalPR(r) * 100) / 100, 'No. PO': r.poNumber || '', 'Tanggal PO': r.poDate || '', 'PO di Zahir': r.zahirPoNumber ? 'Ya' : r.poNumber ? 'Tidak' : '', Status: r.status || '' }));
     if (jenis === 'tender') return all.tender.map(r => ({ 'No. tender': r.kode, 'Nama proyek': r.projectName || '', Pelanggan: r.customer || '', Jenis: r.projectType || '', 'Anggaran pendapatan': N(r.estimatedValue), 'Estimasi biaya': N(r.estimatedCost), 'Estimasi margin': N(r.estimatedValue) - N(r.estimatedCost), Deadline: r.deadline || '', Status: r.status || '', Proyek: r.projectCode || '' }));
-    return hitung(jenis, all[jenis] || [], all, set).map(r => { const o = {}; for (const k of def.columns) o[def.labels[k] || k] = k === 'projectCode' && r[k] ? `${r[k]}${nama(r[k]) ? ' — ' + nama(r[k]) : ''}` : r[k] ?? ''; return o; });
+    return hitung(jenis, all[jenis] || [], all, set).map(r => { const o = {}; for (const k of def.columns) o[def.labels[k] || k] = k === 'projectCode' && r[k] ? `${r[k]}${nama(r[k]) ? ' — ' + nama(r[k]) : ''}` : r[k] ?? '';
+      if (jenis === 'rab') { const m = metrik(r, all.procurement || []); o['Sisa budget'] = Math.round(m.available * N(r.unitPrice) * 100) / 100; }   // nilai (Rp) sisa, seperti Material Budget vs Actual
+      return o; });
   } finally { c.release(); }
 }
 
@@ -904,7 +906,8 @@ function bersihkanBarisRab(raw, set) {
       warningAt: Number(i.warningAt) || N(set.warningAt) || 80, zahirProductId: String(i.zahirProductId || '').slice(0, 80), zahirAccountId: String(i.zahirAccountId || '').slice(0, 80) };
     if (!(o.budgetQty > 0)) throw bad(`Baris ${n + 1}: kuantitas harus lebih dari 0.`); if (!(o.unitPrice >= 0)) throw bad(`Baris ${n + 1}: harga tidak boleh negatif.`);
     if (type === 'Barang' && !o.unit) throw bad(`Baris ${n + 1}: satuan wajib diisi.`);
-    if (type === 'Jasa' && !o.accountCode) throw bad(`Baris ${n + 1}: jasa wajib memilih akun.`);
+    // jasa: akun Zahir, atau produk dari kelompok produk non-stok (hanya dibeli/dijual) — dikirim ke PO sebagai baris produk
+    if (type === 'Jasa' && !o.accountCode && !o.itemCode && !o.zahirProductId) throw bad(`Baris ${n + 1}: jasa wajib memilih akun atau produk jasa.`);
     const k = type + '|' + o.material.toLowerCase(); if (kunci.has(k)) throw bad(`Baris ${n + 1}: "${o.material}" tercantum dua kali. Gabungkan kuantitasnya.`); kunci.add(k);
     return o;
   });

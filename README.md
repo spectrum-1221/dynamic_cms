@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.5.0
+# Dynamic CMS — Contractor Management System v1.6.0
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -17,6 +17,7 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Dashboard**: KPI proyek, status material budget (donut), notifikasi (budget kritis/terlampaui, approval, stok rendah), daftar proyek dengan progress dan biaya.
 - **Tender & Bidding**: form seperti proyek (nama proyek, pelanggan, manajer, contact person, jenis, lokasi, anggaran pendapatan, estimasi biaya + margin, batas pengajuan, rencana mulai/selesai, status, catatan). Status bisa diubah langsung dari daftar. Tombol **Jadikan proyek** / pilihan **Dari tender** di form proyek baru mengisi otomatis data proyek; hanya tender berstatus **Won** yang bisa dipilih; tender lalu dicatat kode proyeknya (satu tender = satu proyek, statusnya terkunci Won).
 - **Project Management**: form seperti form proyek Zahir (kode, nama, pelanggan, manajer, contact person, status, tanggal mulai/selesai/estimasi, aktif, job order, nomor order, budget pendapatan, estimasi biaya).
+  - **Impor proyek** dari Excel/CSV (tombol *Impor proyek*): template berisi daftar pelanggan, karyawan, status dan proyek induk. Tiap baris diperiksa dulu (wajib: nama, pelanggan, tanggal mulai, status; pelanggan/manajer/status cocok master Zahir; kode dobel/sudah ada; induk ada di CMS atau di file) lalu dipilih di pratinjau. Proyek induk di file disimpan lebih dulu. Opsi *Kirim juga ke Zahir*.
   - Disimpan di CMS lalu **dibuat/diperbarui di Zahir** (`POST /api/v2/projects`, atau `PUT /api/v2/projects/{id}` bila sudah ada; proyek Zahir dengan kode sama dipakai, tidak dobel).
   - Kolom Zahir di daftar: Terkirim / Belum / Gagal, dengan tombol **Kirim** untuk mengirim ulang.
   - Pemetaan: budget pendapatan = `other_fields[{key:"budget_revenue"}]`, estimasi biaya = `cost_estimation`, job order = `job_order`, nomor order = `order_number` (semua di `other_fields: [{ key, type, value }]`, value berupa teks; saat ubah, id other_fields lama ikut dikirim).
@@ -31,6 +32,7 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
   - PO: baris PO (barang/jasa, qty, satuan, harga, diskon) bisa diubah, ditambah, atau dihapus saat buat/ubah PO, asal ada di RAB proyek; committed qty RAB ikut disesuaikan dan baris PR asli dikembalikan bila PO dihapus. Dicek ulang hanya untuk baris yang qty/nilainya naik (mengurangi tidak pernah diblokir). Melebihi → konfirmasi pengguna (dicatat di riwayat), atau diblokir bila kontrol budget ketat aktif.
   - Form RAB/PR/PO menampilkan panel nilai budget proyek (estimasi biaya, dokumen lain, dokumen ini, sisa/melebihi). Dashboard menampilkan notifikasi RAB / PR+PO melebihi estimasi biaya.
 - **Notifikasi** muncul di kanan atas: hijau (berhasil), merah (galat, termasuk semua pesan galat di form), kuning (peringatan), biru (info); bisa ditutup dengan tombol ×.
+- **Jenis baris RAB = kelompok produk Zahir.** Kelompok kontrol stok → baris barang. Kelompok **non-stok** (hanya dibeli/dijual) → baris jasa yang tetap memilih **produk** dari kelompok itu (bukan akun) dan dikirim ke PO Zahir sebagai baris produk. Baris *Jasa (pilih kelompok)* memakai akun Zahir.
 - **Satuan** disinkronkan dari `/api/v2/units`; baris jasa di RAB otomatis bersatuan **Pcs** (satuan Zahir), dan baris jasa PO dikirim dengan `unit.id` satuan itu.
 - **Dashboard** bisa difilter per proyek (KPI, material budget, notifikasi, dan panel nilai budget proyek).
 - **Ubah proyek** wajib alasan (diminta setelah klik Simpan); alasan dicatat dan dikirim ke Zahir (`reason` pada `PUT /api/v2/projects/{id}`, BELUM TERVERIFIKASI apakah Zahir mewajibkannya).
@@ -53,6 +55,8 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Progress Report**: rencana vs aktual dan deviasi.
 - **Approval Center**: setujui atau tolak (dengan alasan). Status PR ikut berubah.
 - **Reports & Analytics**: alur seperti menu Laporan Zahir: kartu kategori (Proyek & Tender, Anggaran, Pengadaan & Stok, Keuangan Proyek) → daftar laporan dengan bintang favorit → dialog filter (periode: hari ini/minggu ini/bulan ini/bulan lalu/3 bulan/tahun ini/tanggal pilihan, proyek, status) → dokumen laporan (keterangan filter, kartu ringkasan, grafik yang bisa dilipat, tabel berheader biru yang bisa diurutkan, total, halaman) dengan tombol muat ulang, filter, unduh CSV, cetak.
+  - Filter **Proyek** tampil berhirarki (induk → sub-proyek) dengan centang **Sertakan sub-proyek**: memilih proyek induk ikut menampilkan seluruh sub-proyek di bawahnya.
+  - Kolom nilai **Sisa budget** (Rp) di Material Budget vs Actual (juga *Nilai terpakai*), RAB Detail, Lacak Persediaan, Project Cost Summary, dan Project Profitability (dengan *Estimasi biaya (budget)*).
 - **Integrasi Zahir**: hubungkan/putuskan perusahaan, sinkron master, dan riwayat aktivitas (siapa mengubah apa, kiriman ke Zahir yang gagal).
 - **Pengaturan**: profil, ambang warning/critical, kontrol budget ketat, gudang bawaan PO, **penomoran dokumen** (pola nomor PR & PO dengan token `{YYYY}` `{YY}` `{MM}` `{DD}` `{####}`; form PR/PO langsung terisi nomor berikutnya dan tetap bisa diketik manual; bila tidak diubah, nomor dibuat ulang saat simpan supaya tidak bentrok antar pengguna), ganti password, alamat akses dari komputer lain.
 
