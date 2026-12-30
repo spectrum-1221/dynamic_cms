@@ -1178,7 +1178,9 @@ const LAP_CFG = {
     chart: { judul: 'Anggaran pendapatan per status', grup: 'Status', seri: ['Anggaran pendapatan'] } },
   rab: { kpi: r => [['Baris RAB', angka(r.length)], ['Total nilai budget', rp(jml(r, 'Nilai budget'))], ['Barang', angka(hitungBy(r, x => x.Jenis !== 'Jasa'))], ['Jasa', angka(hitungBy(r, x => x.Jenis === 'Jasa'))]],
     chart: { judul: 'Nilai RAB per proyek', grup: 'Proyek', seri: ['Nilai budget'] } },
-  budget: { kpi: r => [['Total nilai budget', rp(jml(r, 'Nilai budget'))], ['Actual Purchase Receipt', rp(jml(r, 'Actual Receipt'))], ['Rata-rata terpakai', r.length ? angka(Math.round(jml(r, 'Terpakai %') / r.length * 10) / 10) + '%' : '—'], ['Terlampaui', angka(hitungBy(r, x => x.Status === 'Exceeded')), 'material', 'bad']],
+  budget: { kpi: r => { const nb = jml(r, 'Nilai budget'), sisa = jml(r, 'Sisa budget'), pakai = jml(r, 'Nilai terpakai'), pct = nb ? pakai / nb * 100 : 0;
+    return [['Total nilai budget', rp(nb), `${angka(r.length)} material`], ['Nilai terpakai', rp(pakai), `${angka(Math.round(pct * 10) / 10)}% dari nilai budget`, pct >= N(S.boot.pengaturan.criticalAt || 90) ? 'warn' : ''], ['Sisa budget', rp(sisa), nb ? `${angka(Math.round((sisa / nb) * 1000) / 10)}% tersisa` : '', sisa < 0 ? 'bad' : 'ok'],
+      ['Actual Purchase Receipt', rp(jml(r, 'Actual Receipt'))], ['Rata-rata terpakai', r.length ? angka(Math.round(jml(r, 'Terpakai %') / r.length * 10) / 10) + '%' : '—', 'per material'], ['Terlampaui', angka(hitungBy(r, x => x.Status === 'Exceeded')), 'material', 'bad']]; },
     chart: { judul: 'Pemakaian budget per material (%)', grup: 'Material', seri: ['Terpakai %'], batas: 100 } },
   procurement: { kpi: r => [['Jumlah PR', angka(r.length)], ['Nilai permintaan', rp(jml(r, 'Total'))], ['PO terbit', angka(hitungBy(r, x => x.Status === 'PO Issued')), rp(jml(r.filter(x => x.Status === 'PO Issued'), 'Total'))], ['Menunggu approval', angka(hitungBy(r, x => /Menunggu/.test(x.Status))), '', 'warn']],
     chart: { judul: 'Nilai per status', grup: 'Status', seri: ['Total'] } },
