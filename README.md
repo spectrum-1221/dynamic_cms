@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.8.1
+# Dynamic CMS — Contractor Management System v1.9.0
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -76,6 +76,11 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Galat**: kesalahan tak terduga tidak lagi menampilkan detail server; pengguna mendapat kode rujukan, detail ada di log server.
 
 Semua aturan bisnis dijalankan di server dalam satu transaksi PostgreSQL (`logika.js`), jadi aman dipakai beberapa orang bersamaan.
+
+## Tampilan Modern & Klasik
+- Tombol tampilan (ikon jendela di kanan atas) mengganti **Modern** ↔ **Klasik**; pilihan disimpan per pengguna di browser (bawaan: Modern).
+- **Modern**: menu grup di atas (Dasbor, Proyek, Pengadaan, Persediaan & Lapangan, Keuangan, Laporan, Pengaturan), menu samping disembunyikan. Klik grup → halaman **kartu menu** warna-warni dengan angka ringkas (mis. jumlah PR menunggu approval, stok kritis, laporan perlu review; dari `GET /api/ringkas-menu`). Breadcrumb grup bisa diklik untuk kembali ke kartu. Menu pengguna (avatar): ganti data CMS, tampilan Klasik, keluar. Tombol aksi utama halaman (Tambah / Buat …) hijau.
+- **Klasik**: tampilan sebelumnya dengan menu samping.
 
 ## Langganan per data CMS
 - Tidak ada layar registrasi saat aplikasi pertama dibuka: daftar akun → buat data CMS → langsung dipakai.

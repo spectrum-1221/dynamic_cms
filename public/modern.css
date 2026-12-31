@@ -1,0 +1,102 @@
+/* =====================================================================
+   Tampilan Modern (html.ui-modern) — menu grup di atas, kartu menu
+   berwarna, bilah alat lebih lega. Tampilan Klasik tidak tersentuh.
+   ===================================================================== */
+html.ui-modern { --mn-h: 64px; --mn-tab: #2145a8; --mn-add: #1f8f4e; --mn-add-h: #197a42; }
+html.ui-modern.dark { --mn-tab: #3b6fe0; }
+
+/* kerangka: tanpa menu samping & bingkai biru */
+html.ui-modern .shell { display: block; padding: 0; background: var(--m-bg); }
+html.ui-modern .side { display: none; }
+html.ui-modern .main { border-radius: 0; box-shadow: none; border: 0; min-height: 100vh; overflow: visible; }
+
+/* baris 1: menu grup */
+.mnav[hidden] { display: none !important; }
+html.ui-modern .mnav {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px;
+  height: var(--mn-h); padding: 0 24px; background: var(--m-card);
+  border-bottom: 1px solid var(--m-border); box-shadow: 0 1px 0 rgba(15, 23, 42, .02), 0 6px 18px rgba(15, 23, 42, .04);
+}
+.mnav-brand { display: flex; align-items: center; gap: 10px; flex: none; text-decoration: none; color: var(--m-ink); }
+.mnav-brand img { width: 34px; height: 34px; border-radius: 10px; }
+.mnav-brand span { font-weight: 800; font-size: 19px; letter-spacing: -.01em; }
+.mnav-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 4px; background: var(--m-card-alt); border-radius: 12px; }
+.mnav-tabs::-webkit-scrollbar { display: none; }
+.mnav-tabs a {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px;
+  border-radius: 9px; color: var(--m-ink-2); font-size: 14px; font-weight: 600; white-space: nowrap; text-decoration: none;
+  transition: background-color .15s, color .15s;
+}
+.mnav-tabs a svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+.mnav-tabs a:hover { background: var(--m-hover); color: var(--m-ink); }
+.mnav-tabs a.on { background: var(--mn-tab); color: #fff; box-shadow: 0 4px 12px color-mix(in srgb, var(--mn-tab) 35%, transparent); }
+.mnav-tabs a.on svg { opacity: 1; }
+.mnav-tabs a:focus-visible { outline: 2px solid var(--mn-tab); outline-offset: 2px; }
+.mnav-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #e8590c; color: #fff; font: 700 11px/18px var(--font); text-align: center; font-style: normal; }
+.mnav-n:empty { display: none; }
+.mnav-right { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
+.mnav-data { display: inline-flex; align-items: center; gap: 8px; max-width: 240px; height: 38px; padding: 0 12px; border: 1px solid var(--m-border); border-radius: 10px; color: var(--m-ink); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+.mnav-data svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--m-muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mnav-data span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mnav-data:hover { border-color: var(--mn-tab); }
+.mnav-user { width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.mnav-user .avatar { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--mn-tab); color: #fff; font-weight: 700; font-size: 14px; }
+.mnav-user:focus-visible { outline: 2px solid var(--mn-tab); outline-offset: 2px; }
+
+/* baris 2: breadcrumb + cari + ikon */
+html.ui-modern .top { position: sticky; top: var(--mn-h); z-index: 15; height: 56px; padding: 0 24px; }
+html.ui-modern .crumb-root { display: none; }
+html.ui-modern .crumb-root + .crumb-sep { display: none; }
+html.ui-modern .crumb-sec a { color: var(--m-muted); text-decoration: none; }
+html.ui-modern .crumb-sec a:hover { color: var(--mn-tab); text-decoration: underline; }
+html.ui-modern .top-crumb h1 { font-size: 15px; }
+html.ui-modern .top-crumb.no-sec .crumb-sec, html.ui-modern .top-crumb.no-sec .crumb-sec + .crumb-sep { display: none; }
+html.ui-modern .lang-bar { margin: 14px 24px 0; }
+html.ui-modern .page { padding: 24px 24px 60px; }
+
+/* menu pengguna */
+.menu-user { min-width: 260px; }
+.menu-user .mu-h { display: grid; gap: 2px; padding: 10px 14px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.menu-user .mu-h small { color: var(--muted); font-size: 12.5px; }
+
+/* ---------- halaman grup: kartu menu ---------- */
+.grp-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 4px 0 22px; }
+.grp-h h2 { margin: 0; font-size: 26px; letter-spacing: -.01em; }
+.grp-h p { margin: 6px 0 0; max-width: 68ch; color: var(--muted); font-size: 14.5px; }
+.grp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px; }
+.grp-k {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 190px; padding: 22px 22px 20px;
+  overflow: hidden; border-radius: 16px; color: #fff; text-decoration: none; isolation: isolate;
+  background: var(--k); box-shadow: 0 1px 2px rgba(15, 23, 42, .08), 0 10px 24px -12px color-mix(in srgb, var(--k) 70%, transparent);
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+/* kilau lembut di sudut, supaya warna penuh tidak terasa datar */
+.grp-k::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(120% 90% at 0% 0%, rgba(255, 255, 255, .22), transparent 55%); }
+.grp-k:hover { transform: translateY(-3px); box-shadow: 0 2px 4px rgba(15, 23, 42, .08), 0 18px 32px -14px color-mix(in srgb, var(--k) 80%, transparent); }
+.grp-k:focus-visible { outline: 3px solid color-mix(in srgb, var(--k) 55%, #fff); outline-offset: 3px; }
+.grp-t { font-size: 21px; font-weight: 800; line-height: 1.2; letter-spacing: -.01em; max-width: 78%; }
+.grp-ket { font-size: 13.5px; opacity: .9; max-width: 70%; }
+.grp-st { margin-top: auto; font-size: 13px; font-weight: 600; opacity: .95; }
+.grp-st:empty { display: none; }
+.grp-s { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #fff; color: var(--k); font-size: 12.5px; font-weight: 700; }
+.grp-s[hidden] { display: none; }
+.grp-ik { position: absolute; right: -10px; bottom: -12px; width: 116px; height: 116px; z-index: -1; opacity: .9; }
+.grp-ik svg { width: 100%; height: 100%; fill: none; stroke: rgba(255, 255, 255, .92); stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- bilah alat & tombol (hanya di Modern) ---------- */
+/* tombol aksi utama halaman (Tambah / Buat …) hijau seperti "+ Tambah" Zahir; tombol simpan di form tetap biru */
+html.ui-modern .phead .btn.primary, html.ui-modern .m-box-head .btn.primary { background: var(--mn-add); border-color: var(--mn-add); }
+html.ui-modern .phead .btn.primary:hover, html.ui-modern .m-box-head .btn.primary:hover { background: var(--mn-add-h); border-color: var(--mn-add-h); }
+html.ui-modern .panel, html.ui-modern .tbl-wrap { border-radius: 14px; }
+
+@media (max-width: 900px) {
+  html.ui-modern .mnav { gap: 10px; padding: 0 12px; }
+  .mnav-brand span, .mnav-data span { display: none; }
+  .mnav-data { padding: 0 10px; }
+  .mnav-tabs a span { display: none; }
+  .mnav-tabs a.on span { display: inline; }
+  html.ui-modern .top { padding: 0 12px; }
+  html.ui-modern .page { padding: 18px 12px 48px; }
+  html.ui-modern .lang-bar { margin: 12px 12px 0; }
+}
+@media (prefers-reduced-motion: reduce) { .grp-k, .mnav-tabs a { transition: none; } .grp-k:hover { transform: none; } }

@@ -322,6 +322,81 @@ MODUL.po = { title: 'Purchase Order', desc: 'PO dibuat dengan menarik nomor purc
   fields: [['projectCode', 'Proyek', 'select', 1, '@proyek']], columns: ['poNumber', 'poDate', 'docNo', 'projectCode', 'vendor', 'material', 'totalAmount', 'poStatus'],
   labels: { poNumber: 'No. PO', poDate: 'Tanggal PO', docNo: 'No. PR', projectCode: 'Proyek', vendor: 'Pemasok', material: 'Barang', totalAmount: 'Total', poStatus: 'Status' } };
 const JUDUL = Object.fromEntries(NAV.filter(x => x[0] !== 'sec'));
+/* ---------- tampilan Modern: grup menu atas + kartu menu ---------- */
+// ke = langsung membuka halaman itu; items = kartu di halaman grup
+const GRUP = [
+  { id: 'dasbor', label: 'Dasbor', ke: 'dashboard', ik: 'dashboard' },
+  { id: 'proyek', label: 'Proyek', ik: 'project', desc: 'Dari tender sampai progres lapangan: data proyek, RAB, perubahan pekerjaan, dan laporan kemajuan.', items: ['tender', 'project', 'rab', 'vo', 'progress'] },
+  { id: 'pengadaan', label: 'Pengadaan', ik: 'procurement', desc: 'Permintaan pembelian, pesanan ke pemasok, persetujuan, dan kontrak subkontraktor.', items: ['procurement', 'po', 'approval', 'subkon'] },
+  { id: 'lapangan', label: 'Persediaan & Lapangan', ik: 'inventory', desc: 'Stok material per gudang dan laporan harian dari lokasi proyek.', items: ['inventory', 'site'] },
+  { id: 'keuangan', label: 'Keuangan', ik: 'cost', desc: 'Biaya proyek terhadap anggaran, serta termin dan penagihan ke pelanggan.', items: ['cost', 'termin'] },
+  { id: 'laporan', label: 'Laporan', ke: 'reports', ik: 'reports' },
+  { id: 'pengaturan', label: 'Pengaturan', ik: 'settings', desc: 'Koneksi Zahir, pengguna dan hak akses, pengaturan data CMS, dan perpindahan data.', items: ['integrasi', 'users', 'settings', 'ganti'] },
+];
+const GRUP_OF = Object.fromEntries(GRUP.flatMap(g => g.ke ? [[g.ke, g]] : g.items.map(k => [k, g])));
+// warna & keterangan kartu; st(r) = baris angka dari /api/ringkas-menu, sorot = chip penting (mis. menunggu approval)
+const KARTU = {
+  tender: { w: '#E8590C', ket: 'Peluang proyek & penawaran', st: r => [`${angka(r.total)} tender`] },
+  project: { w: '#1C7ED6', ket: 'Data proyek & sub-proyek', st: r => [`${angka(r.total)} proyek`, r.berjalan ? `${angka(r.berjalan)} berjalan` : ''] },
+  rab: { w: '#F08C00', ket: 'Anggaran material & jasa', st: r => [`${angka(r.total)} dokumen RAB`] },
+  vo: { w: '#7048E8', ket: 'Pekerjaan tambah / kurang', st: r => [`${angka(r.total)} VO`], sorot: r => r.menunggu && `${angka(r.menunggu)} menunggu` },
+  progress: { w: '#2F9E44', ket: 'Kemajuan fisik vs rencana', st: r => [`${angka(r.total)} laporan`], sorot: r => r.terlambat && `${angka(r.terlambat)} terlambat` },
+  procurement: { w: '#0C8599', ket: 'Permintaan pembelian dari RAB', st: r => [`${angka(r.total)} PR`], sorot: r => r.menunggu && `${angka(r.menunggu)} menunggu approval` },
+  po: { w: '#3B5BDB', ket: 'Pesanan ke pemasok & Zahir', st: r => [`${angka(r.total)} PO`] },
+  approval: { w: '#D6336C', ket: 'Persetujuan yang menunggu Anda', st: r => [`${angka(r.total)} pengajuan`], sorot: r => r.menunggu && `${angka(r.menunggu)} menunggu` },
+  subkon: { w: '#AE3EC9', ket: 'Kontrak & opname subkon', st: r => [`${angka(r.total)} kontrak`] },
+  inventory: { w: '#E03131', ket: 'Stok material per gudang', st: r => [`${angka(r.total)} barang`], sorot: r => r.kritis && `${angka(r.kritis)} stok kritis` },
+  site: { w: '#8C6239', ket: 'Laporan harian lapangan', st: r => [`${angka(r.total)} laporan`], sorot: r => r.review && `${angka(r.review)} perlu review` },
+  cost: { w: '#2B8A3E', ket: 'Biaya vs budget per proyek', st: r => [`${angka(r.total)} catatan biaya`] },
+  termin: { w: '#F59F00', ket: 'Tagihan ke pelanggan', st: r => [`${angka(r.total)} termin`, r.belum ? `${angka(r.belum)} belum lunas` : ''] },
+  integrasi: { w: '#1971C2', ket: 'Koneksi & sinkron master Zahir' },
+  users: { w: '#5F3DC4', ket: 'Pengguna, peran & hak akses' },
+  settings: { w: '#495057', ket: 'Ambang budget, langganan, cadangan' },
+  ganti: { w: '#0CA678', ket: 'Buka data CMS lain', judul: 'Ganti Data' },
+};
+const modeUI = () => keep.get('ui') === 'klasik' ? 'klasik' : 'modern';
+function terapkanUI(m, segarkan = true) {
+  const modern = m === 'modern'; document.documentElement.classList.toggle('ui-modern', modern); keep.set('ui', m);
+  $('#mnav').hidden = !modern; const b = $('#btnMode'); if (b) b.title = modern ? 'Ganti ke tampilan Klasik (menu samping)' : 'Ganti ke tampilan Modern (menu atas)';
+  if (segarkan && !$('#app').classList.contains('hide')) { gambarMnav(); rute(); }
+}
+function gambarMnav() {
+  const el = $('#mnavTabs'); if (!el || !S.boot) return;
+  const bisa = k => k === 'ganti' || boleh(navMod(k), 'lihat');
+  el.innerHTML = GRUP.filter(g => g.ke ? bisa(g.ke) : g.items.some(bisa)).map(g => `<a href="#/${g.ke || 'g/' + g.id}" data-grup="${g.id}">${ik(g.ik)}<span>${esc(g.label)}</span>${g.id === 'pengadaan' && S.boot.menunggu ? `<i class="mnav-n">${angka(S.boot.menunggu)}</i>` : ''}</a>`).join('');
+  $('#mnavDataNm').textContent = S.boot.ruang?.nama || '—'; $('#mnavAvatar').textContent = $('#avatar').textContent;
+  tandaiMnav();
+}
+function tandaiMnav() { const g = HAL.startsWith('g:') ? HAL.slice(2) : GRUP_OF[HAL]?.id; for (const a of document.querySelectorAll('#mnavTabs [data-grup]')) { const on = a.dataset.grup === g; a.classList.toggle('on', on); a.toggleAttribute('aria-current', on); } }
+// halaman grup: kartu warna-warni + angka ringkas
+async function pgGrup(g) {
+  const bisa = k => k === 'ganti' || boleh(navMod(k), 'lihat'), items = g.items.filter(bisa);
+  $('#page').innerHTML = `<div class="grp-h"><div><h2>${esc(g.label)}</h2><p>${esc(g.desc || '')}</p></div></div>
+    <div class="grp-grid">${items.map(k => { const c = KARTU[k] || {}; return `<a class="grp-k" href="#/${k}" data-k="${k}" style="--k:${c.w || '#1C7ED6'}">
+      <span class="grp-t">${esc(c.judul || JUDUL[k] || k)}</span><span class="grp-ket">${esc(c.ket || '')}</span><span class="grp-st" data-st></span><span class="grp-s" data-sorot hidden></span>
+      <span class="grp-ik" aria-hidden="true">${k === 'ganti' ? '<svg viewBox="0 0 24 24"><path d="M4 20.5V8l8-4.5L20 8v12.5"/><path d="M9 20.5v-6h6v6M4 20.5h16"/></svg>' : ik(k)}</span></a>`; }).join('')}</div>`;
+  if (!items.some(k => KARTU[k]?.st)) return;
+  let r; try { r = await api('/api/ringkas-menu'); } catch { return; }
+  if (HAL !== 'g:' + g.id) return;
+  for (const a of document.querySelectorAll('.grp-k[data-k]')) { const c = KARTU[a.dataset.k], d = r[a.dataset.k]; if (!c?.st || !d) continue;
+    a.querySelector('[data-st]').textContent = c.st(d).filter(Boolean).join(' · ');
+    const so = c.sorot && c.sorot(d); if (so) { const e = a.querySelector('[data-sorot]'); e.textContent = so; e.hidden = false; } }
+}
+// menu pengguna (tampilan Modern)
+function menuPengguna(btn) {
+  document.querySelector('.menu-pop')?.remove(); const u = S.boot?.pengguna || {};
+  const m = document.createElement('div'); m.className = 'menu-pop menu-user'; m.setAttribute('role', 'menu');
+  m.innerHTML = `<div class="mu-h"><b>${esc(u.nama || u.username || '')}</b><small>@${esc(u.username || '')} · ${esc(S.boot?.ruang?.nama || '')}</small></div>
+    <button type="button" role="menuitem" data-u="ganti"><svg viewBox="0 0 24 24"><path d="M4 20.5V8l8-4.5L20 8v12.5"/><path d="M9 20.5v-6h6v6M4 20.5h16"/></svg>Ganti data CMS</button>
+    <button type="button" role="menuitem" data-u="klasik"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9 4.5v15"/></svg>Tampilan Klasik (menu samping)</button>
+    <button type="button" role="menuitem" data-u="keluar"><svg viewBox="0 0 24 24"><path d="M14 4.5h4.5v15H14M10 8l-4 4 4 4M6 12h9"/></svg>Keluar</button>`;
+  document.body.appendChild(m); const b = btn.getBoundingClientRect(); m.style.left = Math.max(8, b.right - m.offsetWidth) + 'px'; m.style.top = b.bottom + 6 + 'px';
+  m.querySelector('button').focus({ preventScroll: true });
+  const tutup = () => { m.remove(); document.removeEventListener('pointerdown', luar, true); };
+  const luar = e => { if (!m.contains(e.target) && !btn.contains(e.target)) tutup(); }; document.addEventListener('pointerdown', luar, true);
+  m.addEventListener('keydown', e => { const bs = [...m.querySelectorAll('button')], i = bs.indexOf(document.activeElement); if (e.key === 'Escape') { tutup(); btn.focus(); } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); } });
+  m.addEventListener('click', e => { const x = e.target.closest('[data-u]'); if (!x) return; tutup(); if (x.dataset.u === 'ganti') location.hash = '#/ganti'; else if (x.dataset.u === 'klasik') { terapkanUI('klasik'); toast('Tampilan Klasik aktif. Kembali ke Modern lewat tombol tampilan di kanan atas.'); } else keluar(); });
+}
 const SEC_OF = (() => { let s = 'Ringkasan'; const m = {}; for (const [k, l] of NAV) { if (k === 'sec') s = l.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()); else m[k] = s; } return m; })();
 
 /* ---------- layar: aktivasi / masuk / pilih data / aplikasi ---------- */
@@ -514,13 +589,13 @@ async function mulai() {
   try { S.status = await (await fetch('/api/auth/status')).json(); } catch { S.status = {}; }
   if (!S.status.masuk) { $('#aUser').value = keep.get('user') || ''; return tampilkan('login'); }
   if (!S.status.ruang) return muatPilih();
-  tampilkan('app'); await muatBoot(); gambarNav(); gambarLangganan(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
+  tampilkan('app'); await muatBoot(); gambarNav(); terapkanUI(modeUI(), false); gambarMnav(); gambarLangganan(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
 }
 async function muatBoot() {
   S.boot = await api('/api/boot'); const b = S.boot, u = b.pengguna || {};
   if (b.versi) document.title = 'Dynamic CMS · v' + b.versi;
   $('#whoName').textContent = u.nama || u.username; $('#whoData').textContent = b.ruang.nama; $('#avatar').textContent = (u.nama || u.username || '?').trim().split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
-  $('#bellN').textContent = b.menunggu || ''; const c = $('#nav [data-nav="approval"] .cnt'); if (c) c.textContent = b.menunggu || '';
+  $('#bellN').textContent = b.menunggu || ''; const mn = $('#mnavTabs [data-grup="pengadaan"] .mnav-n'); if (mn) mn.textContent = b.menunggu || ''; const c = $('#nav [data-nav="approval"] .cnt'); if (c) c.textContent = b.menunggu || '';
   const cu = $('#nav [data-nav="users"] .cnt'); if (cu) cu.textContent = b.menungguDaftar || '';
   chipZahir();
 }
@@ -541,6 +616,9 @@ terapkanTema(keep.get('theme') === 'dark' ? 'dark' : 'light');
 $('#btnTheme')?.addEventListener('click', () => terapkanTema(document.documentElement.classList.contains('dark') ? 'light' : 'dark'));
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !$('#app').classList.contains('hide')) { e.preventDefault(); $('#cari')?.focus(); $('#cari')?.select(); } });
 $('#btnLogout').addEventListener('click', keluar);
+$('#btnMode').addEventListener('click', () => { const m = modeUI() === 'modern' ? 'klasik' : 'modern'; terapkanUI(m); toast(m === 'modern' ? 'Tampilan Modern aktif: menu di atas.' : 'Tampilan Klasik aktif: menu di samping.'); });
+$('#mnavUser').addEventListener('click', e => menuPengguna(e.currentTarget));
+document.documentElement.classList.toggle('ui-modern', modeUI() === 'modern');
 const cariTabel = debounce(() => { if ($('#page [data-tabel]')) { TAB.hal = 1; if (modeServer(HAL)) segarHal(); else gambarTabel(); } }, 150);
 $('#cari').addEventListener('input', e => { S.q = e.target.value.trim().toLowerCase(); const fq = $('#fq'); if (fq) fq.value = e.target.value; cariTabel(); });
 window.addEventListener('hashchange', rute);
@@ -550,11 +628,20 @@ async function rute() {
   if ($('#app').classList.contains('hide')) return;
   const seg = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0].split('/'); const k = seg[0];
   if (k === 'ganti') return muatPilih();
+  if (k === 'g') {   // halaman grup (kartu menu); di tampilan Klasik tetap bisa dibuka lewat alamat
+    const g = GRUP.find(x => x.id === seg[1] && x.items); if (!g) { location.hash = '#/dashboard'; return; }
+    HAL = 'g:' + g.id; S.q = ''; const c = $('#cari'); if (c) c.value = ''; tutupDD();
+    for (const a of document.querySelectorAll('[data-nav]')) a.classList.remove('on');
+    $('#pageTitle').textContent = g.label; $('.top-crumb').classList.add('no-sec'); tandaiMnav();
+    const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; pg.classList.remove('baca-saja'); return pgGrup(g);
+  }
   const halLama = HAL; HAL = JUDUL[k] ? k : 'dashboard';
   // kata pencarian milik satu menu: pindah menu → kotak cari dikosongkan (tidak terbawa dari PR ke PO, dst.)
   if (halLama !== HAL) { S.q = ''; const c = $('#cari'); if (c) c.value = ''; }
   for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === HAL);
-  $('#pageTitle').textContent = JUDUL[HAL]; if ($('#pageSec')) $('#pageSec').textContent = SEC_OF[HAL] || 'Ringkasan'; const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
+  $('#pageTitle').textContent = JUDUL[HAL]; tandaiMnav();
+  if ($('#pageSec')) { const g = GRUP_OF[HAL], mod = modeUI() === 'modern'; $('.top-crumb').classList.toggle('no-sec', mod && !!g?.ke);   // Dasbor / Laporan: cukup satu tingkat
+    if (mod && g?.items) $('#pageSec').innerHTML = `<a href="#/g/${g.id}">${esc(g.label)}</a>`; else $('#pageSec').textContent = SEC_OF[HAL] || 'Ringkasan'; } const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
   if (!boleh(navMod(HAL), 'lihat')) { pg.innerHTML = `<div class="hint bad">Akses ditolak: peran "${esc(S.boot?.pengguna?.hak?.role || '')}" tidak punya izin melihat ${esc(JUDUL[HAL])}. Minta pemilik data CMS mengaturnya di menu Pengguna.</div>`; return; }
   pg.classList.toggle('baca-saja', !boleh(navMod(HAL), 'ubah') && !boleh(navMod(HAL), 'tambah') && aksesKu(HAL) === 'baca');
   pg.innerHTML = '<div class="empty">Memuat…</div>';
