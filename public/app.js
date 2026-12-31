@@ -308,7 +308,7 @@ const P = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/>',
   cari: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   peringatan: '<path d="M12 4 2.5 20h19L12 4Z"/><path d="M12 10v4.5M12 17.5v.01"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', unduh: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/>', zahir: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', dpane: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/>', unduh: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/>', zahir: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
   sinkron: '<path d="M19.5 12a7.5 7.5 0 0 1-13.1 5M4.5 12a7.5 7.5 0 0 1 13.1-5"/><path d="M17.8 3.5v3.7h-3.7M6.2 20.5v-3.7h3.7"/>', cetak: '<path d="M7 8.5V3.5h10v5M7 16.5H4.5v-7h15v7H17"/><rect x="7" y="13.5" width="10" height="7"/>',
   stok: '<path d="M4 8.5l8-4 8 4-8 4z"/><path d="M4 12.5l8 4 8-4M4 16.5l8 4 8-4"/>',
   vo: '<path d="M6.5 3.5h8l3 3v14h-11z"/><path d="M12 10v6M9 13h6"/>', subkon: '<circle cx="8" cy="8" r="3"/><path d="M3.5 19.5c.5-3 2.3-4.5 4.5-4.5s4 1.5 4.5 4.5"/><path d="M14 9.5h6.5M14 13h6.5M16.5 16.5h4"/>',
@@ -817,8 +817,10 @@ async function pgModul(m) {
           ${pakaiProyek ? `<select id="fp"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${TAB.filterP === p.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>` : ''}
           ${statusOpt.length ? `<select id="fs"><option value="">Semua status</option>${statusOpt.map(s => `<option${TAB.filterS === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
           <button class="btn small ghost hide" type="button" id="tReset" data-aksi="resetFilter">Reset filter</button>
-          <span class="sp"></span><span class="t-showing" id="tShowing"></span></div>
-        <div class="tbl-wrap m-card" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div>
+          <span class="sp"></span><span class="t-showing" id="tShowing"></span>
+          <button class="btn small dp-tog" type="button" data-aksi="dpane" aria-pressed="${dpAktif()}" title="Tampilkan/sembunyikan panel detail di kanan">${ik('dpane')}Panel detail</button></div>
+        <div class="dp-wrap" id="dpWrap"><div class="dp-main"><div class="tbl-wrap m-card" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div></div>
+          <aside class="dpane" id="dpane" aria-label="Detail" hidden></aside></div>
       </div>
     </div>`;
   if (m === 'inventory' && TAB.tab === 'gerak') await muatHal();
@@ -855,6 +857,46 @@ const tHapus = (r, id, label) => `<button class="btn small danger ikon" type="bu
 const tLacak = r => `<button class="btn small" type="button" data-r="lacak" data-mat="${esc(r.material || '')}" data-ic="${esc(r.itemCode || '')}" title="Lihat barang ini ada di PR, PO, penerimaan dan pemakaian mana saja">${ik('cari')}Lacak</button>`;
 const infoSinkronBarang = k => !k ? '' : k.barang === 0 ? ' Zahir tidak mengirim satu pun barang: cek apakah perusahaan Zahir yang terhubung sudah benar dan akun Anda boleh melihat data barang.'
   : k.persediaan === 0 ? ` Dari ${k.barang} barang di Zahir tidak ada yang bertipe persediaan aktif (semua jasa / non-persediaan / tidak aktif), jadi tidak masuk Inventory.` : '';
+/* ---------- panel detail di kanan (tampilan Modern) ---------- */
+const dpAktif = () => modeUI() === 'modern' && keep.get('dpane') !== false;
+const idBaris = r => String(r.id ?? r.kode ?? r[def0(HAL)] ?? '');
+function segarPanel() {
+  const ap = $('#dpane'), w = $('#dpWrap'); if (!ap || !w) return;
+  const r = dpAktif() && TAB.dpPilih ? (TAB.dpRows || []).find(x => idBaris(x) === TAB.dpPilih) : null;
+  if (!r) { ap.hidden = true; w.classList.remove('buka'); return; }
+  gambarPanel(r); ap.hidden = false; w.classList.add('buka');
+}
+function gambarPanel(r) {
+  const m = HAL, def = MODUL[m] || {}, opn = m === 'subkon' && TAB.tab === 'opname', gerak = m === 'inventory' && TAB.tab === 'gerak';
+  const kol = kolomAktif(), lab = Object.fromEntries(kol);
+  for (const f of (opn ? MODUL.opname : def).fields || []) if (!lab[f[0]] && f[2] !== 'hidden') lab[f[0]] = f[1];
+  for (const [k, l] of Object.entries((opn ? MODUL.opname : def).labels || {})) if (!lab[k]) lab[k] = l;
+  const kosong = v => v == null || v === '' || (Array.isArray(v) && !v.length);
+  const judulK = kol[0]?.[0], judul = r.kode || r[def0(m)] || (judulK ? r[judulK] : '') || '—';
+  const nama = r.projectName || r.material || r.vendor || r.customer || r.description || '';
+  const st = r.status || r.poStatus || r.stockStatus;
+  const baris = Object.entries(lab).filter(([k]) => !kosong(r[k]) && typeof r[k] !== 'object').map(([k, l]) => {
+    let v; try { v = gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r); } catch { v = esc(String(r[k])); }
+    return `<div class="dp-f${numKol(k) ? ' num' : ''}"><dt>${esc(l)}</dt><dd>${v}</dd></div>`; }).join('');
+  $('#dpane').innerHTML = `<div class="dp-h"><div class="dp-ht"><span class="dp-k">${esc(String(judul))}</span>${nama && nama !== judul ? `<b>${esc(nama)}</b>` : ''}${r.projectCode && !r.projectName ? `<small>${esc(r.projectCode)}${namaProyek(r.projectCode) ? ' — ' + esc(namaProyek(r.projectCode)) : ''}</small>` : ''}</div>
+      <button class="icon-btn" type="button" data-aksi="dpTutup" aria-label="Tutup panel detail"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    ${st ? `<div class="dp-st"><span class="pill ${PILL[st] ?? ''}">${esc(st)}</span></div>` : ''}
+    <dl class="dp-dl">${baris || '<p class="muted">Tidak ada isian.</p>'}</dl>
+    ${gerak ? '' : `<div class="dp-act">${aksiBaris(modE(), r)}</div>`}`;
+}
+function pilihBaris(tr) {
+  const r = (TAB.dpRows || [])[+tr.dataset.i]; if (!r) return;
+  const k = idBaris(r); TAB.dpPilih = TAB.dpPilih === k && !$('#dpane').hidden ? '' : k;   // klik baris yang sama lagi = tutup
+  for (const x of document.querySelectorAll('#page tr.dp-r')) x.classList.toggle('dp-sel', x === tr && !!TAB.dpPilih);
+  segarPanel();
+}
+$('#page').addEventListener('click', e => {
+  if (!dpAktif()) return; const tr = e.target.closest('[data-tabel] tbody tr.dp-r'); if (!tr) return;
+  if (e.target.closest('button, a, input, select, textarea, label, [data-stbtn], .act')) return;   // tombol di baris tetap bekerja seperti biasa
+  pilihBaris(tr);
+});
+$('#page').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('[data-tabel] tbody tr.dp-r')) { e.preventDefault(); pilihBaris(e.target); }
+  if (e.key === 'Escape' && TAB.dpPilih && !$('#dpane')?.hidden) { TAB.dpPilih = ''; for (const x of document.querySelectorAll('#page tr.dp-sel')) x.classList.remove('dp-sel'); segarPanel(); } });
 function aksiBaris(m, r) {
   const b = [];
   if (m === 'rab' && TAB.tab === 'data') {
@@ -936,12 +978,13 @@ function gambarTabel() {
   const rows = srv || tampilSemua ? tersaring : tersaring.slice(start, start + per);
   const jumlahKol = k => srv && TAB.srv.jumlah && k in TAB.srv.jumlah ? TAB.srv.jumlah[k] : tersaring.reduce((s, r) => s + N(r[k]), 0);
   const thSort = (k, l) => `<th class="${numKol(k) ? 'num ' : ''}sort"${TAB.sort === k ? ` aria-sort="${TAB.dir > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-msort="${esc(k)}">${esc(l)}<i>${TAB.sort === k ? (TAB.dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
-  wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
-    <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
-    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
+  wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th class="act"></th>'}</tr></thead>
+    <tbody>${(TAB.dpRows = rows, rows).map((r, i) => `<tr data-i="${i}"${dpAktif() ? ` tabindex="0" class="dp-r${TAB.dpPilih && idBaris(r) === TAB.dpPilih ? ' dp-sel' : ''}"` : ''}>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
+    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td class="act"></td>'}</tr></tfoot>` : ''}</table>`
     : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.')) : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.')}</div>`;
   const adaFilter = !!(S.q || TAB.filterP || TAB.filterS || TAB.filterG);
   $('#tReset')?.classList.toggle('hide', !adaFilter);
+  segarPanel();
   const infoTxt = nTotal ? (tampilSemua ? `Menampilkan ${nTotal} dari ${nTotal}` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal}`) : '';
   if ($('#tShowing')) $('#tShowing').textContent = infoTxt;
   $('#tInfo').textContent = nTotal ? (tampilSemua ? `${nTotal} baris` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal} baris`) : '';
@@ -978,6 +1021,8 @@ $('#page').addEventListener('click', async e => {
     if (t.dataset.tab) { TAB.tab = t.dataset.tab; TAB.sort = null; TAB.hal = 1; await pgModul(HAL); return; }
     const a = t.dataset.aksi, r = t.dataset.r;
     if (a === 'resetFilter') { S.q = ''; TAB.filterP = ''; TAB.filterS = ''; TAB.filterG = ''; TAB.hal = 1; $('#cari').value = ''; if ($('#fq')) $('#fq').value = ''; if ($('#fp')) $('#fp').value = ''; if ($('#fs')) $('#fs').value = ''; if ($('#fg')) $('#fg').value = ''; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
+    if (a === 'dpane') { const on = !dpAktif(); keep.set('dpane', on); t.setAttribute('aria-pressed', on); if (!on) TAB.dpPilih = ''; gambarTabel(); toast(on ? 'Panel detail aktif: klik baris untuk melihat detailnya.' : 'Panel detail disembunyikan.'); return; }
+    if (a === 'dpTutup') { TAB.dpPilih = ''; for (const x of document.querySelectorAll('#page tr.dp-sel')) x.classList.remove('dp-sel'); segarPanel(); return; }
     if (a === 'tambah' && HAL === 'subkon' && TAB.tab === 'opname') return formModul('opname');
     if (a === 'tambah') { if (['procurement', 'po', 'project', 'rab', 'tender'].includes(HAL)) { location.hash = `#/${HAL}/baru`; return; } return formModul(HAL, null, AWAL_FORM[HAL] || {}); }
     if (a === 'csv') { const rows = modeServer(HAL) ? await semuaHal() : barisTersaring(), kol = kolomAktif(); return unduhCSV(`${HAL}-${hariIni()}`, kol, rows.map(x => ({ ...x, projectCode: x.projectCode ? `${x.projectCode}${namaProyek(x.projectCode) ? ' — ' + namaProyek(x.projectCode) : ''}` : x.projectCode }))); }
