@@ -412,26 +412,30 @@ function kalimatMasa(l) {
   const habis = ['berakhir', 'trial_berakhir'].includes(l.status), n = !habis && l.sisaHari != null ? l.sisaHari : Math.min(-1, hariKe(akhir) ?? -1), nama = lisensi ? 'Langganan' : 'Trial';   // sisa hari sama dengan di daftar (dari server)
   return `${nama} ${n < 0 ? 'sudah berakhir' : 'akan habis dalam'} <b class="${n < 0 ? 'neg' : n <= 7 ? 'warn-t' : lisensi ? 'ok-t' : ''}">${n < 0 ? angka(n) + ' hari' : n === 0 ? 'hari ini' : angka(n) + ' hari'} (${esc(tgl(akhir))})</b>`;
 }
+// teks permintaan lisensi yang dikirim klien ke penyedia; Generator Lisensi bisa membaca teks ini untuk mengisi form otomatis
+function teksMintaLisensi({ nama, zahir, dev, kodeData, l }) {
+  return `Permintaan kode lisensi Dynamic CMS\nData CMS : ${nama}\nPerusahaan Zahir : ${zahir || '-'}\nID perangkat : ${dev}\nID data : ${kodeData}\nStatus sekarang : ${l?.label || '-'}${l?.paket ? ' (paket ' + l.paket + ')' : ''}\nPaket diminta : `;
+}
 function dlgAktivasi(r) {
-  const l = r.langganan || {}, dev = PILIH_INFO.deviceId || '';
-  const minta = `Permintaan kode lisensi Dynamic CMS\nData CMS : ${r.nama}\nPerusahaan Zahir : ${r.zahir || '-'}\nID perangkat : ${dev}\nStatus sekarang : ${l.label || '-'}${l.paket ? ' (paket ' + l.paket + ')' : ''}\nPaket diminta : `;
-  bukaDlg('Aktivasi', `<div class="akt-info"><div>Data CMS <b class="biru">'${esc(r.nama)}'</b></div><div>${kalimatMasa(l)}</div><div class="muted">${l.status === 'langganan' ? 'Tempel kode baru untuk memperpanjang atau mengganti paket.' : 'Tempel kode aktivasi dari penyedia Dynamic CMS untuk terus menggunakan data ini.'}</div></div>
+  const l = r.langganan || {}, dev = PILIH_INFO.deviceId || '', kd = l.kodeData || r.kode_data || '';
+  const minta = teksMintaLisensi({ nama: r.nama, zahir: r.zahir, dev, kodeData: kd, l });
+  bukaDlg('Aktivasi', `<div class="akt-info"><div>Data CMS <b class="biru">'${esc(r.nama)}'</b></div><div>${kalimatMasa(l)}</div><div class="akt-id">ID Data <b class="mono">${esc(kd)}</b> · ID perangkat <b class="mono">${esc(dev)}</b></div><div class="muted">${l.status === 'langganan' ? 'Tempel kode baru untuk memperpanjang atau mengganti paket.' : 'Tempel kode aktivasi dari penyedia Dynamic CMS untuk terus menggunakan data ini.'}</div></div>
     <div class="akt-tab" role="tablist"><button type="button" role="tab" class="on" data-t="a" aria-selected="true">Aktivasi</button><button type="button" role="tab" data-t="m" aria-selected="false">Minta Lisensi</button></div>
     <div data-p="a"><label class="f"><span>Kode Aktivasi</span><div class="akt-row"><input id="akKode" class="mono" placeholder="DCMS1.…" autocomplete="off" spellcheck="false"><button class="btn" type="button" id="akPra" disabled>Pratinjau</button></div></label>
       <div id="akHasil" class="akt-hasil"></div><p class="err" id="akErr"></p></div>
-    <div data-p="m" hidden><p class="muted" style="margin-top:0">Kirim teks berikut ke penyedia Dynamic CMS (WhatsApp / email). Kode yang dibuat untuk ID perangkat ini hanya bisa dipakai di server CMS ini.</p>
-      <textarea id="akMinta" rows="6" class="mono" readonly>${esc(minta.replace(/\\n/g, '\n'))}</textarea><div class="row" style="margin-top:8px"><button class="btn" type="button" id="akSalin">Salin teks</button><span class="muted small">ID perangkat: <b class="mono">${esc(dev)}</b></span></div></div>`,
+    <div data-p="m" hidden><p class="muted" style="margin-top:0">Kirim teks berikut ke penyedia Dynamic CMS (WhatsApp / email). Penyedia membuat kode khusus untuk data ini (ID Data) di server ini (ID perangkat), jadi kodenya tidak bisa tertukar dengan data lain.</p>
+      <textarea id="akMinta" rows="8" class="mono" readonly>${esc(minta.replace(/\\n/g, '\n'))}</textarea><div class="row" style="margin-top:8px"><button class="btn" type="button" id="akSalin">Salin teks</button><span class="muted small">Kode yang dibuat untuk ID Data <b class="mono">${esc(kd)}</b> hanya bisa diaktifkan di data ini.</span></div></div>`,
     `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="akKirim" disabled>Kirimkan</button>`);
   dlg.classList.add('dlg-akt');
   const kode = $('#akKode'), pra = $('#akPra'), kirim = $('#akKirim'); let ok = '';
   $('#akMinta').value = minta;
   dlg.querySelector('.akt-tab').onclick = e => { const t = e.target.closest('[data-t]'); if (!t) return; for (const b of dlg.querySelectorAll('.akt-tab button')) { const on = b === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
-    for (const p of dlg.querySelectorAll('[data-p]')) p.hidden = p.dataset.p !== t.dataset.t; kirim.hidden = t.dataset.t !== 'a'; };
+    for (const p of dlg.querySelectorAll('[data-p]')) p.hidden = p.dataset.p !== t.dataset.t; kirim.style.display = t.dataset.t === 'a' ? '' : 'none'; };
   kode.oninput = () => { pra.disabled = !kode.value.trim(); kirim.disabled = true; ok = ''; $('#akHasil').innerHTML = ''; $('#akErr').textContent = ''; };
   kode.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); (ok ? kirim : pra).click(); } };
   pra.onclick = async () => { $('#akErr').textContent = ''; busy(pra, true, 'Memeriksa…');
     try { const x = (await api(`/api/ruang/${r.id}/lisensi/pratinjau`, { body: { kode: kode.value.trim() } })).kode; ok = kode.value.trim(); kirim.disabled = false;
-      $('#akHasil').innerHTML = `<div class="akt-ok"><b>Kode sah</b> — siap diaktifkan untuk '${esc(r.nama)}'</div><dl>${[['Atas nama', x.klien], ['Paket', x.paket], ['ID lisensi', x.id], ['Berlaku sampai', x.berlaku ? `${tgl(x.berlaku)} (${angka(x.sisaHari)} hari lagi)` : 'Tanpa batas waktu'], ['Kuota pengguna', x.maxUser ? x.maxUser + ' pengguna' : 'Tak terbatas'], ['Perangkat', x.device === '*' ? 'Semua perangkat' : x.device], ...(x.catatan ? [['Catatan', x.catatan]] : [])].map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`; }
+      $('#akHasil').innerHTML = `<div class="akt-ok"><b>Kode sah</b> — siap diaktifkan untuk '${esc(r.nama)}'</div><dl>${[['Atas nama', x.klien], ['Paket', x.paket], ['ID lisensi', x.id], ['Berlaku sampai', x.berlaku ? `${tgl(x.berlaku)} (${angka(x.sisaHari)} hari lagi)` : 'Tanpa batas waktu'], ['Kuota pengguna', x.maxUser ? x.maxUser + ' pengguna' : 'Tak terbatas'], ['Untuk data', x.data ? `${x.namaData ? x.namaData + ' — ' : ''}${x.data}` : 'Semua data di perangkat ini (kode tanpa ID Data)'], ['Perangkat', x.device === '*' ? 'Semua perangkat' : x.device], ...(x.catatan ? [['Catatan', x.catatan]] : [])].map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`; }
     catch (e) { $('#akErr').textContent = e.message; } finally { busy(pra, false); pra.disabled = !kode.value.trim(); } };
   kirim.onclick = async () => { if (!ok) return; busy(kirim, true, 'Mengaktifkan…');
     try { const x = await api(`/api/ruang/${r.id}/lisensi`, { body: { kode: ok } }); tutupDlg(); toast(x.pesan, 'sukses'); if (S.status?.ruang?.id === r.id && S.boot) S.boot.lisensi = x.lisensi; await muatPilih(); }
@@ -441,7 +445,7 @@ function dlgAktivasi(r) {
 }
 function dlgDetailData(r) {
   const l = r.langganan || {}, lisensi = !!l.id;
-  const baris = [['Nama data CMS', esc(r.nama)], ['Database', `<span class="mono">${esc(r.db_name || '-')}</span>`], ['Perusahaan Zahir', r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'],
+  const baris = [['Nama data CMS', esc(r.nama)], ['ID Data', `<span class="mono">${esc(l.kodeData || '-')}</span>`], ['Database', `<span class="mono">${esc(r.db_name || '-')}</span>`], ['Perusahaan Zahir', r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'],
     ['Pemilik', esc(r.pembuat || '-') + (r.dibagikan ? ' <span class="muted">(dibagikan ke Anda)</span>' : '')], ['Dibuat', esc(waktu(r.dibuat) || '-')], ['Terakhir dibuka', esc(waktu(r.terakhir_dibuka) || '-')],
     ['Proyek', angka(r.proyek || 0)], ['Menunggu approval', angka(r.menunggu || 0)],
     ['Status langganan', `<span class="lgb ${LANG_PILL[l.status] || 'abu'}">${esc(l.label || '-')}</span>`], ['Masa berlaku', kalimatMasa(l)], ['Masa trial', l.trialMulai ? `${esc(tgl(l.trialMulai))} s.d. ${esc(tgl(l.trialSampai))}` : '-'],
@@ -2310,7 +2314,9 @@ function panelLangganan(lic, bisa) {
   return `<div class="panel" id="langPanel"><div class="panel-h"><h3>Langganan data CMS ini</h3>${pill}</div>
     <p class="hint ${lic.aktif ? (lic.status === 'trial' ? 'info' : 'ok') : 'bad'}" style="margin:0 0 14px">${esc(lic.pesan || '')}${lic.aktif ? '' : ' Data, laporan, ekspor, dan cadangan tetap bisa dibuka.'}</p>
     <div class="fgrid">${baris.map(([l, v, html]) => `<div class="f"><span>${esc(l)}</span><div class="ro">${html ? v : esc(v)}</div></div>`).join('')}
-      <div class="f full"><span>ID perangkat (kirim ke penyedia bersama nama data CMS "${esc(S.boot.ruang.nama)}")</span><div class="lic-dev-row"><code>${esc(lic.deviceId || '—')}</code><button class="btn small" type="button" id="btnSalinDev">Salin ID</button></div></div></div>
+      <div class="f"><span>ID Data (khusus data CMS "${esc(S.boot.ruang.nama)}")</span><div class="lic-dev-row"><code>${esc(lic.kodeData || '—')}</code></div></div>
+      <div class="f"><span>ID perangkat (server CMS ini)</span><div class="lic-dev-row"><code>${esc(lic.deviceId || '—')}</code></div></div>
+      <div class="f full"><div class="row"><button class="btn" type="button" id="btnSalinDev">Salin teks permintaan lisensi</button><span class="muted small">Kirim ke penyedia Dynamic CMS. Kode yang dibuat untuk ID Data ini hanya bisa dipakai di data ini.</span></div></div></div>
     ${bisa ? `<label class="f full" style="margin-top:14px"><span>${lic.id ? 'Ganti / perpanjang kode lisensi' : 'Kode lisensi langganan'}</span><textarea id="licKode" rows="3" class="mono" placeholder="Tempel kode lisensi DCMS1.... dari penyedia Dynamic CMS"></textarea><small>Satu kode lisensi hanya untuk satu data CMS. Kode perpanjangan dengan ID lisensi yang sama boleh ditempel ulang di data ini.</small></label>
       <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="btnAktifLic">Aktifkan kode lisensi</button><p class="err" id="licErr" style="margin:0"></p></div>`
       : '<p class="muted small" style="margin:14px 0 0">Hanya pemilik data CMS ini (atau admin) yang bisa menempel kode lisensi.</p>'}
@@ -2352,7 +2358,7 @@ async function pgSetelan() {
   const contoh = () => { for (const [i, c] of [['#sNoPR', '#cNoPR'], ['#sNoPO', '#cNoPO']]) { const p = $(i).value.trim(); const ok = /\{#+\}/.test(p) && (p.match(/\{#+\}/g) || []).length === 1; $(c).textContent = ok ? contohNomor(p) : 'pola harus memuat satu {####}'; $(c).classList.toggle('neg', !ok); } };
   contoh(); $('#page').oninput = e => { if (e.target.id === 'sNoPR' || e.target.id === 'sNoPO') contoh(); };
   $('#page').onclick = async e => {
-    if (e.target.closest('#btnSalinDev')) { const d = lic.deviceId || ''; try { await navigator.clipboard.writeText(d); toast('ID perangkat disalin: ' + d, 'sukses'); } catch { toast('Salin manual ID perangkat: ' + d); } return; }
+    if (e.target.closest('#btnSalinDev')) { const t = teksMintaLisensi({ nama: S.boot.ruang.nama, zahir: S.boot.zahirNama || S.boot.pengaturan?.companyName || '', dev: lic.deviceId || '', kodeData: lic.kodeData || '', l: lic }); try { await navigator.clipboard.writeText(t); toast('Teks permintaan lisensi disalin.', 'sukses'); } catch { toast('ID Data ' + lic.kodeData + ' · ID perangkat ' + lic.deviceId); } return; }
     const ak = e.target.closest('#btnAktifLic'); if (ak) { const kode = $('#licKode').value.trim(); $('#licErr').textContent = ''; if (!kode) { $('#licErr').textContent = 'Tempel kode lisensi (DCMS1…) dulu.'; return; }
       busy(ak, true, 'Memverifikasi…'); try { const r = await api('/api/lisensi/aktivasi', { body: { kode } }); S.boot.lisensi = r.lisensi; toast(r.pesan, 'sukses'); gambarLangganan(); pgSetelan(); } catch (x) { $('#licErr').textContent = x.message; } finally { busy(ak, false); } return; }
     const b = e.target.closest('[data-pola]'); if (b) { $('#' + b.dataset.pola).value = b.dataset.v; contoh(); }

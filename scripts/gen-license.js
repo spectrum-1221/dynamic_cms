@@ -1,6 +1,6 @@
 // Generator Kode Lisensi / Langganan Dynamic CMS (untuk vendor/administrator).
 // Contoh:
-//   npm run lisensi -- --klien "PT Sinar Konstruksi" --paket Pro --hari 365 --device DCMS-A1B2-C3D4-E5F6 --ruang 3 --user 15
+//   npm run lisensi -- --klien "PT Sinar Konstruksi" --paket Pro --hari 365 --device DCMS-A1B2-C3D4-E5F6 --data DATA-7K2P-Q9MX --nama-data "PT Sinar" --user 15
 // Atau jalankan "npm run lisensi" tanpa argumen untuk mode interaktif.
 'use strict';
 const fs = require('fs');
@@ -28,7 +28,7 @@ async function main() {
     process.exit(1);
   }
   const privPem = fs.readFileSync(PRIV_FILE, 'utf8');
-  let klien = arg('klien'), paket = arg('paket'), device = arg('device'), hari = arg('hari'), berlaku = arg('berlaku'), ruang = arg('ruang'), user = arg('user'), catatan = arg('catatan');
+  let klien = arg('klien'), paket = arg('paket'), device = arg('device'), hari = arg('hari'), berlaku = arg('berlaku'), data = arg('data'), namaData = arg('nama-data'), user = arg('user'), catatan = arg('catatan');
 
   if (!klien) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -36,15 +36,17 @@ async function main() {
     console.log('\n=== Generator Lisensi Langganan Dynamic CMS ===');
     klien = await ask('Nama Klien / Perusahaan');
     if (!klien) { console.error('Nama klien wajib diisi.'); rl.close(); process.exit(1); }
-    paket = await ask('Nama Paket (Trial / Starter / Pro / Enterprise)', 'Pro');
+    paket = await ask('Nama Paket (Starter / Pro / Enterprise)', 'Pro');
     device = await ask('ID Perangkat Klien (atau * untuk semua perangkat)', '*');
     hari = await ask('Masa aktif dalam hari (0 = selamanya)', '365');
-    ruang = await ask('Maksimal Data CMS / Perusahaan (0 = tak terbatas)', '3');
+    data = await ask('ID Data CMS klien (DATA-XXXX-XXXX, kosong = semua data di perangkat itu)', '');
+    namaData = data ? await ask('Nama Data CMS (untuk catatan)', '') : '';
     user = await ask('Maksimal Pengguna aktif (0 = tak terbatas)', '15');
     catatan = await ask('Catatan (opsional)', '');
     rl.close();
   }
 
+  if (data && !/^DATA-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(String(data).trim())) { console.error('ID Data harus berformat DATA-XXXX-XXXX.'); process.exit(1); }
   const nHari = hari != null ? Math.trunc(Number(hari) || 0) : null;
   if (!berlaku && nHari && nHari > 0) berlaku = addDays(nHari);
   const id = 'LIC-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -55,7 +57,8 @@ async function main() {
     device: device || '*',
     terbit: LIS.todayIso(),
     berlaku: berlaku || null,
-    maxRuang: Math.max(0, Math.trunc(Number(ruang ?? 3) || 0)),
+    maxRuang: 0,
+    ...(data ? { data: String(data).trim().toUpperCase(), namaData: namaData || '' } : {}),
     maxUser: Math.max(0, Math.trunc(Number(user ?? 15) || 0)),
     catatan: catatan || '',
   };
@@ -69,7 +72,7 @@ async function main() {
   console.log(`  Paket      : ${payload.paket}`);
   console.log(`  Perangkat  : ${payload.device}`);
   console.log(`  Berlaku    : ${payload.berlaku || 'Selamanya'}`);
-  console.log(`  Maks Ruang : ${payload.maxRuang || 'Tak terbatas'}`);
+  console.log(`  Data CMS   : ${payload.data ? payload.data + (payload.namaData ? ' (' + payload.namaData + ')' : '') : 'Semua data di perangkat itu'}`);
   console.log(`  Maks User  : ${payload.maxUser || 'Tak terbatas'}`);
   console.log('\n--- KODE LISENSI (salin dan kirim ke klien) ---');
   console.log(kode);

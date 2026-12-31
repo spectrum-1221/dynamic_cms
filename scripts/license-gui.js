@@ -67,6 +67,8 @@ function createServer() {
         if (!klien) return sendJson(res, 400, { error: 'Nama klien / perusahaan wajib diisi.' });
         const dev = b.semuaPerangkat ? '*' : String(b.device || '').trim().toUpperCase();
         if (!dev) return sendJson(res, 400, { error: 'Isi ID Perangkat klien atau centang "Semua perangkat".' });
+        const data = b.semuaData ? '' : String(b.data || '').trim().toUpperCase();
+        if (!b.semuaData && !/^DATA-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(data)) return sendJson(res, 400, { error: 'Isi ID Data CMS klien (format DATA-XXXX-XXXX) atau centang "Tanpa ID Data".' });
         let berlaku = b.selamanya ? null : String(b.berlaku || '').trim().slice(0, 10);
         if (!b.selamanya && !/^\d{4}-\d{2}-\d{2}$/.test(berlaku || '')) {
           return sendJson(res, 400, { error: 'Tanggal berlaku harus format YYYY-MM-DD (atau pilih Selamanya).' });
@@ -79,7 +81,8 @@ function createServer() {
           device: dev,
           terbit: LIS.todayIso(),
           berlaku,
-          maxRuang: Math.max(0, Math.trunc(Number(b.maxRuang) || 0)),
+          maxRuang: 0,
+          ...(data ? { data, namaData: String(b.namaData || '').trim().slice(0, 80) } : {}),
           maxUser: Math.max(0, Math.trunc(Number(b.maxUser) || 0)),
           catatan: String(b.catatan || '').trim().slice(0, 200),
         };

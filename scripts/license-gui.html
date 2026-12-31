@@ -42,6 +42,7 @@
   .f span { font-size: 12.5px; font-weight: 600; color: var(--ink2); }
   .f span i { color: var(--bad); font-style: normal; }
   input, select, textarea { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(--input); border-radius: 10px; font: 13.5px var(--font); color: var(--ink); background: #fff; }
+  small.hint { display:block; margin-top:4px; color: var(--muted); font-size: 12px; }
   textarea { height: auto; padding: 9px 11px; font: 12.5px/1.45 var(--mono); resize: vertical; }
   input:focus, select:focus, textarea:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
   input:disabled { background: #f1f5f9; color: var(--muted); }
@@ -94,14 +95,18 @@
     <p class="sub">Isi detail langganan klien lalu klik Generate untuk mendapatkan kode <code>DCMS1...</code>.</p>
     <div id="keyErr" class="err hide"></div>
     <form id="fGen">
+      <label class="f">
+        <span>Tempel teks permintaan dari klien (opsional — mengisi form otomatis)</span>
+        <textarea id="gMinta" rows="3" placeholder="Permintaan kode lisensi Dynamic CMS&#10;Data CMS : …&#10;ID perangkat : DCMS-…&#10;ID data : DATA-…"></textarea>
+        <small class="hint">Klien menyalinnya dari CMS: menu ⋮ → Aktivasi → Minta Lisensi, atau Pengaturan → Langganan → Salin teks permintaan lisensi.</small>
+      </label>
       <label class="f"><span>Nama Klien / Perusahaan <i>*</i></span><input id="gKlien" required placeholder="mis. PT Sinar Konstruksi"></label>
       <div class="grid2">
         <label class="f"><span>Paket Langganan</span>
           <select id="gPaket">
-            <option value="Trial">Trial (14 hari · 1 data · 3 user)</option>
-            <option value="Starter">Starter (1 thn · 1 data · 5 user)</option>
-            <option value="Pro" selected>Pro (1 thn · 3 data · 15 user)</option>
-            <option value="Enterprise">Enterprise (1 thn · Tak terbatas)</option>
+            <option value="Starter">Starter (1 thn · 5 user)</option>
+            <option value="Pro" selected>Pro (1 thn · 15 user)</option>
+            <option value="Enterprise">Enterprise (1 thn · user tak terbatas)</option>
             <option value="Custom">Custom</option>
           </select>
         </label>
@@ -123,9 +128,14 @@
           <button type="button" class="chip" id="btnPakaiIni">Pakai ID PC ini</button>
         </div>
       </label>
+      <label class="f">
+        <span>ID Data CMS <i>*</i></span>
+        <input id="gData" placeholder="DATA-XXXX-XXXX (dari Pengaturan → Langganan di data klien)">
+        <label class="chk" style="margin-top:4px"><input id="gAllData" type="checkbox"><span>Tanpa ID Data — bisa dipakai di data mana pun di perangkat itu (tidak disarankan, kode bisa tertukar)</span></label>
+      </label>
       <div class="grid2">
-        <label class="f"><span>Maks. Data CMS (0 = tak terbatas)</span><input id="gRuang" type="number" min="0" value="3"></label>
-        <label class="f"><span>Maks. Pengguna Aktif (0 = tak terbatas)</span><input id="gUser" type="number" min="0" value="15"></label>
+        <label class="f"><span>Nama Data CMS (untuk catatan)</span><input id="gNamaData" placeholder="mis. PT Mega Konstruksi"></label>
+        <label class="f"><span>Maks. Pengguna (0 = tak terbatas)</span><input id="gUser" type="number" min="0" value="15"></label>
       </div>
       <label class="f"><span>Catatan (opsional)</span><input id="gCatatan" placeholder="mis. Pembayaran lunas invoice #102"></label>
       <button type="submit" class="btn primary" id="btnGen">Generate Kode Lisensi</button>
@@ -153,7 +163,7 @@
       </div>
       <div class="tbl-wrap">
         <table>
-          <thead><tr><th>Klien</th><th>Paket &amp; Kuota</th><th>Perangkat</th><th>Berlaku</th><th></th></tr></thead>
+          <thead><tr><th>Klien</th><th>Paket &amp; Kuota</th><th>Perangkat &amp; Data</th><th>Berlaku</th><th></th></tr></thead>
           <tbody id="histBody"></tbody>
         </table>
       </div>

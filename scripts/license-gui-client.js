@@ -12,23 +12,23 @@ function addDaysIso(days) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 const PRESETS = {
-  Trial: { hari: 14, ruang: 1, user: 3 },
-  Starter: { hari: 365, ruang: 1, user: 5 },
-  Pro: { hari: 365, ruang: 3, user: 15 },
-  Enterprise: { hari: 365, ruang: 0, user: 0 },
+  Starter: { hari: 365, user: 5 },
+  Pro: { hari: 365, user: 15 },
+  Enterprise: { hari: 365, user: 0 },
 };
+const RE_DATA = /^DATA-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
 function renderHist() {
   const q = $('#qHist').value.trim().toLowerCase();
-  const rows = STATE.issued.filter(x => !q || `${x.klien} ${x.id} ${x.device} ${x.paket}`.toLowerCase().includes(q));
+  const rows = STATE.issued.filter(x => !q || `${x.klien} ${x.id} ${x.device} ${x.paket} ${x.data || ''} ${x.namaData || ''}`.toLowerCase().includes(q));
   $('#cntIssued').textContent = String(STATE.issued.length);
   $('#histBody').innerHTML = rows.length ? rows.map(r => {
     const expired = r.berlaku && STATE.today && r.berlaku < STATE.today;
-    const kuota = `${r.maxRuang || '∞'} data · ${r.maxUser || '∞'} user`;
+    const kuota = `${r.maxUser || '∞'} user`;
     return `<tr>
       <td><b>${esc(r.klien)}</b><span class="subtd mono">${esc(r.id)}</span></td>
       <td><span class="pill">${esc(r.paket)}</span><span class="subtd">${kuota}</span></td>
-      <td class="mono">${r.device === '*' ? 'Semua (*)' : esc(r.device)}</td>
+      <td><span class="mono">${r.device === '*' ? 'Semua (*)' : esc(r.device)}</span><span class="subtd">${r.data ? `<span class="mono">${esc(r.data)}</span>${r.namaData ? ' · ' + esc(r.namaData) : ''}` : 'Semua data'}</span></td>
       <td>${r.berlaku ? `<span class="pill ${expired ? 'bad' : 'ok'}">${esc(r.berlaku)}</span>` : '<span class="pill ok">Selamanya</span>'}</td>
       <td style="text-align:right;white-space:nowrap">
         <button type="button" class="btn small" data-copy="${esc(r.id)}">Salin</button>
@@ -56,8 +56,20 @@ $('#gPaket').addEventListener('change', () => {
   $('#gSelamanya').checked = false;
   $('#gBerlaku').disabled = false;
   $('#gBerlaku').value = addDaysIso(p.hari);
-  $('#gRuang').value = String(p.ruang);
   $('#gUser').value = String(p.user);
+});
+$('#gAllData').addEventListener('change', e => { $('#gData').disabled = e.target.checked; if (e.target.checked) $('#gData').value = ''; });
+// baca teks permintaan dari CMS: "ID perangkat : DCMS-…", "ID data : DATA-…", "Data CMS : …", "Perusahaan Zahir : …"
+$('#gMinta').addEventListener('input', () => {
+  const t = $('#gMinta').value, ambil = re => (re.exec(t) || [])[1]?.trim() || '';
+  const dev = ambil(/ID perangkat\s*:\s*(DCMS-[A-Z0-9-]+)/i).toUpperCase(), data = ambil(/ID data\s*:\s*(DATA-[A-Z0-9-]+)/i).toUpperCase();
+  const nama = ambil(/Data CMS\s*:\s*(.+)/i), pt = ambil(/Perusahaan Zahir\s*:\s*(.+)/i), paket = ambil(/Paket diminta\s*:\s*(.+)/i);
+  let n = 0;
+  if (dev) { $('#gAllDev').checked = false; $('#gDevice').disabled = false; $('#gDevice').value = dev; n++; }
+  if (data) { $('#gAllData').checked = false; $('#gData').disabled = false; $('#gData').value = data; n++; }
+  if (nama) { $('#gNamaData').value = nama; if (!$('#gKlien').value.trim()) $('#gKlien').value = pt && pt !== '-' ? pt : nama; n++; }
+  const pk = Object.keys(PRESETS).find(k => paket && paket.toLowerCase().includes(k.toLowerCase())); if (pk) { $('#gPaket').value = pk; $('#gPaket').dispatchEvent(new Event('change')); }
+  if (n) toast(`Form diisi dari teks permintaan (${n} isian).`);
 });
 $('#gSelamanya').addEventListener('change', e => {
   $('#gBerlaku').disabled = e.target.checked;
@@ -100,7 +112,7 @@ document.addEventListener('click', e => {
     $('#gSelamanya').checked = !it.berlaku;
     $('#gBerlaku').disabled = !it.berlaku;
     $('#gBerlaku').value = it.berlaku ? addDaysIso(365) : '';
-    $('#gRuang').value = String(it.maxRuang ?? 0);
+    $('#gAllData').checked = !it.data; $('#gData').disabled = !it.data; $('#gData').value = it.data || ''; $('#gNamaData').value = it.namaData || '';
     $('#gUser').value = String(it.maxUser ?? 0);
     $('#gCatatan').value = it.catatan || '';
     toast('Form diisi dari data ' + it.klien);
@@ -111,6 +123,7 @@ $('#qHist').addEventListener('input', renderHist);
 $('#fGen').addEventListener('submit', async e => {
   e.preventDefault();
   $('#gErr').textContent = '';
+  if (!$('#gAllData').checked && !RE_DATA.test($('#gData').value.trim().toUpperCase())) { $('#gErr').textContent = 'Isi ID Data CMS klien (format DATA-XXXX-XXXX) atau centang "Tanpa ID Data".'; $('#gData').focus(); return; }
   const body = {
     klien: $('#gKlien').value.trim(),
     paket: $('#gPaket').value,
@@ -118,7 +131,9 @@ $('#fGen').addEventListener('submit', async e => {
     semuaPerangkat: $('#gAllDev').checked,
     berlaku: $('#gBerlaku').value,
     selamanya: $('#gSelamanya').checked,
-    maxRuang: Number($('#gRuang').value) || 0,
+    data: $('#gData').value.trim().toUpperCase(),
+    semuaData: $('#gAllData').checked,
+    namaData: $('#gNamaData').value.trim(),
     maxUser: Number($('#gUser').value) || 0,
     catatan: $('#gCatatan').value.trim(),
   };
@@ -144,9 +159,11 @@ $('#btnCopyPesan').addEventListener('click', () => {
     `*Aktivasi Dynamic CMS*`,
     `Klien: ${it.klien}`,
     `Paket: ${it.paket}`,
+    ...(it.data ? [`Untuk data CMS: ${it.namaData ? it.namaData + ' ' : ''}(ID Data ${it.data})`] : []),
     `Perangkat: ${it.device === '*' ? 'Semua perangkat' : it.device}`,
     `Berlaku s.d.: ${it.berlaku || 'Selamanya'}`,
-    `Kuota: ${it.maxRuang || 'Tak terbatas'} Data CMS, ${it.maxUser || 'Tak terbatas'} Pengguna`,
+    `Kuota: ${it.maxUser || 'Tak terbatas'} pengguna`,
+    `Cara pakai: buka CMS → Pilih Data CMS → menu ⋮ pada data tersebut → Aktivasi → tempel kode → Pratinjau → Kirimkan.`,
     ``,
     `Kode Lisensi:`,
     it.kode,
@@ -164,7 +181,7 @@ $('#btnVerif').addEventListener('click', async () => {
   out.innerHTML = `<div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--line)">
     <span class="pill ${j.valid ? 'ok' : 'bad'}">${j.valid ? 'SAH / VALID' : 'TIDAK SAH: ' + esc(j.alasan)}</span>
     <div style="margin-top:6px"><b>${esc(p.klien)}</b> · Paket <b>${esc(p.paket)}</b> · ID <code class="mono">${esc(p.id)}</code></div>
-    <div class="subtd">Perangkat: <code class="mono">${esc(p.device)}</code> · Berlaku s.d.: <b>${esc(p.berlaku || 'Selamanya')}</b> · Kuota: ${p.maxRuang || '∞'} data / ${p.maxUser || '∞'} user</div>
+    <div class="subtd">Perangkat: <code class="mono">${esc(p.device)}</code> · Data: ${p.data ? `<code class="mono">${esc(p.data)}</code>${p.namaData ? ' (' + esc(p.namaData) + ')' : ''}` : 'semua data'} · Berlaku s.d.: <b>${esc(p.berlaku || 'Selamanya')}</b> · Kuota: ${p.maxUser || '∞'} user</div>
   </div>`;
 });
 

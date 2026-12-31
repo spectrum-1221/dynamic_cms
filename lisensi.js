@@ -46,6 +46,8 @@ function sign(payload, privPem) {
     berlaku: payload.berlaku ? String(payload.berlaku).slice(0, 10) : null,
     maxRuang: Math.max(0, Math.trunc(Number(payload.maxRuang) || 0)),
     maxUser: Math.max(0, Math.trunc(Number(payload.maxUser) || 0)),
+    // dikunci ke satu data CMS (ID Data dari Pengaturan / menu Aktivasi). Kosong = kode lama, bisa dipakai di data mana pun di perangkat itu.
+    ...(payload.data ? { data: String(payload.data).trim().toUpperCase(), namaData: String(payload.namaData || '').trim().slice(0, 80) } : {}),
     catatan: String(payload.catatan || '').trim().slice(0, 200),
   };
   const body = b64u(JSON.stringify(clean));
