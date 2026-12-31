@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.7.3
+# Dynamic CMS — Contractor Management System v1.7.4
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -86,6 +86,7 @@ Semua aturan bisnis dijalankan di server dalam satu transaksi PostgreSQL (`logik
 - Pita status di atas halaman (trial biru/kuning, berlangganan hijau saat ≤ 14 hari lagi sebagai pengingat perpanjangan, hanya baca merah) dan kolom **Langganan** (status + nama paket) serta **Masa berakhir** (tanggal akhir trial/langganan + sisa hari) di daftar data CMS.
 - Kode lisensi lama (satu untuk seluruh aplikasi, versi 1.6.x) otomatis dipindah ke data CMS yang terakhir dibuka saat pertama dijalankan.
 - Generator lisensi tetap sama (`npm run lisensi` / Generator Lisensi). Isian *Maksimal Data CMS* tidak dipakai lagi.
+- Daftar data CMS: badge status (Trial kuning, Berlangganan hijau, Berakhir merah) dan menu **⋮** per baris: **Buka**, **Aktivasi** (tempel Kode Aktivasi → *Pratinjau* isi kode → *Kirimkan*, tanpa membuka datanya; tab *Minta Lisensi* berisi teks + ID perangkat untuk dikirim ke penyedia), **Detail** (info data & langganan). API: `POST /api/ruang/:id/lisensi/pratinjau`, `POST /api/ruang/:id/lisensi`.
 - Kunci lisensi: `npm run kunci` membuat `keys/license-private.pem` (rahasia, tidak di-commit) dan mengganti kunci publik di `lisensi.js` (di-commit). Hanya sekali; mengganti kunci membuat semua kode lama tidak sah. Data yang kodenya tidak sah tetap dipakai sebagai Trial selama masa trial-nya belum habis.
 - Exe Generator Lisensi (portable): `npm run build:lisensi` → `dist-lisensi/Generator Lisensi Dynamic CMS.exe` (butuh `keys/license-private.pem`).
 

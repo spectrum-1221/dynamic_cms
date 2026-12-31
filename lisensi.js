@@ -6,7 +6,7 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 
 const PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEANOdBryuOAA8ynEmKKgT24HA0z3j3uDnapslNxPeMZy0=
+MCowBQYDK2VwAyEAnNvMEd4CMT6Rj6xfi47gXUquB4iFsl5Ny+YQGUcFbw4=
 -----END PUBLIC KEY-----`;
 
 let _devId = '';

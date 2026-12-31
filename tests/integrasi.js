@@ -457,7 +457,17 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     await A.api('/api/ruang', { body: { nama: 'PT Kedua' } });
     assert.strictEqual((await A.api('/api/lisensi')).status, 'trial');
     await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode } }), e => e.status === 409 && /sudah dipakai di data CMS "PT Uji Konstruksi"/.test(e.message));
+    // dari daftar data (menu ⋮ → Aktivasi): pratinjau tidak menyimpan, kirimkan menyimpan — tanpa membuka datanya
+    const kedua = (await A.api('/api/ruang')).aktif;
     await A.api('/api/ruang/pilih', { body: { id: rid } });
+    const kode2 = E.signLisensi({ id: 'LIC-UJI-2', klien: 'PT Kedua', paket: 'Pro', berlaku: '2099-01-31' });
+    const pra = await A.api(`/api/ruang/${kedua}/lisensi/pratinjau`, { body: { kode: kode2 } });
+    assert.deepStrictEqual([pra.ruang, pra.kode.paket, pra.kode.berlaku, pra.ok], ['PT Kedua', 'Pro', '2099-01-31', undefined]);
+    assert.strictEqual((await A.api('/api/ruang')).ruang.find(x => x.id === kedua).langganan.status, 'trial', 'pratinjau tidak mengaktifkan');
+    await assert.rejects(A.api(`/api/ruang/${kedua}/lisensi/pratinjau`, { body: { kode } }), e => e.status === 409);
+    await A.api(`/api/ruang/${kedua}/lisensi`, { body: { kode: kode2 } });
+    const dk = (await A.api('/api/ruang')).ruang.find(x => x.id === kedua); assert.deepStrictEqual([dk.langganan.status, dk.langganan.paket, dk.bisaLisensi], ['langganan', 'Pro', true]);
+    assert.strictEqual((await A.api('/api/lisensi')).status, 'langganan');   // data yang sedang dibuka tidak berubah
     // langganan berakhir (kode kedaluwarsa tersimpan) → hanya baca lagi sampai kode perpanjangan ditempel
     await db.pool.query(`UPDATE ruang SET lisensi_kode = $2 WHERE id = $1`, [rid, E.signLisensi({ id: 'LIC-UJI-1', berlaku: '2020-01-01' })]);
     assert.strictEqual((await A.api('/api/lisensi')).status, 'berakhir');
