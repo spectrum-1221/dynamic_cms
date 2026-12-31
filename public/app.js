@@ -354,6 +354,8 @@ const KARTU = {
   settings: { w: '#495057', ket: 'Ambang budget, langganan, cadangan' },
   ganti: { w: '#0CA678', ket: 'Buka data CMS lain', judul: 'Ganti Data' },
 };
+// kerangka berkilau saat halaman dimuat (tampilan Modern)
+const SKEL_HAL = '<div class="mx-skel" role="status" aria-label="Memuat"><div class="sk sk-h"></div><div class="sk sk-p"></div><div class="sk-kartu"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk sk-isi"></div></div>';
 const modeUI = () => keep.get('ui') === 'klasik' ? 'klasik' : 'modern';
 function terapkanUI(m, segarkan = true) {
   const modern = m === 'modern'; document.documentElement.classList.toggle('ui-modern', modern); keep.set('ui', m);
@@ -644,7 +646,7 @@ async function rute() {
     if (mod && g?.items) $('#pageSec').innerHTML = `<a href="#/g/${g.id}">${esc(g.label)}</a>`; else $('#pageSec').textContent = SEC_OF[HAL] || 'Ringkasan'; } const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
   if (!boleh(navMod(HAL), 'lihat')) { pg.innerHTML = `<div class="hint bad">Akses ditolak: peran "${esc(S.boot?.pengguna?.hak?.role || '')}" tidak punya izin melihat ${esc(JUDUL[HAL])}. Minta pemilik data CMS mengaturnya di menu Pengguna.</div>`; return; }
   pg.classList.toggle('baca-saja', !boleh(navMod(HAL), 'ubah') && !boleh(navMod(HAL), 'tambah') && aksesKu(HAL) === 'baca');
-  pg.innerHTML = '<div class="empty">Memuat…</div>';
+  pg.innerHTML = modeUI() === 'modern' ? SKEL_HAL : '<div class="empty">Memuat…</div>';
   try {
     if (HAL === 'procurement' && seg[1] && seg[2] === 'po') { location.hash = `#/po/${seg[1]}`; return; }
     if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings') await pgSetelan();
