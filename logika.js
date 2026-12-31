@@ -204,6 +204,27 @@ function statSql(modul) {
   if (modul === 'progress') return `SELECT count(*)::int AS total, count(*) FILTER (WHERE actual_pct < plan_pct)::int AS terlambat, coalesce(avg(actual_pct), 0)::float8 AS rata, count(*) FILTER (WHERE status = 'Menunggu Verifikasi')::int AS verifikasi FROM progress_reports`;
   return `SELECT count(*)::int AS total FROM stock_movements`;
 }
+// angka kecil di kartu menu (tampilan Modern): satu kueri ringan per tabel; tabel yang gagal dibaca dilewati
+const RINGKAS_MENU = {
+  tender: `SELECT count(*)::int AS total FROM tenders`,
+  project: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status IN ('In Progress', 'On Progress', 'Berjalan'))::int AS berjalan FROM projects`,
+  rab: `SELECT count(*)::int AS total FROM rab_docs`,
+  vo: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status ILIKE 'Menunggu%')::int AS menunggu FROM variation_orders`,
+  procurement: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status ILIKE '%Menunggu Approval%')::int AS menunggu FROM purchase_requests`,
+  po: `SELECT count(*)::int AS total FROM purchase_orders`,
+  approval: `SELECT count(*) FILTER (WHERE status = 'Menunggu')::int AS menunggu, count(*)::int AS total FROM approvals`,
+  inventory: `SELECT count(*)::int AS total, count(*) FILTER (WHERE min_stock > 0 AND stock <= min_stock)::int AS kritis FROM inventory_items`,
+  subkon: `SELECT count(*)::int AS total FROM subcontracts`,
+  site: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'Menunggu Review')::int AS review FROM site_reports`,
+  cost: `SELECT count(*)::int AS total FROM project_costs`,
+  progress: `SELECT count(*)::int AS total, count(*) FILTER (WHERE actual_pct < plan_pct)::int AS terlambat FROM progress_reports`,
+  termin: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status NOT IN ('Lunas', 'Dibatalkan'))::int AS belum FROM termins`,
+};
+async function ringkasMenu() {
+  const c = await db.connect(), out = {};
+  try { for (const [k, q] of Object.entries(RINGKAS_MENU)) { try { out[k] = (await c.query(q)).rows[0]; } catch { /* tabel/kolom belum ada: lewati */ } } return out; }
+  finally { c.release(); }
+}
 const DEPS_DAFTAR = { rab: ['rab', 'procurement'], project: ['project', 'progress'], subkon: ['subkon', 'opname'] };
 async function daftar(modul) {
   if (!MODUL[modul] && modul !== 'movement') throw bad('Modul tidak dikenal.', 404);
@@ -1109,4 +1130,4 @@ async function jejakBarang({ material = '', kode = '', proyek = '' } = {}) {
     return { material, kode, proyek, ringkas, baris };
   } finally { c.release(); }
 }
-module.exports = { pajakBaris, rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, costingGabung, hitungCosting, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };
+module.exports = { pajakBaris, rekapInduk, turunanProyek, jejakBarang, SEBELUM, SESUDAH, HAPUS, rabUntuk, satu, rpS, infoTerima, terimaBarang, batalTerima, tingkatPerlu, PUTUSAN, daftarHal, HAL_MODUL, indeksPR, costing, costingGabung, hitungCosting, ringkasMenu, statusTender, infoBudget, ringkasBudget, nomorBerikut, cekPola, isiPola, ubahPO, hapusPO, rabDocs, rabDoc, simpanRabDoc, hapusRabDoc, AKTIF, SELESAI, itemsPR, totalPR, nilaiBaris, naikSaja, daftar, simpan, hapus, putuskan, terbitkanPO, gerakStok, dasbor, laporan, pengaturan, PENGATURAN_AWAL, catat, tambah, cariKode, ubahData, ambil, ambilModul, metrik, hariIni, N, bad };

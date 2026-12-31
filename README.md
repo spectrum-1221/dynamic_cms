@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.8.1
+# Dynamic CMS — Contractor Management System v1.12.0
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -76,6 +76,13 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Galat**: kesalahan tak terduga tidak lagi menampilkan detail server; pengguna mendapat kode rujukan, detail ada di log server.
 
 Semua aturan bisnis dijalankan di server dalam satu transaksi PostgreSQL (`logika.js`), jadi aman dipakai beberapa orang bersamaan.
+
+## Tampilan Modern & Klasik
+- Tombol tampilan (ikon jendela di kanan atas) mengganti **Modern** ↔ **Klasik**; pilihan disimpan per pengguna di browser (bawaan: Modern).
+- **Modern**: menu grup di atas (Dasbor, Proyek, Pengadaan, Persediaan & Lapangan, Keuangan, Laporan, Pengaturan), menu samping disembunyikan. Klik grup → halaman **kartu menu** warna-warni dengan angka ringkas (mis. jumlah PR menunggu approval, stok kritis, laporan perlu review; dari `GET /api/ringkas-menu`). Breadcrumb grup bisa diklik untuk kembali ke kartu. Menu pengguna (avatar): ganti data CMS, tampilan Klasik, keluar. Tombol aksi utama halaman (Tambah / Buat …) hijau.
+- **Panel detail** (Modern): di semua halaman daftar, klik baris (atau fokus baris + Enter) → detail seluruh isian tampil di kanan beserta tombol aksinya (Ubah, Hapus, Kirim, dll.); klik baris yang sama / ✕ / Esc untuk menutup. Tombol **Panel detail** di bilah filter menyalakan/mematikan fitur (tersimpan per browser). Layar sempit: panel muncul sebagai laci dari kanan.
+- Gaya Modern (v1.12): huruf **Plus Jakarta Sans** (dibundel di `public/fonts`, lisensi OFL), palet biru kobalt + hijau zamrud yang diselaraskan untuk terang/gelap, judul halaman besar, kartu statistik beraksen, tabel ringkas & lega, tombol/input/dropdown/modal/toast baru, kerangka berkilau saat memuat, empty state berikon, gerak halus (hormati *reduce motion*), layar masuk & pilih data ikut diperbarui; modal jadi lembar dari bawah di HP. Semua di `public/modern.css`, hanya aktif di mode Modern.
+- **Klasik**: tampilan sebelumnya dengan menu samping.
 
 ## Langganan per data CMS
 - Tidak ada layar registrasi saat aplikasi pertama dibuka: daftar akun → buat data CMS → langsung dipakai.

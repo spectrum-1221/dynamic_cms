@@ -939,3 +939,7 @@ table .dd-cari{right:2px;width:24px;height:24px}
 .co td .lgb+.sub{white-space:nowrap}
 #pilih .cosc-body{max-width:1220px}
 .akt-info .akt-id{font-size:13px;color:var(--muted)}.akt-info .akt-id b{color:var(--ink);font-weight:600}
+html.dark .lang-bar.info{background:rgba(59,111,224,.14);border-color:rgba(59,111,224,.35);color:#B9CCF5}
+html.dark .lang-bar.warn{background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);color:#F5D08A}
+html.dark .lang-bar.bad{background:rgba(225,29,72,.12);border-color:rgba(225,29,72,.35);color:#F7B4C2}
+html.dark .lang-bar.ok{background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35);color:#9EE6C5}

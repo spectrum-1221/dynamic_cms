@@ -308,7 +308,7 @@ const P = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/>',
   cari: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   peringatan: '<path d="M12 4 2.5 20h19L12 4Z"/><path d="M12 10v4.5M12 17.5v.01"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', unduh: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/>', zahir: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', dpane: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/>', unduh: '<path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/>', zahir: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
   sinkron: '<path d="M19.5 12a7.5 7.5 0 0 1-13.1 5M4.5 12a7.5 7.5 0 0 1 13.1-5"/><path d="M17.8 3.5v3.7h-3.7M6.2 20.5v-3.7h3.7"/>', cetak: '<path d="M7 8.5V3.5h10v5M7 16.5H4.5v-7h15v7H17"/><rect x="7" y="13.5" width="10" height="7"/>',
   stok: '<path d="M4 8.5l8-4 8 4-8 4z"/><path d="M4 12.5l8 4 8-4M4 16.5l8 4 8-4"/>',
   vo: '<path d="M6.5 3.5h8l3 3v14h-11z"/><path d="M12 10v6M9 13h6"/>', subkon: '<circle cx="8" cy="8" r="3"/><path d="M3.5 19.5c.5-3 2.3-4.5 4.5-4.5s4 1.5 4.5 4.5"/><path d="M14 9.5h6.5M14 13h6.5M16.5 16.5h4"/>',
@@ -322,6 +322,83 @@ MODUL.po = { title: 'Purchase Order', desc: 'PO dibuat dengan menarik nomor purc
   fields: [['projectCode', 'Proyek', 'select', 1, '@proyek']], columns: ['poNumber', 'poDate', 'docNo', 'projectCode', 'vendor', 'material', 'totalAmount', 'poStatus'],
   labels: { poNumber: 'No. PO', poDate: 'Tanggal PO', docNo: 'No. PR', projectCode: 'Proyek', vendor: 'Pemasok', material: 'Barang', totalAmount: 'Total', poStatus: 'Status' } };
 const JUDUL = Object.fromEntries(NAV.filter(x => x[0] !== 'sec'));
+/* ---------- tampilan Modern: grup menu atas + kartu menu ---------- */
+// ke = langsung membuka halaman itu; items = kartu di halaman grup
+const GRUP = [
+  { id: 'dasbor', label: 'Dasbor', ke: 'dashboard', ik: 'dashboard' },
+  { id: 'proyek', label: 'Proyek', ik: 'project', desc: 'Dari tender sampai progres lapangan: data proyek, RAB, perubahan pekerjaan, dan laporan kemajuan.', items: ['tender', 'project', 'rab', 'vo', 'progress'] },
+  { id: 'pengadaan', label: 'Pengadaan', ik: 'procurement', desc: 'Permintaan pembelian, pesanan ke pemasok, persetujuan, dan kontrak subkontraktor.', items: ['procurement', 'po', 'approval', 'subkon'] },
+  { id: 'lapangan', label: 'Persediaan & Lapangan', ik: 'inventory', desc: 'Stok material per gudang dan laporan harian dari lokasi proyek.', items: ['inventory', 'site'] },
+  { id: 'keuangan', label: 'Keuangan', ik: 'cost', desc: 'Biaya proyek terhadap anggaran, serta termin dan penagihan ke pelanggan.', items: ['cost', 'termin'] },
+  { id: 'laporan', label: 'Laporan', ke: 'reports', ik: 'reports' },
+  { id: 'pengaturan', label: 'Pengaturan', ik: 'settings', desc: 'Koneksi Zahir, pengguna dan hak akses, pengaturan data CMS, dan perpindahan data.', items: ['integrasi', 'users', 'settings', 'ganti'] },
+];
+const GRUP_OF = Object.fromEntries(GRUP.flatMap(g => g.ke ? [[g.ke, g]] : g.items.map(k => [k, g])));
+// warna & keterangan kartu; st(r) = baris angka dari /api/ringkas-menu, sorot = chip penting (mis. menunggu approval)
+const KARTU = {
+  tender: { w: '#E8590C', ket: 'Peluang proyek & penawaran', st: r => [`${angka(r.total)} tender`] },
+  project: { w: '#1C7ED6', ket: 'Data proyek & sub-proyek', st: r => [`${angka(r.total)} proyek`, r.berjalan ? `${angka(r.berjalan)} berjalan` : ''] },
+  rab: { w: '#F08C00', ket: 'Anggaran material & jasa', st: r => [`${angka(r.total)} dokumen RAB`] },
+  vo: { w: '#7048E8', ket: 'Pekerjaan tambah / kurang', st: r => [`${angka(r.total)} VO`], sorot: r => r.menunggu && `${angka(r.menunggu)} menunggu` },
+  progress: { w: '#2F9E44', ket: 'Kemajuan fisik vs rencana', st: r => [`${angka(r.total)} laporan`], sorot: r => r.terlambat && `${angka(r.terlambat)} terlambat` },
+  procurement: { w: '#0C8599', ket: 'Permintaan pembelian dari RAB', st: r => [`${angka(r.total)} PR`], sorot: r => r.menunggu && `${angka(r.menunggu)} menunggu approval` },
+  po: { w: '#3B5BDB', ket: 'Pesanan ke pemasok & Zahir', st: r => [`${angka(r.total)} PO`] },
+  approval: { w: '#D6336C', ket: 'Persetujuan yang menunggu Anda', st: r => [`${angka(r.total)} pengajuan`], sorot: r => r.menunggu && `${angka(r.menunggu)} menunggu` },
+  subkon: { w: '#AE3EC9', ket: 'Kontrak & opname subkon', st: r => [`${angka(r.total)} kontrak`] },
+  inventory: { w: '#E03131', ket: 'Stok material per gudang', st: r => [`${angka(r.total)} barang`], sorot: r => r.kritis && `${angka(r.kritis)} stok kritis` },
+  site: { w: '#8C6239', ket: 'Laporan harian lapangan', st: r => [`${angka(r.total)} laporan`], sorot: r => r.review && `${angka(r.review)} perlu review` },
+  cost: { w: '#2B8A3E', ket: 'Biaya vs budget per proyek', st: r => [`${angka(r.total)} catatan biaya`] },
+  termin: { w: '#F59F00', ket: 'Tagihan ke pelanggan', st: r => [`${angka(r.total)} termin`, r.belum ? `${angka(r.belum)} belum lunas` : ''] },
+  integrasi: { w: '#1971C2', ket: 'Koneksi & sinkron master Zahir' },
+  users: { w: '#5F3DC4', ket: 'Pengguna, peran & hak akses' },
+  settings: { w: '#495057', ket: 'Ambang budget, langganan, cadangan' },
+  ganti: { w: '#0CA678', ket: 'Buka data CMS lain', judul: 'Ganti Data' },
+};
+// kerangka berkilau saat halaman dimuat (tampilan Modern)
+const SKEL_HAL = '<div class="mx-skel" role="status" aria-label="Memuat"><div class="sk sk-h"></div><div class="sk sk-p"></div><div class="sk-kartu"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk sk-isi"></div></div>';
+const modeUI = () => keep.get('ui') === 'klasik' ? 'klasik' : 'modern';
+function terapkanUI(m, segarkan = true) {
+  const modern = m === 'modern'; document.documentElement.classList.toggle('ui-modern', modern); keep.set('ui', m);
+  $('#mnav').hidden = !modern; const b = $('#btnMode'); if (b) b.title = modern ? 'Ganti ke tampilan Klasik (menu samping)' : 'Ganti ke tampilan Modern (menu atas)';
+  if (segarkan && !$('#app').classList.contains('hide')) { gambarMnav(); rute(); }
+}
+function gambarMnav() {
+  const el = $('#mnavTabs'); if (!el || !S.boot) return;
+  const bisa = k => k === 'ganti' || boleh(navMod(k), 'lihat');
+  el.innerHTML = GRUP.filter(g => g.ke ? bisa(g.ke) : g.items.some(bisa)).map(g => `<a href="#/${g.ke || 'g/' + g.id}" data-grup="${g.id}">${ik(g.ik)}<span>${esc(g.label)}</span>${g.id === 'pengadaan' && S.boot.menunggu ? `<i class="mnav-n">${angka(S.boot.menunggu)}</i>` : ''}</a>`).join('');
+  $('#mnavDataNm').textContent = S.boot.ruang?.nama || '—'; $('#mnavAvatar').textContent = $('#avatar').textContent;
+  tandaiMnav();
+}
+function tandaiMnav() { const g = HAL.startsWith('g:') ? HAL.slice(2) : GRUP_OF[HAL]?.id; for (const a of document.querySelectorAll('#mnavTabs [data-grup]')) { const on = a.dataset.grup === g; a.classList.toggle('on', on); a.toggleAttribute('aria-current', on); } }
+// halaman grup: kartu warna-warni + angka ringkas
+async function pgGrup(g) {
+  const bisa = k => k === 'ganti' || boleh(navMod(k), 'lihat'), items = g.items.filter(bisa);
+  $('#page').innerHTML = `<div class="grp-h"><div><h2>${esc(g.label)}</h2><p>${esc(g.desc || '')}</p></div></div>
+    <div class="grp-grid">${items.map(k => { const c = KARTU[k] || {}; return `<a class="grp-k" href="#/${k}" data-k="${k}" style="--k:${c.w || '#1C7ED6'}">
+      <span class="grp-t">${esc(c.judul || JUDUL[k] || k)}</span><span class="grp-ket">${esc(c.ket || '')}</span><span class="grp-st" data-st></span><span class="grp-s" data-sorot hidden></span>
+      <span class="grp-ik" aria-hidden="true">${k === 'ganti' ? '<svg viewBox="0 0 24 24"><path d="M4 20.5V8l8-4.5L20 8v12.5"/><path d="M9 20.5v-6h6v6M4 20.5h16"/></svg>' : ik(k)}</span></a>`; }).join('')}</div>`;
+  if (!items.some(k => KARTU[k]?.st)) return;
+  let r; try { r = await api('/api/ringkas-menu'); } catch { return; }
+  if (HAL !== 'g:' + g.id) return;
+  for (const a of document.querySelectorAll('.grp-k[data-k]')) { const c = KARTU[a.dataset.k], d = r[a.dataset.k]; if (!c?.st || !d) continue;
+    a.querySelector('[data-st]').textContent = c.st(d).filter(Boolean).join(' · ');
+    const so = c.sorot && c.sorot(d); if (so) { const e = a.querySelector('[data-sorot]'); e.textContent = so; e.hidden = false; } }
+}
+// menu pengguna (tampilan Modern)
+function menuPengguna(btn) {
+  document.querySelector('.menu-pop')?.remove(); const u = S.boot?.pengguna || {};
+  const m = document.createElement('div'); m.className = 'menu-pop menu-user'; m.setAttribute('role', 'menu');
+  m.innerHTML = `<div class="mu-h"><b>${esc(u.nama || u.username || '')}</b><small>@${esc(u.username || '')} · ${esc(S.boot?.ruang?.nama || '')}</small></div>
+    <button type="button" role="menuitem" data-u="ganti"><svg viewBox="0 0 24 24"><path d="M4 20.5V8l8-4.5L20 8v12.5"/><path d="M9 20.5v-6h6v6M4 20.5h16"/></svg>Ganti data CMS</button>
+    <button type="button" role="menuitem" data-u="klasik"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9 4.5v15"/></svg>Tampilan Klasik (menu samping)</button>
+    <button type="button" role="menuitem" data-u="keluar"><svg viewBox="0 0 24 24"><path d="M14 4.5h4.5v15H14M10 8l-4 4 4 4M6 12h9"/></svg>Keluar</button>`;
+  document.body.appendChild(m); const b = btn.getBoundingClientRect(); m.style.left = Math.max(8, b.right - m.offsetWidth) + 'px'; m.style.top = b.bottom + 6 + 'px';
+  m.querySelector('button').focus({ preventScroll: true });
+  const tutup = () => { m.remove(); document.removeEventListener('pointerdown', luar, true); };
+  const luar = e => { if (!m.contains(e.target) && !btn.contains(e.target)) tutup(); }; document.addEventListener('pointerdown', luar, true);
+  m.addEventListener('keydown', e => { const bs = [...m.querySelectorAll('button')], i = bs.indexOf(document.activeElement); if (e.key === 'Escape') { tutup(); btn.focus(); } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); } });
+  m.addEventListener('click', e => { const x = e.target.closest('[data-u]'); if (!x) return; tutup(); if (x.dataset.u === 'ganti') location.hash = '#/ganti'; else if (x.dataset.u === 'klasik') { terapkanUI('klasik'); toast('Tampilan Klasik aktif. Kembali ke Modern lewat tombol tampilan di kanan atas.'); } else keluar(); });
+}
 const SEC_OF = (() => { let s = 'Ringkasan'; const m = {}; for (const [k, l] of NAV) { if (k === 'sec') s = l.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()); else m[k] = s; } return m; })();
 
 /* ---------- layar: aktivasi / masuk / pilih data / aplikasi ---------- */
@@ -514,13 +591,13 @@ async function mulai() {
   try { S.status = await (await fetch('/api/auth/status')).json(); } catch { S.status = {}; }
   if (!S.status.masuk) { $('#aUser').value = keep.get('user') || ''; return tampilkan('login'); }
   if (!S.status.ruang) return muatPilih();
-  tampilkan('app'); await muatBoot(); gambarNav(); gambarLangganan(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
+  tampilkan('app'); await muatBoot(); gambarNav(); terapkanUI(modeUI(), false); gambarMnav(); gambarLangganan(); mulaiAutoProyek(); if (!location.hash || location.hash === '#/ganti') location.hash = '#/dashboard'; else rute();
 }
 async function muatBoot() {
   S.boot = await api('/api/boot'); const b = S.boot, u = b.pengguna || {};
   if (b.versi) document.title = 'Dynamic CMS · v' + b.versi;
   $('#whoName').textContent = u.nama || u.username; $('#whoData').textContent = b.ruang.nama; $('#avatar').textContent = (u.nama || u.username || '?').trim().split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
-  $('#bellN').textContent = b.menunggu || ''; const c = $('#nav [data-nav="approval"] .cnt'); if (c) c.textContent = b.menunggu || '';
+  $('#bellN').textContent = b.menunggu || ''; const mn = $('#mnavTabs [data-grup="pengadaan"] .mnav-n'); if (mn) mn.textContent = b.menunggu || ''; const c = $('#nav [data-nav="approval"] .cnt'); if (c) c.textContent = b.menunggu || '';
   const cu = $('#nav [data-nav="users"] .cnt'); if (cu) cu.textContent = b.menungguDaftar || '';
   chipZahir();
 }
@@ -541,6 +618,9 @@ terapkanTema(keep.get('theme') === 'dark' ? 'dark' : 'light');
 $('#btnTheme')?.addEventListener('click', () => terapkanTema(document.documentElement.classList.contains('dark') ? 'light' : 'dark'));
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !$('#app').classList.contains('hide')) { e.preventDefault(); $('#cari')?.focus(); $('#cari')?.select(); } });
 $('#btnLogout').addEventListener('click', keluar);
+$('#btnMode').addEventListener('click', () => { const m = modeUI() === 'modern' ? 'klasik' : 'modern'; terapkanUI(m); toast(m === 'modern' ? 'Tampilan Modern aktif: menu di atas.' : 'Tampilan Klasik aktif: menu di samping.'); });
+$('#mnavUser').addEventListener('click', e => menuPengguna(e.currentTarget));
+document.documentElement.classList.toggle('ui-modern', modeUI() === 'modern');
 const cariTabel = debounce(() => { if ($('#page [data-tabel]')) { TAB.hal = 1; if (modeServer(HAL)) segarHal(); else gambarTabel(); } }, 150);
 $('#cari').addEventListener('input', e => { S.q = e.target.value.trim().toLowerCase(); const fq = $('#fq'); if (fq) fq.value = e.target.value; cariTabel(); });
 window.addEventListener('hashchange', rute);
@@ -550,14 +630,23 @@ async function rute() {
   if ($('#app').classList.contains('hide')) return;
   const seg = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0].split('/'); const k = seg[0];
   if (k === 'ganti') return muatPilih();
+  if (k === 'g') {   // halaman grup (kartu menu); di tampilan Klasik tetap bisa dibuka lewat alamat
+    const g = GRUP.find(x => x.id === seg[1] && x.items); if (!g) { location.hash = '#/dashboard'; return; }
+    HAL = 'g:' + g.id; S.q = ''; const c = $('#cari'); if (c) c.value = ''; tutupDD();
+    for (const a of document.querySelectorAll('[data-nav]')) a.classList.remove('on');
+    $('#pageTitle').textContent = g.label; $('.top-crumb').classList.add('no-sec'); tandaiMnav();
+    const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; pg.classList.remove('baca-saja'); return pgGrup(g);
+  }
   const halLama = HAL; HAL = JUDUL[k] ? k : 'dashboard';
   // kata pencarian milik satu menu: pindah menu → kotak cari dikosongkan (tidak terbawa dari PR ke PO, dst.)
   if (halLama !== HAL) { S.q = ''; const c = $('#cari'); if (c) c.value = ''; }
   for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.dataset.nav === HAL);
-  $('#pageTitle').textContent = JUDUL[HAL]; if ($('#pageSec')) $('#pageSec').textContent = SEC_OF[HAL] || 'Ringkasan'; const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
+  $('#pageTitle').textContent = JUDUL[HAL]; tandaiMnav();
+  if ($('#pageSec')) { const g = GRUP_OF[HAL], mod = modeUI() === 'modern'; $('.top-crumb').classList.toggle('no-sec', mod && !!g?.ke);   // Dasbor / Laporan: cukup satu tingkat
+    if (mod && g?.items) $('#pageSec').innerHTML = `<a href="#/g/${g.id}">${esc(g.label)}</a>`; else $('#pageSec').textContent = SEC_OF[HAL] || 'Ringkasan'; } const pg = $('#page'); pg.oninput = pg.onclick = pg.onchange = null; tutupDD();
   if (!boleh(navMod(HAL), 'lihat')) { pg.innerHTML = `<div class="hint bad">Akses ditolak: peran "${esc(S.boot?.pengguna?.hak?.role || '')}" tidak punya izin melihat ${esc(JUDUL[HAL])}. Minta pemilik data CMS mengaturnya di menu Pengguna.</div>`; return; }
   pg.classList.toggle('baca-saja', !boleh(navMod(HAL), 'ubah') && !boleh(navMod(HAL), 'tambah') && aksesKu(HAL) === 'baca');
-  pg.innerHTML = '<div class="empty">Memuat…</div>';
+  pg.innerHTML = modeUI() === 'modern' ? SKEL_HAL : '<div class="empty">Memuat…</div>';
   try {
     if (HAL === 'procurement' && seg[1] && seg[2] === 'po') { location.hash = `#/po/${seg[1]}`; return; }
     if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings') await pgSetelan();
@@ -730,8 +819,10 @@ async function pgModul(m) {
           ${pakaiProyek ? `<select id="fp"><option value="">Semua proyek</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${TAB.filterP === p.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select>` : ''}
           ${statusOpt.length ? `<select id="fs"><option value="">Semua status</option>${statusOpt.map(s => `<option${TAB.filterS === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
           <button class="btn small ghost hide" type="button" id="tReset" data-aksi="resetFilter">Reset filter</button>
-          <span class="sp"></span><span class="t-showing" id="tShowing"></span></div>
-        <div class="tbl-wrap m-card" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div>
+          <span class="sp"></span><span class="t-showing" id="tShowing"></span>
+          <button class="btn small dp-tog" type="button" data-aksi="dpane" aria-pressed="${dpAktif()}" title="Tampilkan/sembunyikan panel detail di kanan">${ik('dpane')}Panel detail</button></div>
+        <div class="dp-wrap" id="dpWrap"><div class="dp-main"><div class="tbl-wrap m-card" data-tabel></div><div class="tbl-foot"><p class="muted small" id="tInfo"></p><div class="lap-pg" id="tPg"></div></div></div>
+          <aside class="dpane" id="dpane" aria-label="Detail" hidden></aside></div>
       </div>
     </div>`;
   if (m === 'inventory' && TAB.tab === 'gerak') await muatHal();
@@ -768,6 +859,46 @@ const tHapus = (r, id, label) => `<button class="btn small danger ikon" type="bu
 const tLacak = r => `<button class="btn small" type="button" data-r="lacak" data-mat="${esc(r.material || '')}" data-ic="${esc(r.itemCode || '')}" title="Lihat barang ini ada di PR, PO, penerimaan dan pemakaian mana saja">${ik('cari')}Lacak</button>`;
 const infoSinkronBarang = k => !k ? '' : k.barang === 0 ? ' Zahir tidak mengirim satu pun barang: cek apakah perusahaan Zahir yang terhubung sudah benar dan akun Anda boleh melihat data barang.'
   : k.persediaan === 0 ? ` Dari ${k.barang} barang di Zahir tidak ada yang bertipe persediaan aktif (semua jasa / non-persediaan / tidak aktif), jadi tidak masuk Inventory.` : '';
+/* ---------- panel detail di kanan (tampilan Modern) ---------- */
+const dpAktif = () => modeUI() === 'modern' && keep.get('dpane') !== false;
+const idBaris = r => String(r.id ?? r.kode ?? r[def0(HAL)] ?? '');
+function segarPanel() {
+  const ap = $('#dpane'), w = $('#dpWrap'); if (!ap || !w) return;
+  const r = dpAktif() && TAB.dpPilih ? (TAB.dpRows || []).find(x => idBaris(x) === TAB.dpPilih) : null;
+  if (!r) { ap.hidden = true; w.classList.remove('buka'); return; }
+  gambarPanel(r); ap.hidden = false; w.classList.add('buka');
+}
+function gambarPanel(r) {
+  const m = HAL, def = MODUL[m] || {}, opn = m === 'subkon' && TAB.tab === 'opname', gerak = m === 'inventory' && TAB.tab === 'gerak';
+  const kol = kolomAktif(), lab = Object.fromEntries(kol);
+  for (const f of (opn ? MODUL.opname : def).fields || []) if (!lab[f[0]] && f[2] !== 'hidden') lab[f[0]] = f[1];
+  for (const [k, l] of Object.entries((opn ? MODUL.opname : def).labels || {})) if (!lab[k]) lab[k] = l;
+  const kosong = v => v == null || v === '' || (Array.isArray(v) && !v.length);
+  const judulK = kol[0]?.[0], judul = r.kode || r[def0(m)] || (judulK ? r[judulK] : '') || '—';
+  const nama = r.projectName || r.material || r.vendor || r.customer || r.description || '';
+  const st = r.status || r.poStatus || r.stockStatus;
+  const baris = Object.entries(lab).filter(([k]) => !kosong(r[k]) && typeof r[k] !== 'object').map(([k, l]) => {
+    let v; try { v = gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r); } catch { v = esc(String(r[k])); }
+    return `<div class="dp-f${numKol(k) ? ' num' : ''}"><dt>${esc(l)}</dt><dd>${v}</dd></div>`; }).join('');
+  $('#dpane').innerHTML = `<div class="dp-h"><div class="dp-ht"><span class="dp-k">${esc(String(judul))}</span>${nama && nama !== judul ? `<b>${esc(nama)}</b>` : ''}${r.projectCode && !r.projectName ? `<small>${esc(r.projectCode)}${namaProyek(r.projectCode) ? ' — ' + esc(namaProyek(r.projectCode)) : ''}</small>` : ''}</div>
+      <button class="icon-btn" type="button" data-aksi="dpTutup" aria-label="Tutup panel detail"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    ${st ? `<div class="dp-st"><span class="pill ${PILL[st] ?? ''}">${esc(st)}</span></div>` : ''}
+    <dl class="dp-dl">${baris || '<p class="muted">Tidak ada isian.</p>'}</dl>
+    ${gerak ? '' : `<div class="dp-act">${aksiBaris(modE(), r)}</div>`}`;
+}
+function pilihBaris(tr) {
+  const r = (TAB.dpRows || [])[+tr.dataset.i]; if (!r) return;
+  const k = idBaris(r); TAB.dpPilih = TAB.dpPilih === k && !$('#dpane').hidden ? '' : k;   // klik baris yang sama lagi = tutup
+  for (const x of document.querySelectorAll('#page tr.dp-r')) x.classList.toggle('dp-sel', x === tr && !!TAB.dpPilih);
+  segarPanel();
+}
+$('#page').addEventListener('click', e => {
+  if (!dpAktif()) return; const tr = e.target.closest('[data-tabel] tbody tr.dp-r'); if (!tr) return;
+  if (e.target.closest('button, a, input, select, textarea, label, [data-stbtn], .act')) return;   // tombol di baris tetap bekerja seperti biasa
+  pilihBaris(tr);
+});
+$('#page').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('[data-tabel] tbody tr.dp-r')) { e.preventDefault(); pilihBaris(e.target); }
+  if (e.key === 'Escape' && TAB.dpPilih && !$('#dpane')?.hidden) { TAB.dpPilih = ''; for (const x of document.querySelectorAll('#page tr.dp-sel')) x.classList.remove('dp-sel'); segarPanel(); } });
 function aksiBaris(m, r) {
   const b = [];
   if (m === 'rab' && TAB.tab === 'data') {
@@ -849,12 +980,13 @@ function gambarTabel() {
   const rows = srv || tampilSemua ? tersaring : tersaring.slice(start, start + per);
   const jumlahKol = k => srv && TAB.srv.jumlah && k in TAB.srv.jumlah ? TAB.srv.jumlah[k] : tersaring.reduce((s, r) => s + N(r[k]), 0);
   const thSort = (k, l) => `<th class="${numKol(k) ? 'num ' : ''}sort"${TAB.sort === k ? ` aria-sort="${TAB.dir > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-msort="${esc(k)}">${esc(l)}<i>${TAB.sort === k ? (TAB.dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
-  wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th></th>'}</tr></thead>
-    <tbody>${rows.map(r => `<tr>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
-    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td></td>'}</tr></tfoot>` : ''}</table>`
+  wrap.innerHTML = rows.length ? `<table class="tbl"><thead><tr>${kol.map(([k, l]) => thSort(k, l)).join('')}${gerak ? '' : '<th class="act"></th>'}</tr></thead>
+    <tbody>${(TAB.dpRows = rows, rows).map((r, i) => `<tr data-i="${i}"${dpAktif() ? ` tabindex="0" class="dp-r${TAB.dpPilih && idBaris(r) === TAB.dpPilih ? ' dp-sel' : ''}"` : ''}>${kol.map(([k]) => `<td class="${numKol(k) ? 'num' : TGL.has(k) || k === def0(m) ? 'nw' : ''}${(k === 'availableQty' && N(r[k]) < 0) ? ' neg' : ''}">${gerak && k === 'date' ? tgl(r[k]) : sel(m, k, r)}</td>`).join('')}${gerak ? '' : `<td class="act">${aksiBaris(modE(), r)}</td>`}</tr>`).join('')}</tbody>
+    ${uang.length ? `<tfoot><tr>${kol.map(([k], i) => `<td class="${numKol(k) ? 'num' : ''}">${i === 0 ? 'Total' : uang.some(u => u[0] === k) && (!srv || k in (TAB.srv.jumlah || {})) ? rp(jumlahKol(k)) : ''}</td>`).join('')}${gerak ? '' : '<td class="act"></td>'}</tr></tfoot>` : ''}</table>`
     : `<div class="empty">${srv ? (S.q || TAB.filterP || TAB.filterS ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.')) : (S.rows[m] || []).length ? 'Tidak ada data yang cocok dengan filter.' : gerak ? 'Belum ada pergerakan stok.' : (m === 'inventory' ? 'Belum ada barang. Klik "Sinkronkan barang & gudang Zahir" untuk mengambil barang persediaan dari Zahir.' : MODUL[m].action ? `Belum ada data. Klik "${esc(MODUL[m].action)}" untuk memulai.` : 'Belum ada data.')}</div>`;
   const adaFilter = !!(S.q || TAB.filterP || TAB.filterS || TAB.filterG);
   $('#tReset')?.classList.toggle('hide', !adaFilter);
+  segarPanel();
   const infoTxt = nTotal ? (tampilSemua ? `Menampilkan ${nTotal} dari ${nTotal}` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal}`) : '';
   if ($('#tShowing')) $('#tShowing').textContent = infoTxt;
   $('#tInfo').textContent = nTotal ? (tampilSemua ? `${nTotal} baris` : `Menampilkan ${start + 1}–${start + rows.length} dari ${nTotal} baris`) : '';
@@ -891,6 +1023,8 @@ $('#page').addEventListener('click', async e => {
     if (t.dataset.tab) { TAB.tab = t.dataset.tab; TAB.sort = null; TAB.hal = 1; await pgModul(HAL); return; }
     const a = t.dataset.aksi, r = t.dataset.r;
     if (a === 'resetFilter') { S.q = ''; TAB.filterP = ''; TAB.filterS = ''; TAB.filterG = ''; TAB.hal = 1; $('#cari').value = ''; if ($('#fq')) $('#fq').value = ''; if ($('#fp')) $('#fp').value = ''; if ($('#fs')) $('#fs').value = ''; if ($('#fg')) $('#fg').value = ''; if (modeServer(HAL)) await muatHal(); gambarTabel(); return; }
+    if (a === 'dpane') { const on = !dpAktif(); keep.set('dpane', on); t.setAttribute('aria-pressed', on); if (!on) TAB.dpPilih = ''; gambarTabel(); toast(on ? 'Panel detail aktif: klik baris untuk melihat detailnya.' : 'Panel detail disembunyikan.'); return; }
+    if (a === 'dpTutup') { TAB.dpPilih = ''; for (const x of document.querySelectorAll('#page tr.dp-sel')) x.classList.remove('dp-sel'); segarPanel(); return; }
     if (a === 'tambah' && HAL === 'subkon' && TAB.tab === 'opname') return formModul('opname');
     if (a === 'tambah') { if (['procurement', 'po', 'project', 'rab', 'tender'].includes(HAL)) { location.hash = `#/${HAL}/baru`; return; } return formModul(HAL, null, AWAL_FORM[HAL] || {}); }
     if (a === 'csv') { const rows = modeServer(HAL) ? await semuaHal() : barisTersaring(), kol = kolomAktif(); return unduhCSV(`${HAL}-${hariIni()}`, kol, rows.map(x => ({ ...x, projectCode: x.projectCode ? `${x.projectCode}${namaProyek(x.projectCode) ? ' — ' + namaProyek(x.projectCode) : ''}` : x.projectCode }))); }

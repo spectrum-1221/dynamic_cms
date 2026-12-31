@@ -1443,6 +1443,7 @@ function cellVal(v) {
   }
   return v;
 }
+app.get('/api/ringkas-menu', wrap(async (req, res) => { res.json(await L.ringkasMenu()); }));
 app.get('/api/rabdoc', wrap(async (req, res) => { await cekAkses(req, 'rab', 'lihat'); res.json(await cachedRead(req, 'rabdocs', () => L.rabDocs())); }));
 app.get('/api/rabdoc/:kode', wrap(async (req, res) => { await cekAkses(req, 'rab', 'lihat'); res.json(await L.rabDoc(req.params.kode)); }));
 app.post('/api/rabdoc', wrap(async (req, res) => { await cekAkses(req, 'rab', 'tambah'); res.json(await L.simpanRabDoc(req.body || {}, siapa(req))); }));
