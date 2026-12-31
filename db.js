@@ -532,6 +532,11 @@ async function init() {
   await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS lisensi_id text`);
   await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS lisensi_diaktifkan timestamptz`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ruang_lisensi_id ON ruang (lisensi_id) WHERE lisensi_id IS NOT NULL`);
+  // ID Data: pengenal unik tiap data CMS untuk mengunci kode lisensi ke satu data (supaya kode untuk data A tidak bisa ditempel di data B)
+  await pool.query(`ALTER TABLE ruang ADD COLUMN IF NOT EXISTS kode_data text`);
+  await pool.query(`ALTER TABLE ruang ALTER COLUMN kode_data SET DEFAULT ('DATA-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 4)) || '-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 4)))`);
+  await pool.query(`UPDATE ruang SET kode_data = 'DATA-' || upper(substr(md5(random()::text || id::text), 1, 4)) || '-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 4)) WHERE kode_data IS NULL`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ruang_kode_data ON ruang (kode_data)`);
   await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT ''`);
   await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS hp text NOT NULL DEFAULT ''`);
   await pool.query(`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS jabatan text NOT NULL DEFAULT ''`);

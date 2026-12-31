@@ -460,9 +460,14 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     // dari daftar data (menu ⋮ → Aktivasi): pratinjau tidak menyimpan, kirimkan menyimpan — tanpa membuka datanya
     const kedua = (await A.api('/api/ruang')).aktif;
     await A.api('/api/ruang/pilih', { body: { id: rid } });
-    const kode2 = E.signLisensi({ id: 'LIC-UJI-2', klien: 'PT Kedua', paket: 'Pro', berlaku: '2099-01-31' });
+    // kode dikunci ke ID Data: kode untuk data lain ditolak walau perangkatnya sama
+    const daftar0 = (await A.api('/api/ruang')).ruang, idKedua = daftar0.find(x => x.id === kedua).langganan.kodeData, idSatu = daftar0.find(x => x.id === rid).langganan.kodeData;
+    assert.match(idKedua, /^DATA-[A-Z0-9]{4}-[A-Z0-9]{4}$/); assert.notStrictEqual(idKedua, idSatu);
+    await assert.rejects(A.api(`/api/ruang/${kedua}/lisensi/pratinjau`, { body: { kode: E.signLisensi({ id: 'LIC-SALAH', klien: 'PT Uji Konstruksi', data: idSatu, namaData: 'PT Uji Konstruksi' }) } }),
+      e => e.status === 400 && /dibuat untuk data CMS "PT Uji Konstruksi"/.test(e.message) && e.message.includes(idKedua));
+    const kode2 = E.signLisensi({ id: 'LIC-UJI-2', klien: 'PT Kedua', paket: 'Pro', berlaku: '2099-01-31', data: idKedua, namaData: 'PT Kedua' });
     const pra = await A.api(`/api/ruang/${kedua}/lisensi/pratinjau`, { body: { kode: kode2 } });
-    assert.deepStrictEqual([pra.ruang, pra.kode.paket, pra.kode.berlaku, pra.ok], ['PT Kedua', 'Pro', '2099-01-31', undefined]);
+    assert.deepStrictEqual([pra.ruang, pra.kode.paket, pra.kode.berlaku, pra.kode.data, pra.ok], ['PT Kedua', 'Pro', '2099-01-31', idKedua, undefined]);
     assert.strictEqual((await A.api('/api/ruang')).ruang.find(x => x.id === kedua).langganan.status, 'trial', 'pratinjau tidak mengaktifkan');
     await assert.rejects(A.api(`/api/ruang/${kedua}/lisensi/pratinjau`, { body: { kode } }), e => e.status === 409);
     await A.api(`/api/ruang/${kedua}/lisensi`, { body: { kode: kode2 } });
