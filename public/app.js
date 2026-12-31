@@ -157,6 +157,13 @@ function jadikanAuto(inp) {
   }
 }
 // judul jendela pencarian: label isian, judul kolom tabel, atau placeholder
+// label pilihan RAB: "RAB-0001 — Struktur lantai 1–3 · PRJ-A Gedung A" (nama RAB = keterangan; kosong → nama proyek).
+// Pemisah " — " membuat jendela kaca pembesar menampilkan nomor RAB dan namanya di dua kolom.
+function labelRab(d) {
+  const kode = d.rabNo || d.kode, pj = (S.rows.project || []).find(p => p.projectCode === d.projectCode);
+  const nama = (d.description || '').trim() || (pj ? 'RAB ' + pj.projectName : '(tanpa nama)');
+  return `${kode} — ${nama} · ${d.projectCode || ''}${pj && (d.description || '').trim() ? ' ' + pj.projectName : ''}`;
+}
 function judulCari(inp) {
   const aria = inp.tagName === 'SELECT' && inp.getAttribute('aria-label'); if (aria) return aria.replace(/^(Pilih|Filter)\s+/i, '');
   const lbl = inp.closest('label,.f')?.querySelector(':scope > span')?.textContent; if (lbl) return lbl.replace('*', '').trim();
@@ -200,7 +207,7 @@ function pakaiCari(i) { const x = CARI.lihat[i], f = CARI.opt.pakai; if (!x || !
 // buka jendela pencarian; opt: { kini: nilai sekarang, pakai(v): saat dipilih, fokus: elemen yang difokuskan kembali, bebas: teks ketikan boleh jadi kata cari }
 function bukaCari(inp, items, opt = {}) {
   const d = cariEl(); CARI.inp = opt.fokus || inp; CARI.items = items; CARI.opt = opt; const kini = opt.kini ?? '';
-  d.querySelector('.cari-j').textContent = 'Cari ' + judulCari(inp).toLowerCase();
+  d.querySelector('.cari-j').textContent = 'Cari ' + judulCari(inp).split(/\s+/).map(w => /^[A-Z0-9./-]{2,}$/.test(w) ? w : w.toLowerCase()).join(' ');   // singkatan (RAB, PR, PO) tetap huruf besar
   const q = d.querySelector('.cari-q input'); q.value = opt.bebas && kini && !items.some(x => x.v === kini) ? kini : '';   // teks yang sudah diketik (belum cocok) langsung jadi kata pencarian
   CARI.aktif = 0; isiCari(); const j = CARI.lihat.findIndex(x => x.v === kini); if (j > 0) sorotCari(j, true);
   if (!d.open) d.showModal(); q.focus();
@@ -1633,7 +1640,7 @@ async function pgTransaksi(id, modePO) {
         <label><span>Tanggal</span><input id="tTgl" type="date" value="${esc(isPO ? (row.poDate || hariIni()) : pr.requestDate)}"${dis(kunciBaris)}></label></div></div>
     <div class="trx-fields">
       ${isPO ? `<label class="f"><span>Nomor PR <i>*</i></span>${mode === 'po' ? `<select id="tPR">${prSiap.map(x => `<option value="${esc(x.id)}"${x.id === row.id ? ' selected' : ''}>${esc(x.kode)} · ${esc(x.projectCode)}${x.vendor ? ' · ' + esc(x.vendor) : ''}</option>`).join('')}</select>` : `<input value="${esc(row.kode)}" disabled>`}</label>` : ''}
-      ${isPO ? '' : `<label class="f"><span>RAB</span><select id="tRab"${dis(kunciBaris)}><option value="">— tanpa RAB (pilih barang manual) —</option>${docs.map(d => `<option value="${esc(d.rabNo)}"${d.rabNo === pr.rabDoc ? ' selected' : ''}>${esc(d.rabNo)} · ${esc(d.projectCode)}${d.description ? ' · ' + esc(d.description) : ''}</option>`).join('')}</select></label>`}
+      ${isPO ? '' : `<label class="f"><span>RAB</span><select id="tRab"${dis(kunciBaris)}><option value="">— tanpa RAB (pilih barang manual) —</option>${docs.map(d => `<option value="${esc(d.rabNo)}"${d.rabNo === pr.rabDoc ? ' selected' : ''}>${esc(labelRab(d))}</option>`).join('')}</select></label>`}
       <label class="f"><span>Proyek <i>*</i></span><select id="tProj"${dis(kunciBaris || PO || !!pr.rabDoc)}><option value="">— pilih proyek —</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === pr.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select></label>
       <div class="f"><span>Pemasok <i>*</i></span><div class="pick"><input id="tVen" list="dl-tven" value="${esc(pr.vendor || '')}" autocomplete="off" placeholder="Ketik atau pilih pemasok"${dis(kunciBaris)}>${kunciBaris ? '' : tombolPilih('tVen', 'vendor', 'Pilih pemasok')}</div><datalist id="dl-tven">${ven.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist></div>
       <label class="f"><span>Gudang penerimaan</span>${pilihGudang('tGud', gud, pr.warehouse || (row ? '' : gudangBawaan(gud)), '— pilih gudang Zahir —', dis(kunciBaris))}</label>
@@ -2088,7 +2095,7 @@ async function pgRab(kode) {
     <div class="trx-fields">
       <label class="f"><span>Proyek <i>*</i></span><select id="rProj"${baru ? '' : ' disabled'}><option value="">— pilih proyek —</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === doc.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select></label>
       <label class="f"><span>RAB induk</span><select id="rInduk"></select><small id="rIndukInfo">Kosongkan bila RAB utama.</small></label>
-      <label class="f" style="grid-column:span 2"><span>Keterangan</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
+      <label class="f" style="grid-column:span 2"><span>Nama / keterangan RAB</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
     </div>
     ${!baru && (doc.induk || (doc.subRab || []).length) ? `<div class="rab-str">
       ${doc.induk ? `<div class="rab-str-induk"><span class="muted">Sub-RAB dari</span> <a href="#/rab/${encodeURIComponent(doc.induk.kode)}"><b>${esc(doc.induk.kode)}</b></a> <span class="muted">${esc(doc.induk.projectCode)}${doc.induk.description ? ' · ' + esc(doc.induk.description) : ''}</span></div>` : ''}
@@ -2132,7 +2139,7 @@ async function pgRab(kode) {
   const isiInduk = () => { const pk = $('#rProj').value, atas = []; for (let k = pk, n = 0; k && n < 20; n++) { atas.push(k); k = ((S.rows.project || []).find(x => x.projectCode === k) || {}).parentCode || ''; }
     const ops = semuaDok.filter(d => atas.includes(d.projectCode) && d.kode !== doc.rabNo && !bawah.has(d.kode));
     const cur = $('#rInduk').value || doc.parentRab || '';
-    $('#rInduk').innerHTML = `<option value="">— RAB utama (tanpa induk) —</option>` + ops.map(d => `<option value="${esc(d.kode)}"${d.kode === cur ? ' selected' : ''}>${esc(d.kode)}${d.projectCode !== pk ? ' · induk ' + esc(d.projectCode) : ''}${d.description ? ' — ' + esc(d.description) : ''}</option>`).join('');
+    $('#rInduk').innerHTML = `<option value="">— RAB utama (tanpa induk) —</option>` + ops.map(d => `<option value="${esc(d.kode)}"${d.kode === cur ? ' selected' : ''}>${esc(labelRab(d))}</option>`).join('');
     $('#rIndukInfo').textContent = !pk ? 'Pilih proyek dulu.' : ops.length ? 'Kosongkan bila RAB utama.' : 'Tidak ada RAB lain untuk dipilih.'; };
   isiInduk();
   const cocok = (b, f, tr) => {
