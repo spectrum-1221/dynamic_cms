@@ -273,7 +273,7 @@ async function denganZahir(fn) {
 
 /* ---------- dialog ---------- */
 const dlg = $('#dlg');
-function bukaDlg(judul, isi, kaki = '', lebar = false) { dlg.classList.remove('dlg-k', 'dlg-jj'); $('#dlgTitle').textContent = judul; $('#dlgBody').innerHTML = isi; $('#dlgFoot').innerHTML = kaki; dlg.classList.toggle('wide', !!lebar); if (!dlg.open) dlg.showModal(); }
+function bukaDlg(judul, isi, kaki = '', lebar = false) { dlg.classList.remove('dlg-k', 'dlg-jj', 'dlg-akt'); $('#dlgTitle').textContent = judul; $('#dlgBody').innerHTML = isi; $('#dlgFoot').innerHTML = kaki; dlg.classList.toggle('wide', !!lebar); if (!dlg.open) dlg.showModal(); }
 const tutupDlg = () => { if (dlg.open) dlg.close(); };
 dlg.addEventListener('click', e => { if (e.target.closest('[data-close]')) tutupDlg(); });
 function ask(teks, yaLabel = 'Lanjutkan') {
@@ -367,13 +367,13 @@ $('#fAuth').addEventListener('submit', async e => {
   } catch (x) { $('#authErr').textContent = x.message; } finally { busy(btn, false); }
 });
 
-let PILIH = [], pSel = -1;
+let PILIH = [], pSel = -1, PILIH_INFO = {};
 async function muatPilih(pesan) {
   tampilkan('pilih'); $('#pErr').textContent = pesan || ''; const a = S.status?.pengguna || {};
   $('#pNama').textContent = a.nama || a.username || ''; $('#pUser').textContent = a.username ? '@' + a.username : '';
   $('#btnKembali').classList.toggle('hide', !S.status?.ruang);
-  $('#pBody').innerHTML = '<tr><td colspan="5" class="muted">Memuat…</td></tr>';
-  try { PILIH = (await api('/api/ruang')).ruang; } catch (e) { PILIH = []; $('#pErr').textContent = e.message; }
+  $('#pBody').innerHTML = '<tr><td colspan="8" class="muted">Memuat…</td></tr>';
+  try { PILIH_INFO = await api('/api/ruang'); PILIH = PILIH_INFO.ruang; } catch (e) { PILIH = []; $('#pErr').textContent = e.message; }
   gambarPilih(); if (!PILIH.length) dlgDataBaru(true);
 }
 /* ---------- langganan per data CMS: trial → berlangganan → berakhir (hanya baca) ---------- */
@@ -382,7 +382,74 @@ function chipLangganan(l) {
   if (!l || !l.status || l.status === 'tanpa_data') return '<span class="muted">—</span>';
   const lv = l.status === 'trial' && l.sisaHari <= 7 ? 'warn' : LANG_PILL[l.status] || 'abu';   // berlangganan selalu hijau
   const ket = l.status === 'langganan' ? (l.paket ? `Paket ${l.paket}` : '') : l.status === 'trial' ? 'Belum berlangganan' : 'Hanya baca';
-  return `<span class="pill ${lv}">${esc(l.label || l.status)}</span>${ket ? `<span class="sub">${esc(ket)}</span>` : ''}`;
+  return `<span class="lgb ${lv}">${esc(l.label || l.status)}</span>${ket ? `<span class="sub">${esc(ket)}</span>` : ''}`;
+}
+/* ---------- menu ⋮ per data CMS: Buka · Aktivasi · Detail ---------- */
+const hariKe = iso => iso ? Math.round((Date.parse(iso + 'T00:00:00') - new Date(new Date().toDateString()).getTime()) / 864e5) : null;
+function menuData(btn, r) {
+  document.querySelector('.menu-pop')?.remove(); if (!r) return;
+  const m = document.createElement('div'); m.className = 'menu-pop'; m.setAttribute('role', 'menu');
+  const ik = { buka: '<path d="M9 6l6 6-6 6"/>', akt: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>', det: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>' };
+  const item = (k, t, ket = '', mati = false) => `<button type="button" role="menuitem" data-m="${k}"${mati ? ' disabled' : ''}${ket ? ` title="${esc(ket)}"` : ''}><svg viewBox="0 0 24 24">${ik[k]}</svg>${t}</button>`;
+  m.innerHTML = item('buka', 'Buka') + item('akt', 'Aktivasi', r.bisaLisensi ? '' : 'Hanya pemilik data CMS ini (atau admin) yang bisa mengaktifkan', !r.bisaLisensi) + item('det', 'Detail');
+  document.body.appendChild(m);
+  const b = btn.getBoundingClientRect(), w = m.offsetWidth, hgt = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, b.right - w)) + 'px'; m.style.top = (b.bottom + hgt + 8 > innerHeight ? b.top - hgt - 4 : b.bottom + 4) + 'px';
+  m.querySelector('button:not([disabled])').focus({ preventScroll: true });
+  const tutup = () => { m.remove(); document.removeEventListener('pointerdown', luar, true); removeEventListener('scroll', tutup, true); btn.focus({ preventScroll: true }); };
+  const luar = e => { if (!m.contains(e.target)) tutup(); };
+  document.addEventListener('pointerdown', luar, true); setTimeout(() => { if (m.isConnected) addEventListener('scroll', tutup, true); }, 150);
+  m.addEventListener('keydown', e => { const bs = [...m.querySelectorAll('button:not([disabled])')], i = bs.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); tutup(); } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); } });
+  m.addEventListener('click', e => { const x = e.target.closest('[data-m]'); if (!x || x.disabled) return; tutup();
+    if (x.dataset.m === 'buka') bukaData(r.id); else if (x.dataset.m === 'akt') dlgAktivasi(r); else dlgDetailData(r); });
+}
+// kalimat masa berlaku seperti di Zahir: "berakhir dalam 13 hari (13 Jan 2027)" / "-5 hari"
+function kalimatMasa(l) {
+  if (!l) return '';
+  const lisensi = ['langganan', 'berakhir', 'tidak_valid'].includes(l.status), akhir = lisensi ? l.berlaku : l.trialSampai;
+  if (lisensi && !akhir) return `<span class="ok-t">Langganan tanpa batas waktu</span>`;
+  const habis = ['berakhir', 'trial_berakhir'].includes(l.status), n = !habis && l.sisaHari != null ? l.sisaHari : Math.min(-1, hariKe(akhir) ?? -1), nama = lisensi ? 'Langganan' : 'Trial';   // sisa hari sama dengan di daftar (dari server)
+  return `${nama} ${n < 0 ? 'sudah berakhir' : 'akan habis dalam'} <b class="${n < 0 ? 'neg' : n <= 7 ? 'warn-t' : lisensi ? 'ok-t' : ''}">${n < 0 ? angka(n) + ' hari' : n === 0 ? 'hari ini' : angka(n) + ' hari'} (${esc(tgl(akhir))})</b>`;
+}
+function dlgAktivasi(r) {
+  const l = r.langganan || {}, dev = PILIH_INFO.deviceId || '';
+  const minta = `Permintaan kode lisensi Dynamic CMS\nData CMS : ${r.nama}\nPerusahaan Zahir : ${r.zahir || '-'}\nID perangkat : ${dev}\nStatus sekarang : ${l.label || '-'}${l.paket ? ' (paket ' + l.paket + ')' : ''}\nPaket diminta : `;
+  bukaDlg('Aktivasi', `<div class="akt-info"><div>Data CMS <b class="biru">'${esc(r.nama)}'</b></div><div>${kalimatMasa(l)}</div><div class="muted">${l.status === 'langganan' ? 'Tempel kode baru untuk memperpanjang atau mengganti paket.' : 'Tempel kode aktivasi dari penyedia Dynamic CMS untuk terus menggunakan data ini.'}</div></div>
+    <div class="akt-tab" role="tablist"><button type="button" role="tab" class="on" data-t="a" aria-selected="true">Aktivasi</button><button type="button" role="tab" data-t="m" aria-selected="false">Minta Lisensi</button></div>
+    <div data-p="a"><label class="f"><span>Kode Aktivasi</span><div class="akt-row"><input id="akKode" class="mono" placeholder="DCMS1.…" autocomplete="off" spellcheck="false"><button class="btn" type="button" id="akPra" disabled>Pratinjau</button></div></label>
+      <div id="akHasil" class="akt-hasil"></div><p class="err" id="akErr"></p></div>
+    <div data-p="m" hidden><p class="muted" style="margin-top:0">Kirim teks berikut ke penyedia Dynamic CMS (WhatsApp / email). Kode yang dibuat untuk ID perangkat ini hanya bisa dipakai di server CMS ini.</p>
+      <textarea id="akMinta" rows="6" class="mono" readonly>${esc(minta.replace(/\\n/g, '\n'))}</textarea><div class="row" style="margin-top:8px"><button class="btn" type="button" id="akSalin">Salin teks</button><span class="muted small">ID perangkat: <b class="mono">${esc(dev)}</b></span></div></div>`,
+    `<button class="btn ghost" type="button" data-close>Batal</button><button class="btn primary" type="button" id="akKirim" disabled>Kirimkan</button>`);
+  dlg.classList.add('dlg-akt');
+  const kode = $('#akKode'), pra = $('#akPra'), kirim = $('#akKirim'); let ok = '';
+  $('#akMinta').value = minta;
+  dlg.querySelector('.akt-tab').onclick = e => { const t = e.target.closest('[data-t]'); if (!t) return; for (const b of dlg.querySelectorAll('.akt-tab button')) { const on = b === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
+    for (const p of dlg.querySelectorAll('[data-p]')) p.hidden = p.dataset.p !== t.dataset.t; kirim.hidden = t.dataset.t !== 'a'; };
+  kode.oninput = () => { pra.disabled = !kode.value.trim(); kirim.disabled = true; ok = ''; $('#akHasil').innerHTML = ''; $('#akErr').textContent = ''; };
+  kode.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); (ok ? kirim : pra).click(); } };
+  pra.onclick = async () => { $('#akErr').textContent = ''; busy(pra, true, 'Memeriksa…');
+    try { const x = (await api(`/api/ruang/${r.id}/lisensi/pratinjau`, { body: { kode: kode.value.trim() } })).kode; ok = kode.value.trim(); kirim.disabled = false;
+      $('#akHasil').innerHTML = `<div class="akt-ok"><b>Kode sah</b> — siap diaktifkan untuk '${esc(r.nama)}'</div><dl>${[['Atas nama', x.klien], ['Paket', x.paket], ['ID lisensi', x.id], ['Berlaku sampai', x.berlaku ? `${tgl(x.berlaku)} (${angka(x.sisaHari)} hari lagi)` : 'Tanpa batas waktu'], ['Kuota pengguna', x.maxUser ? x.maxUser + ' pengguna' : 'Tak terbatas'], ['Perangkat', x.device === '*' ? 'Semua perangkat' : x.device], ...(x.catatan ? [['Catatan', x.catatan]] : [])].map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`; }
+    catch (e) { $('#akErr').textContent = e.message; } finally { busy(pra, false); pra.disabled = !kode.value.trim(); } };
+  kirim.onclick = async () => { if (!ok) return; busy(kirim, true, 'Mengaktifkan…');
+    try { const x = await api(`/api/ruang/${r.id}/lisensi`, { body: { kode: ok } }); tutupDlg(); toast(x.pesan, 'sukses'); if (S.status?.ruang?.id === r.id && S.boot) S.boot.lisensi = x.lisensi; await muatPilih(); }
+    catch (e) { $('#akErr').textContent = e.message; } finally { busy(kirim, false); } };
+  $('#akSalin').onclick = async () => { try { await navigator.clipboard.writeText($('#akMinta').value); toast('Teks permintaan lisensi disalin.', 'sukses'); } catch { $('#akMinta').select(); } };
+  setTimeout(() => kode.focus(), 50);
+}
+function dlgDetailData(r) {
+  const l = r.langganan || {}, lisensi = !!l.id;
+  const baris = [['Nama data CMS', esc(r.nama)], ['Database', `<span class="mono">${esc(r.db_name || '-')}</span>`], ['Perusahaan Zahir', r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'],
+    ['Pemilik', esc(r.pembuat || '-') + (r.dibagikan ? ' <span class="muted">(dibagikan ke Anda)</span>' : '')], ['Dibuat', esc(waktu(r.dibuat) || '-')], ['Terakhir dibuka', esc(waktu(r.terakhir_dibuka) || '-')],
+    ['Proyek', angka(r.proyek || 0)], ['Menunggu approval', angka(r.menunggu || 0)],
+    ['Status langganan', `<span class="lgb ${LANG_PILL[l.status] || 'abu'}">${esc(l.label || '-')}</span>`], ['Masa berlaku', kalimatMasa(l)], ['Masa trial', l.trialMulai ? `${esc(tgl(l.trialMulai))} s.d. ${esc(tgl(l.trialSampai))}` : '-'],
+    ...(lisensi ? [['Atas nama', esc(l.klien || '-')], ['Paket', esc(l.paket || '-')], ['ID lisensi', `<span class="mono">${esc(l.id)}</span>`], ['Kuota pengguna', l.maxUser ? l.maxUser + ' pengguna' : 'Tak terbatas'], ['Diaktifkan', esc(waktu(l.diaktifkan) || '-')]] : []),
+    ...(l.kodeTidakSah ? [['Catatan', '<span class="neg">Kode lisensi yang tersimpan tidak sah; data memakai masa trial.</span>']] : [])];
+  bukaDlg('Detail data CMS', `<dl class="det-dl">${baris.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`,
+    `${r.bisaLisensi ? '<button class="btn" type="button" id="dtAkt">Aktivasi</button>' : ''}<button class="btn ghost" type="button" data-close>Tutup</button><button class="btn primary" type="button" id="dtBuka">Buka</button>`);
+  $('#dtBuka').onclick = () => { tutupDlg(); bukaData(r.id); }; if ($('#dtAkt')) $('#dtAkt').onclick = () => dlgAktivasi(r);
 }
 // kolom Masa berakhir: tanggal akhir trial atau akhir langganan, dengan sisa hari
 function akhirLangganan(l) {
@@ -410,12 +477,12 @@ document.addEventListener('click', e => { if (e.target.closest('[data-langganan]
 function gambarPilih() {
   const q = $('#pQ').value.trim().toLowerCase(); const rows = PILIH.filter(r => !q || (r.nama + ' ' + (r.zahir || '')).toLowerCase().includes(q));
   $('#pCnt').textContent = `${PILIH.length} data CMS`;
-  $('#pBody').innerHTML = rows.length ? rows.map(r => `<tr class="r${PILIH.indexOf(r) === pSel ? ' sel' : ''}" data-id="${r.id}" data-i="${PILIH.indexOf(r)}" tabindex="0"><td><div class="nm">${esc(r.nama)}</div><div class="sl">${r.dibagikan ? `Dibagikan oleh ${esc(r.pembuat || '-')}` : esc(r.db_name || '')}</div></td><td>${r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'}</td><td class="num">${r.proyek ?? '—'}</td><td class="num">${r.menunggu ? `<span class="badge expired">${r.menunggu}</span>` : '0'}</td><td>${chipLangganan(r.langganan)}</td><td>${akhirLangganan(r.langganan)}</td><td>${waktu(r.terakhir_dibuka) || '—'}</td></tr>`).join('')
-    : `<tr><td colspan="7"><div class="empty">${PILIH.length ? 'Tidak ada yang cocok.' : 'Belum ada data CMS. Buat data pertama Anda.'}</div></td></tr>`;
+  $('#pBody').innerHTML = rows.length ? rows.map(r => `<tr class="r${PILIH.indexOf(r) === pSel ? ' sel' : ''}" data-id="${r.id}" data-i="${PILIH.indexOf(r)}" tabindex="0"><td><div class="nm">${esc(r.nama)}</div><div class="sl">${r.dibagikan ? `Dibagikan oleh ${esc(r.pembuat || '-')}` : esc(r.db_name || '')}</div></td><td>${r.zahir ? esc(r.zahir) : '<span class="muted">Belum terhubung</span>'}</td><td class="num">${r.proyek ?? '—'}</td><td class="num">${r.menunggu ? `<span class="badge expired">${r.menunggu}</span>` : '0'}</td><td>${chipLangganan(r.langganan)}</td><td>${akhirLangganan(r.langganan)}</td><td>${waktu(r.terakhir_dibuka) || '—'}</td><td class="aksi"><button class="icon-btn kebab" type="button" data-menu aria-haspopup="menu" aria-label="Menu ${esc(r.nama)}"><svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="18.5" r="1.6"/></svg></button></td></tr>`).join('')
+    : `<tr><td colspan="8"><div class="empty">${PILIH.length ? 'Tidak ada yang cocok.' : 'Belum ada data CMS. Buat data pertama Anda.'}</div></td></tr>`;
 }
 $('#pQ').addEventListener('input', gambarPilih);
 // satu klik langsung membuka data (sebelumnya klik pertama menggambar ulang tabel sehingga klik dua kali tidak pernah sampai)
-$('#pBody').addEventListener('click', e => { const tr = e.target.closest('tr.r'); if (!tr || tr.classList.contains('buka')) return; pSel = +tr.dataset.i; for (const x of $('#pBody').querySelectorAll('tr.r')) x.classList.toggle('sel', x === tr); tr.classList.add('buka'); bukaData(tr.dataset.id).finally(() => tr.classList.remove('buka')); });
+$('#pBody').addEventListener('click', e => { const tr = e.target.closest('tr.r'); const m = e.target.closest('[data-menu]'); if (m && tr) { e.stopPropagation(); menuData(m, PILIH[+tr.dataset.i]); return; } if (!tr || tr.classList.contains('buka')) return; pSel = +tr.dataset.i; for (const x of $('#pBody').querySelectorAll('tr.r')) x.classList.toggle('sel', x === tr); tr.classList.add('buka'); bukaData(tr.dataset.id).finally(() => tr.classList.remove('buka')); });
 $('#pBody').addEventListener('keydown', e => { const tr = e.target.closest('tr.r'); if (tr && e.key === 'Enter') bukaData(tr.dataset.id); });
 $('#btnBaru').addEventListener('click', () => dlgDataBaru());
 $('#btnPulih').addEventListener('click', () => dlgPulihkan());

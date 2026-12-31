@@ -487,18 +487,31 @@ app.post('/api/auth/akses', wrap(async (req, res) => {
 }));
 app.get('/api/lisensi', wrap(async (req, res) => { res.json(await infoLisensi(req.sesi?.ruang_id)); }));
 // tempel kode lisensi di data CMS yang sedang dibuka (hanya pemilik data / admin). Satu kode hanya untuk satu data CMS.
-app.post('/api/lisensi/aktivasi', wrap(async (req, res) => {
-  const rid = req.sesi?.ruang_id; if (!rid) throw bad('Buka data CMS yang akan diaktifkan dulu.', 409);
-  if (!(req.sesi.ruang_pemilik === req.sesi.pengguna_id || req.sesi.peran === 'admin')) throw bad('Hanya pemilik data CMS ini (atau admin) yang bisa menempel kode lisensi.', 403);
-  const v = LIS.verify(req.body?.kode, LICENSE_PUB_OVERRIDE || LIS.PUBLIC_KEY_PEM, LIS.deviceId());
+// periksa (pratinjau) atau simpan kode lisensi untuk satu data CMS. Hanya pemilik data itu (atau admin).
+async function lisensiUntukRuang(req, rid, kode, simpan) {
+  const r = (await db.pool.query(`SELECT id, nama, dibuat_oleh, db_name, schema_name FROM ruang WHERE id = $1`, [rid])).rows[0];
+  if (!r) throw bad('Data CMS tidak ditemukan.', 404);
+  if (!(r.dibuat_oleh === req.sesi.pengguna_id || req.sesi.peran === 'admin')) throw bad(`Hanya pemilik data CMS "${r.nama}" (atau admin) yang bisa menempel kode lisensi.`, 403);
+  if (!String(kode || '').trim()) throw bad('Tempel kode aktivasi (DCMS1…) dulu.', 400);
+  const v = LIS.verify(kode, LICENSE_PUB_OVERRIDE || LIS.PUBLIC_KEY_PEM, LIS.deviceId());
   if (!v.valid) throw bad(v.alasan, 400);
   const lain = (await db.pool.query(`SELECT nama FROM ruang WHERE lisensi_id = $1 AND id <> $2`, [v.payload.id, rid])).rows[0];
   if (lain) throw bad(`Kode lisensi ${v.payload.id} sudah dipakai di data CMS "${lain.nama}". Satu kode lisensi hanya untuk satu data CMS; minta kode lain ke penyedia Dynamic CMS.`, 409);
+  const ringkas = { id: v.payload.id, klien: v.payload.klien, paket: v.payload.paket, berlaku: v.payload.berlaku || null, sisaHari: v.sisaHari, maxUser: v.payload.maxUser || 0, device: v.payload.device || '*', catatan: v.payload.catatan || '' };
+  if (!simpan) return { ruang: r.nama, kode: ringkas };
   await db.pool.query(`UPDATE ruang SET lisensi_kode = $2, lisensi_id = $3, lisensi_diaktifkan = now() WHERE id = $1`, [rid, v.kode, v.payload.id]);
-  const lic = await infoLisensi(rid);
-  await db.runIn({ db: req.sesi.db_name, schema: req.sesi.schema_name }, () => L.catat(null, siapa(req).nama, 'aktifkan lisensi', 'pengaturan', v.payload.id, `${v.payload.klien} · paket ${v.payload.paket}${v.payload.berlaku ? ' · s.d. ' + v.payload.berlaku : ''}`)).catch(() => {});
-  res.json({ ok: true, lisensi: lic, pesan: `Langganan aktif untuk data CMS ini: ${v.payload.klien}, paket ${v.payload.paket}${v.payload.berlaku ? ` sampai ${tglID(v.payload.berlaku)}` : ''}.` });
+  await db.runIn({ db: r.db_name, schema: r.schema_name }, () => L.catat(null, siapa(req).nama, 'aktifkan lisensi', 'pengaturan', v.payload.id, `${v.payload.klien} · paket ${v.payload.paket}${v.payload.berlaku ? ' · s.d. ' + v.payload.berlaku : ''}`)).catch(() => {});
+  return { ok: true, ruang: r.nama, kode: ringkas, lisensi: await infoLisensi(rid),
+    pesan: `Langganan aktif untuk data CMS "${r.nama}": ${v.payload.klien}, paket ${v.payload.paket}${v.payload.berlaku ? ` sampai ${tglID(v.payload.berlaku)}` : ''}.` };
+}
+// tempel kode lisensi di data CMS yang sedang dibuka (Pengaturan → Langganan)
+app.post('/api/lisensi/aktivasi', wrap(async (req, res) => {
+  const rid = req.sesi?.ruang_id; if (!rid) throw bad('Buka data CMS yang akan diaktifkan dulu.', 409);
+  res.json(await lisensiUntukRuang(req, rid, req.body?.kode, true));
 }));
+// dari daftar data CMS (menu ⋮ → Aktivasi): pratinjau isi kode lalu kirimkan, tanpa harus membuka datanya
+app.post('/api/ruang/:id/lisensi/pratinjau', wrap(async (req, res) => { res.json(await lisensiUntukRuang(req, Number(req.params.id), req.body?.kode, false)); }));
+app.post('/api/ruang/:id/lisensi', wrap(async (req, res) => { res.json(await lisensiUntukRuang(req, Number(req.params.id), req.body?.kode, true)); }));
 app.get('/api/auth/status', wrap(async (req, res) => {
   const punyaUser = await adaPengguna();
   res.json({ daftar: DAFTAR_OPEN, perluVerifikasi: punyaUser && DAFTAR_VERIFIKASI, masuk: !!req.sesi, pengguna: req.sesi ? pubUser(req.sesi) : null, ruang: req.sesi?.ruang_id ? { id: req.sesi.ruang_id, nama: req.sesi.ruang_nama } : null, versi: APP_VERSION });
@@ -564,8 +577,8 @@ app.get('/api/ruang', wrap(async (req, res) => {
     }
   };
   await Promise.all(Array.from({ length: Math.min(8, target.length) }, worker));
-  for (const r of rows) { const l = statusLangganan(await pastikanTrial(r)); r.langganan = { status: l.status, label: l.label, sisaHari: l.sisaHari, berlaku: l.berlaku || null, paket: l.paket || '', trialSampai: l.trialSampai }; delete r.lisensi_kode; delete r.trial_mulai; delete r.lisensi_diaktifkan; }
-  res.json({ aktif: req.sesi.ruang_id, ruang: rows, trialHari: TRIAL_HARI });
+  for (const r of rows) { const l = statusLangganan(await pastikanTrial(r)); r.langganan = { status: l.status, label: l.label, sisaHari: l.sisaHari, berlaku: l.berlaku || null, paket: l.paket || '', klien: l.klien || '', id: l.id || '', maxUser: l.maxUser || 0, trialMulai: l.trialMulai, trialSampai: l.trialSampai, diaktifkan: l.diaktifkan || null, kodeTidakSah: !!l.kodeTidakSah }; r.bisaLisensi = !r.dibagikan || req.sesi.peran === 'admin'; delete r.lisensi_kode; delete r.trial_mulai; delete r.lisensi_diaktifkan; }
+  res.json({ aktif: req.sesi.ruang_id, ruang: rows, trialHari: TRIAL_HARI, deviceId: LIS.deviceId() });
 }));
 app.post('/api/ruang', wrap(async (req, res) => { const r = await makeRuang(req.body?.nama, req.body?.db, req.sesi.pengguna_id); await db.pool.query(`UPDATE sesi SET ruang_id = $1 WHERE id = $2`, [r.id, req.sesi.id]); await db.pool.query(`UPDATE ruang SET terakhir_dibuka = now() WHERE id = $1`, [r.id]); res.json({ ok: true, id: r.id }); }));
 app.post('/api/ruang/pilih', wrap(async (req, res) => {
