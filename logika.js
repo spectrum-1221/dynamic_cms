@@ -946,7 +946,7 @@ async function lapJejak(c) {
       Dipakai: R(b.pakai), 'Sisa RAB': R(sisaRab), 'Sisa budget': b.rab ? Math.round(sisaRab * (b.rabNilai / b.rab) * 100) / 100 : 0, '% diterima': b.po ? Math.round(b.terimaPo / b.po * 1000) / 10 : 0, Stok: R(stok.get(b.nama.toLowerCase()) || 0), Status: status };
   });
 }
-// laporan Budget per Kelompok Produk: nilai budget RAB per proyek × kelompok produk Zahir
+// laporan Budget per Jenis RAB: nilai budget RAB per proyek × jenis baris RAB (kelompok produk Zahir)
 // kelompok = pilihan kelompok di baris RAB; bila kosong diambil dari kelompok produk barangnya (master produk / inventori)
 async function lapKelompok(c) {
   const all = await ambilModul(c, ['project', 'rab', 'procurement']), set = await pengaturan(c);
@@ -954,7 +954,7 @@ async function lapKelompok(c) {
   const byZid = new Map(), byKode = new Map();
   for (const r of (await c.query(`SELECT zid, lower(kode) AS kode, kategori FROM master_products WHERE kategori <> ''`)).rows) { byZid.set(r.zid, r.kategori); if (r.kode && !byKode.has(r.kode)) byKode.set(r.kode, r.kategori); }
   for (const r of (await c.query(`SELECT lower(item_code) AS kode, kategori FROM inventory_items WHERE kategori <> '' AND item_code <> ''`)).rows) if (!byKode.has(r.kode)) byKode.set(r.kode, r.kategori);
-  const kelOf = r => String(r.kelompok || '').trim() || (r.zahirProductId && byZid.get(String(r.zahirProductId))) || (r.itemCode && byKode.get(String(r.itemCode).toLowerCase())) || (r.type === 'Jasa' ? '(Jasa / akun biaya)' : '(Tanpa kelompok)');
+  const kelOf = r => String(r.kelompok || '').trim() || (r.zahirProductId && byZid.get(String(r.zahirProductId))) || (r.itemCode && byKode.get(String(r.itemCode).toLowerCase())) || (r.type === 'Jasa' ? '(Jasa / akun biaya)' : '(Tanpa jenis)');
   const peta = new Map(), totP = new Map();
   for (const r of hitung('rab', all.rab, all, set)) {
     const kel = kelOf(r), k = r.projectCode + '\u0000' + kel.toLowerCase(), v = N(r.budgetAmount);
@@ -962,7 +962,7 @@ async function lapKelompok(c) {
     b.n++; if (r.type === 'Jasa') b.jasa++; else b.barang++; b.v += v; totP.set(r.projectCode, (totP.get(r.projectCode) || 0) + v);
   }
   return [...peta.values()].sort((a, b) => label(a.pj).localeCompare(label(b.pj), 'id', { numeric: true }) || b.v - a.v).map(b => ({
-    Proyek: label(b.pj), 'Kelompok produk': b.kel, 'Baris RAB': b.n, Barang: b.barang, Jasa: b.jasa, 'Nilai budget': Math.round(b.v * 100) / 100,
+    Proyek: label(b.pj), 'Jenis RAB': b.kel, 'Baris RAB': b.n, Barang: b.barang, Jasa: b.jasa, 'Nilai budget': Math.round(b.v * 100) / 100,
     '% dari RAB proyek': totP.get(b.pj) ? Math.round(b.v / totP.get(b.pj) * 1000) / 10 : 0 }));
 }
 async function laporan(jenis) {

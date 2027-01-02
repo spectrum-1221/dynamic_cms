@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.13.0
+# Dynamic CMS — Contractor Management System v1.13.1
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -56,7 +56,7 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Progress Report**: rencana vs aktual dan deviasi.
 - **Approval Center**: setujui atau tolak (dengan alasan). Status PR ikut berubah.
 - **Reports & Analytics**: alur seperti menu Laporan Zahir: kartu kategori (Proyek & Tender, Anggaran, Pengadaan & Stok, Keuangan Proyek) → daftar laporan dengan bintang favorit → dialog filter (periode: hari ini/minggu ini/bulan ini/bulan lalu/3 bulan/tahun ini/tanggal pilihan, proyek, status) → dokumen laporan (keterangan filter, kartu ringkasan, grafik yang bisa dilipat, tabel berheader biru yang bisa diurutkan, total, halaman) dengan tombol muat ulang, filter, unduh CSV, cetak.
-  - **Budget per Kelompok Produk** (Laporan Anggaran → RAB): total nilai budget RAB per proyek × kelompok produk Zahir, dengan jumlah baris (barang/jasa) dan persen terhadap RAB proyeknya; grafik menjumlahkan per kelompok untuk proyek yang difilter. Kelompok = pilihan kelompok di baris RAB, atau kelompok produk barangnya (master produk / inventori); baris jasa berakun tanpa kelompok masuk *(Jasa / akun biaya)*, sisanya *(Tanpa kelompok)*.
+  - **Budget per Jenis RAB** (Laporan Anggaran → RAB): total nilai budget RAB per proyek × jenis RAB, dengan jumlah baris (barang/jasa) dan persen terhadap RAB proyeknya; grafik menjumlahkan per jenis untuk proyek yang difilter. Jenis = pilihan **Jenis** di baris RAB (kelompok produk Zahir), atau kelompok produk barangnya (master produk / inventori) bila kosong; baris jasa berakun masuk *(Jasa / akun biaya)*, sisanya *(Tanpa jenis)*.
   - Filter **Proyek** tampil berhirarki (induk → sub-proyek) dengan centang **Sertakan sub-proyek**: memilih proyek induk ikut menampilkan seluruh sub-proyek di bawahnya.
   - Kolom nilai **Sisa budget** (Rp) di Material Budget vs Actual (juga *Nilai terpakai*; keduanya juga tampil sebagai kartu ringkasan beserta persentasenya), RAB Detail, Lacak Persediaan, Project Cost Summary, dan Project Profitability (dengan *Estimasi biaya (budget)*).
 - **Kaca pembesar** di setiap kolom isian berdaftar (kode/nama barang, akun, pemasok, gudang, dll.) pada RAB, PR, PO, dan transaksi lain: membuka jendela pencarian berisi seluruh daftar (cari beberapa kata sekaligus, ↑ ↓ lalu Enter). Pintasan **F2** di kolom tersebut. Dropdown saat mengetik tetap ada. Pilihan RAB menampilkan nomor **dan nama RAB** (Nama / keterangan RAB; kosong → nama proyek) plus kode & nama proyek. Pilihan seperti **Proyek**, RAB, RAB induk, Gudang, Tender, PR, kelompok, satuan (dan pilihan lain yang isinya lebih dari 10) juga punya kaca pembesar.

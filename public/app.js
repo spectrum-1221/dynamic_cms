@@ -1450,11 +1450,11 @@ const LAP_CFG = {
     chart: { judul: 'Anggaran pendapatan per status', grup: 'Status', seri: ['Anggaran pendapatan'] } },
   rab: { kpi: r => [['Baris RAB', angka(r.length)], ['Total nilai budget', rp(jml(r, 'Nilai budget'))], ['Barang', angka(hitungBy(r, x => x.Jenis !== 'Jasa'))], ['Jasa', angka(hitungBy(r, x => x.Jenis === 'Jasa'))]],
     chart: { judul: 'Nilai RAB per proyek', grup: 'Proyek', seri: ['Nilai budget'] } },
-  kelompok: { kpi: r => { const nb = jml(r, 'Nilai budget'), per = new Map(); for (const x of r) per.set(x['Kelompok produk'], (per.get(x['Kelompok produk']) || 0) + N(x['Nilai budget']));
+  kelompok: { kpi: r => { const nb = jml(r, 'Nilai budget'), per = new Map(); for (const x of r) per.set(x['Jenis RAB'], (per.get(x['Jenis RAB']) || 0) + N(x['Nilai budget']));
       const top = [...per].sort((a, b) => b[1] - a[1])[0];
-      return [['Total nilai budget', rp(nb), `${angka(jml(r, 'Baris RAB'))} baris RAB`], ['Kelompok produk', angka(per.size)], ['Proyek', angka(new Set(r.map(x => x.Proyek)).size)],
-        ['Kelompok terbesar', top ? esc(top[0]) : '—', top && nb ? `${rp(top[1])} · ${angka(Math.round(top[1] / nb * 1000) / 10)}%` : '']]; },
-    chart: { judul: 'Nilai budget per kelompok produk', grup: 'Kelompok produk', seri: ['Nilai budget'] } },
+      return [['Total nilai budget', rp(nb), `${angka(jml(r, 'Baris RAB'))} baris RAB`], ['Jenis RAB', angka(per.size)], ['Proyek', angka(new Set(r.map(x => x.Proyek)).size)],
+        ['Jenis terbesar', top ? esc(top[0]) : '—', top && nb ? `${rp(top[1])} · ${angka(Math.round(top[1] / nb * 1000) / 10)}%` : '']]; },
+    chart: { judul: 'Nilai budget per jenis RAB', grup: 'Jenis RAB', seri: ['Nilai budget'] } },
   budget: { kpi: r => { const nb = jml(r, 'Nilai budget'), sisa = jml(r, 'Sisa budget'), pakai = jml(r, 'Nilai terpakai'), pct = nb ? pakai / nb * 100 : 0;
     return [['Total nilai budget', rp(nb), `${angka(r.length)} material`], ['Actual Purchase Receipt', rp(jml(r, 'Actual Receipt'))], ['Sisa budget', rp(sisa), nb ? `${angka(Math.round((sisa / nb) * 1000) / 10)}% tersisa` : '', sisa < 0 ? 'bad' : 'ok'],
       ['Nilai terpakai', rp(pakai), `${angka(Math.round(pct * 10) / 10)}% dari nilai budget`, pct >= N(S.boot.pengaturan.criticalAt || 90) ? 'warn' : ''], ['Rata-rata terpakai', r.length ? angka(Math.round(jml(r, 'Terpakai %') / r.length * 10) / 10) + '%' : '—', 'per material'], ['Terlampaui', angka(hitungBy(r, x => x.Status === 'Exceeded')), 'material', 'bad']]; },
