@@ -666,8 +666,9 @@ async function rute() {
   pg.classList.toggle('baca-saja', !boleh(navMod(HAL), 'ubah') && !boleh(navMod(HAL), 'tambah') && aksesKu(HAL) === 'baca');
   pg.innerHTML = modeUI() === 'modern' ? SKEL_HAL : '<div class="empty">Memuat…</div>';
   try {
+    if (seg[1] === 'desain-cetak' && DOK_MODUL[HAL]) { await pgDesainDok(HAL); return; }
     if (HAL === 'procurement' && seg[1] && seg[2] === 'po') { location.hash = `#/po/${seg[1]}`; return; }
-    if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (HAL === 'cashflow') await pgCashflow(); else if (HAL === 'penerimaan') await pgPenerimaan(); else if (HAL === 'audit') await pgAudit(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings' && seg[1] === 'dokumen') await pgDesainDok(); else if (HAL === 'settings') await pgSetelan();
+    if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (HAL === 'cashflow') await pgCashflow(); else if (HAL === 'penerimaan') await pgPenerimaan(); else if (HAL === 'audit') await pgAudit(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings' && seg[1] === 'dokumen') await pgDesainDok(null); else if (HAL === 'settings') await pgSetelan();
   } catch (e) { pg.innerHTML = `<div class="hint bad">${esc(e.message)}</div>`; }
 }
 
@@ -807,6 +808,7 @@ function statistik(m, rows) {
   }
   return [];
 }
+const tDesainCetak = m => DOK_MODUL[m] && boleh({ po: 'po' }[m] || m, 'cetak') ? `<a class="btn" href="#/${m}/desain-cetak" title="Ubah tampilan dokumen cetak modul ini">${ik('cetak')}Desain cetak</a>` : '';
 const TOMBOL_EKSTRA = {
   project: () => `<div class="vw-seg" role="group" aria-label="Tampilan daftar proyek"><button type="button" data-aksi="pjTampil" data-v="tabel" aria-pressed="${PJV.v !== 'pohon'}">${ik('reports')}Tabel</button><button type="button" data-aksi="pjTampil" data-v="pohon" aria-pressed="${PJV.v === 'pohon'}">${ik('project')}Hirarki</button></div>${boleh('project', 'tambah') ? `<button class="btn" type="button" data-aksi="imporProyek" title="Tambah banyak proyek sekaligus dari file Excel / CSV">${ik('unduh')}Impor proyek</button>` : ''}${boleh('project', 'tambah') && S.boot?.zahir ? `<button class="btn" type="button" data-aksi="tarikProyek" title="Ambil proyek yang dibuat/diubah di Zahir. Berjalan otomatis tiap 5 menit selama CMS terbuka dan Anda masuk Zahir.">${ik('zahir')}Tarik dari Zahir</button>` : ''}`,
   rab: () => boleh('rab', 'tambah') ? `<button class="btn" type="button" data-aksi="imporRabDok">${ik('unduh')}Impor RAB</button>` : '',
@@ -846,7 +848,7 @@ async function pgModul(m) {
   const modAct = m === 'subkon' && TAB.tab === 'opname' ? 'subkon' : m;
   const tTambah = m === 'po' ? boleh('po', 'tambah') : boleh(modAct, 'tambah');
   const tCetak = boleh(modAct, 'cetak');
-  const eks = typeof TOMBOL_EKSTRA[m] === 'function' ? TOMBOL_EKSTRA[m]() : (TOMBOL_EKSTRA[m] || '');
+  const eks = (typeof TOMBOL_EKSTRA[m] === 'function' ? TOMBOL_EKSTRA[m]() : (TOMBOL_EKSTRA[m] || '')) + tDesainCetak(m);
   const stats = srv ? statistikSrv(m, r0.stat) : statistik(m, rows);
   const statHtml = stats.map(([label, nilai, sub, warna], idx) => `<div class="m-stat k-${warna}${idx === 0 ? ' act' : ''}"><span class="m-stat-l">${esc(label)}</span><div class="m-stat-v"><b title="${esc(nilai)}">${esc(nilai)}</b>${idx > 0 ? '<i class="dot-st" aria-hidden="true"></i>' : ''}</div><small>${esc(sub)}</small></div>`).join('');
   const kurvaTab = (m === 'progress' || m === 'jadwal') && TAB.tab === 'kurva';
@@ -946,6 +948,9 @@ $('#page').addEventListener('click', e => {
 $('#page').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('[data-tabel] tbody tr.dp-r')) { e.preventDefault(); pilihBaris(e.target); }
   if (e.key === 'Escape' && TAB.dpPilih && !$('#dpane')?.hidden) { TAB.dpPilih = ''; for (const x of document.querySelectorAll('#page tr.dp-sel')) x.classList.remove('dp-sel'); segarPanel(); } });
 // tombol cetak dokumen resmi per baris (template di Pengaturan → Desain dokumen cetak)
+// jenis dokumen cetak per modul (editor desain dibuka dari modulnya: #/po/desain-cetak)
+const DOK_MODUL = { rab: ['rab'], procurement: ['pr'], po: ['po'], subkon: ['spk', 'opname'], bast: ['bast'], termin: ['invoice', 'kuitansi'], kasbon: ['kasbon'] };
+const modulDok = j => Object.keys(DOK_MODUL).find(m => DOK_MODUL[m].includes(j));
 const CETAK_MODUL = { procurement: [['pr', 'Cetak PR']], po: [['po', 'Cetak PO']], subkon: [['spk', 'Cetak SPK']], opname: [['opname', 'Cetak berita acara opname']], bast: [['bast', 'Cetak BAST']], termin: [['invoice', 'Cetak invoice'], ['kuitansi', 'Cetak kuitansi']], kasbon: [['kasbon', 'Cetak bukti kasbon']] };
 const tCetakDok = (j, id, judul, teks) => `<button class="btn small${teks ? '' : ' ikon'}" type="button" data-r="cetakDok" data-j="${j}" data-id="${esc(id)}" title="${esc(judul)}" aria-label="${esc(judul)}">${ik('cetak')}${teks ? esc(teks) : ''}</button>`;
 function aksiBaris(m, r) {
@@ -3383,18 +3388,34 @@ function bukaCetakDok(judul, isi, otomatis = true) {
 @media print{.bar{display:none}}</style></head><body><div class="bar"><button type="button" id="btnCetak">Cetak / simpan PDF</button></div><div class="dok">${isi}</div></body></html>`);
   w.document.close(); w.document.getElementById('btnCetak').addEventListener('click', () => w.print()); w.focus(); if (otomatis) setTimeout(() => w.print(), 400);
 }
+// tombol cetak di baris → pratinjau dokumen dulu (pilih template), lalu Print / Export PDF / Edit desain
 async function cetakDok(jenis, id) {
-  try { const [t, data] = await Promise.all([muatDokT(true), api(`/api/dok/data/${jenis}/${encodeURIComponent(id)}`)]);
-    bukaCetakDok(`${DOK.JENIS[jenis].nama} ${data.number || ''}`, DOK.render(templateDok(jenis, t), data)); }
-  catch (x) { toast(x.message, 'galat'); }
+  let t, data; try { [t, data] = await Promise.all([muatDokT(true), api(`/api/dok/data/${jenis}/${encodeURIComponent(id)}`)]); } catch (x) { return toast(x.message, 'galat'); }
+  const list = t.daftar?.[jenis] || [], dipakai = t.pilih?.[jenis] || 'bawaan'; let pilih = list.some(x => x.id === dipakai) ? dipakai : 'bawaan';
+  const judul = `${DOK.JENIS[jenis].nama} ${data.number || ''}`.trim(), htmlT = () => pilih === 'bawaan' ? DOK.BAWAAN[jenis] : list.find(x => x.id === pilih).html;
+  const bisaDesain = boleh('settings', 'ubah'), mod = modulDok(jenis);
+  bukaDlg(judul, `<div class="dk-bar">${list.length ? `<label class="f"><span>Template</span><select id="dkTpl" data-dd="1"><option value="bawaan">Bawaan</option>${list.map(x => `<option value="${esc(x.id)}"${x.id === pilih ? ' selected' : ''}>${esc(x.nama)}${x.id === dipakai ? ' · dipakai' : ''}</option>`).join('')}</select></label>` : '<span class="muted small">Template bawaan</span>'}
+      <span class="sp"></span>${bisaDesain && mod ? `<a class="btn" href="#/${mod}/desain-cetak?j=${jenis}" id="dkEdit">Edit desain</a>` : ''}<button class="btn" type="button" id="dkPdf">${ik('unduh')}Export PDF</button><button class="btn primary" type="button" id="dkPrint">${ik('cetak')}Print</button></div>
+    <div class="dk-kertas"><div class="dd-doc" id="dkDoc"></div></div>`, '<button class="btn ghost" type="button" data-close>Tutup</button>', true);
+  $('#dlg').classList.add('dlg-dok'); $('#dlg').addEventListener('close', () => $('#dlg').classList.remove('dlg-dok'), { once: true });
+  const gambar = () => { $('#dkDoc').innerHTML = DOK.render(htmlT(), data); }; gambar();
+  if ($('#dkTpl')) $('#dkTpl').onchange = e => { pilih = e.target.value; gambar(); };
+  $('#dkPrint').onclick = () => bukaCetakDok(judul, DOK.render(htmlT(), data), true);
+  $('#dkPdf').onclick = () => { bukaCetakDok(judul.replace(/[\\/:*?"<>|]+/g, '-'), DOK.render(htmlT(), data), true); toast('Di jendela cetak, pilih printer "Simpan sebagai PDF" / "Microsoft Print to PDF".', 'info'); };
+  if ($('#dkEdit')) $('#dkEdit').onclick = () => tutupDlg();
 }
 
 /* ---------- Pengaturan → Desain dokumen cetak (editor template seperti desain cetak Zahir) ---------- */
 const DDK = { jenis: 'po', id: 'bawaan', mode: 'desain', range: null };
 const uangKey = k => /(^|_)(total|subtotal|value|amount|price|tax|gross|dpp|ppn|retention|paid|settled|return|deduction|goods|services)$/.test(k) && !/_pct$|tax_code/.test(k);
 const tglKey = k => /(^|_)(date|start|end|tanggal)$|maintenance_(start|end)/.test(k);
-async function pgDesainDok() {
-  const t = await muatDokT(true), bisa = boleh('settings', 'ubah'); if (!DOK.JENIS[DDK.jenis]) DDK.jenis = 'po';
+async function pgDesainDok(modul) {
+  // dibuka dari modul (#/po/desain-cetak) → hanya jenis dokumen modul itu; dari Pengaturan → semua jenis
+  if (modul !== undefined) { DDK.modul = modul || null; const j = new URLSearchParams(location.hash.split('?')[1] || '').get('j'); const boleh = modul ? DOK_MODUL[modul] : Object.keys(DOK.JENIS);
+    if (j && boleh.includes(j) && j !== DDK.jenis) { DDK.jenis = j; DDK.id = null; DDK.buffer = null; } else if (!boleh.includes(DDK.jenis)) { DDK.jenis = boleh[0]; DDK.id = null; DDK.buffer = null; } }
+  const daftarJ = DDK.modul ? DOK_MODUL[DDK.modul] : Object.keys(DOK.JENIS);
+  const t = await muatDokT(true), bisa = boleh('settings', 'ubah'); if (!DOK.JENIS[DDK.jenis]) DDK.jenis = daftarJ[0];
+  if (DDK.id == null) DDK.id = t.pilih[DDK.jenis] || 'bawaan';
   const list = t.daftar[DDK.jenis] || []; if (DDK.id !== 'bawaan' && !list.some(x => x.id === DDK.id)) DDK.id = t.pilih[DDK.jenis] || 'bawaan';
   const cur = DDK.id === 'bawaan' ? null : list.find(x => x.id === DDK.id), dipakai = t.pilih[DDK.jenis] || 'bawaan';
   const html = cur ? cur.html : DOK.BAWAAN[DDK.jenis];
@@ -3402,9 +3423,9 @@ async function pgDesainDok() {
   const panel = grup.map(([pre, judul, f], gi) => `<details class="dd-g"${gi < 2 ? ' open' : ''}><summary>${esc(judul)}${pre === 'items' || pre === 'checklist' ? ' <span class="muted small">(baris berulang)</span>' : ''}</summary>
     ${f.map(([k, l]) => { const p = pre ? `${pre}.${k}` : k, kk = k.split('.').pop(); return `<div class="dd-f"><button type="button" class="dd-ins" data-ph="${esc(p)}" title="Sisipkan {${esc(p)}}"><span>${esc(l)}</span><code>{${esc(p)}}</code></button>${uangKey(kk) ? `<button type="button" class="dd-chip" data-ph="${esc(p)}|rupiah">Rp</button><button type="button" class="dd-chip" data-ph="${esc(p)}|terbilang">terbilang</button>` : ''}${tglKey(kk) ? `<button type="button" class="dd-chip" data-ph="${esc(p)}|panjang">2 Januari</button>` : ''}</div>`; }).join('')}</details>`).join('');
   const k = t.kop || {};
-  $('#page').innerHTML = `<div class="phead"><div><nav class="crumb"><a href="#/settings">Pengaturan</a><span>/</span><b>Desain dokumen cetak</b></nav><h2>Desain dokumen cetak</h2><p>Ubah tampilan PO, PR, SPK, opname, BAST, invoice, kuitansi, kasbon, dan RAB. Klik isian di kanan untuk menyisipkan <code>{isian}</code> di posisi kursor.</p></div>
+  $('#page').innerHTML = `<div class="phead"><div><nav class="crumb">${DDK.modul ? `<a href="#/${DDK.modul}">${esc(JUDUL[DDK.modul] || DDK.modul)}</a>` : '<a href="#/settings">Pengaturan</a>'}<span>/</span><b>Desain cetak</b></nav><h2>Desain cetak ${DDK.modul ? esc(daftarJ.map(j => DOK.JENIS[j].nama).join(' & ')) : 'dokumen'}</h2><p>Ubah tampilan dokumen cetak. Klik isian di kanan untuk menyisipkan <code>{isian}</code> di posisi kursor. Hasilnya dipakai saat tombol cetak di ${DDK.modul ? 'daftar ' + esc(JUDUL[DDK.modul] || '') : 'setiap modul'} diklik.</p></div>
     <div class="row">${bisa ? `<button class="btn danger" type="button" id="ddReset">Setel ulang</button><button class="btn danger" type="button" id="ddHapus"${cur ? '' : ' disabled title="Template bawaan tidak bisa dihapus"'}>Hapus</button><button class="btn ok" type="button" id="ddSalin">Simpan sebagai salinan</button><button class="btn ok primary" type="button" id="ddSimpan">Simpan</button>` : '<span class="muted small">Hanya pengguna dengan hak ubah Pengaturan yang bisa menyimpan template.</span>'}</div></div>
-  <div class="dd-top panel"><label class="f"><span>Jenis dokumen</span><select id="ddJenis">${Object.entries(DOK.JENIS).map(([j, x]) => `<option value="${j}"${j === DDK.jenis ? ' selected' : ''}>${esc(x.nama)}</option>`).join('')}</select></label>
+  <div class="dd-top panel"><label class="f"><span>Jenis dokumen</span><select id="ddJenis"${daftarJ.length < 2 ? ' disabled' : ''}>${daftarJ.map(j => `<option value="${j}"${j === DDK.jenis ? ' selected' : ''}>${esc(DOK.JENIS[j].nama)}</option>`).join('')}</select></label>
     <label class="f"><span>Template</span><select id="ddTpl"><option value="bawaan"${DDK.id === 'bawaan' ? ' selected' : ''}>Bawaan${dipakai === 'bawaan' ? ' · dipakai' : ''}</option>${list.map(x => `<option value="${esc(x.id)}"${x.id === DDK.id ? ' selected' : ''}>${esc(x.nama)}${dipakai === x.id ? ' · dipakai' : ''}</option>`).join('')}</select></label>
     <label class="f"><span>Nama template</span><input id="ddNama" maxlength="80" value="${esc(cur ? cur.nama : DOK.JENIS[DDK.jenis].nama)}"${bisa ? '' : ' disabled'}></label>
     <div class="f"><span>&nbsp;</span><div class="row">${bisa && dipakai !== DDK.id ? '<button class="btn" type="button" id="ddPakai">Pakai untuk cetak</button>' : `<span class="pill ok">${dipakai === DDK.id ? 'Dipakai saat mencetak' : ''}</span>`}

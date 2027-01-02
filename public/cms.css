@@ -991,3 +991,8 @@ html.dark .lang-bar.ok{background:rgba(16,185,129,.12);border-color:rgba(16,185,
 .dd-top .f,html.ui-modern .dd-top .f{flex:0 1 260px;min-width:180px}
 .dd-top .f .dd-wrap,html.ui-modern .dd-top .f .dd-wrap{display:block;width:100%}.dd-top>div.f{flex:0 0 auto}
 .dd-top .row{flex-wrap:nowrap;align-items:center}
+/* pratinjau dokumen cetak */
+.dlg.dlg-dok,html.ui-modern .dlg.dlg-dok{width:min(1000px,calc(100vw - 24px))}
+.dk-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:12px}.dk-bar .f{margin:0;min-width:220px}.dk-bar .sp{flex:1}
+.dk-kertas{background:#e6e9ee;padding:16px;border-radius:10px;max-height:calc(100vh - 260px);overflow:auto}
+.dk-kertas .dd-doc{min-height:0}
