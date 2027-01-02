@@ -127,7 +127,7 @@ function jadikanSelect(sel) {
   upd();
 }
 // select yang diberi kaca pembesar: pilihan master (proyek, RAB, gudang, tender, PR, kelompok, satuan, …) atau yang pilihannya banyak; tidak untuk select kecil di dalam baris tabel
-const ID_CARI = /^(cP|dP|fp|fg|flP|jjProyek|kvP|tPR|tProj|rProj|tRab|gRab|rInduk|pjParent|pjTender|kgSalin|pdKel|pdSat|pdSatL|rvPilih)$/;
+const ID_CARI = /^(cP|dP|fp|fg|flP|jjProyek|kvP|tPR|tProj|rProj|tRab|gRab|pjParent|pjTender|kgSalin|pdKel|pdSat|pdSatL|rvPilih)$/;
 function perluCariSel(sel) {
   if ('nocari' in sel.dataset || sel.closest('td')) return false;
   if (ID_CARI.test(sel.id || '')) return true;
@@ -666,8 +666,9 @@ async function rute() {
   pg.classList.toggle('baca-saja', !boleh(navMod(HAL), 'ubah') && !boleh(navMod(HAL), 'tambah') && aksesKu(HAL) === 'baca');
   pg.innerHTML = modeUI() === 'modern' ? SKEL_HAL : '<div class="empty">Memuat…</div>';
   try {
+    if (seg[1] === 'desain-cetak' && DOK_MODUL[HAL]) { await pgDesainDok(HAL); return; }
     if (HAL === 'procurement' && seg[1] && seg[2] === 'po') { location.hash = `#/po/${seg[1]}`; return; }
-    if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (HAL === 'cashflow') await pgCashflow(); else if (HAL === 'penerimaan') await pgPenerimaan(); else if (HAL === 'audit') await pgAudit(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings') await pgSetelan();
+    if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (HAL === 'cashflow') await pgCashflow(); else if (HAL === 'penerimaan') await pgPenerimaan(); else if (HAL === 'audit') await pgAudit(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings' && seg[1] === 'dokumen') await pgDesainDok(null); else if (HAL === 'settings') await pgSetelan();
   } catch (e) { pg.innerHTML = `<div class="hint bad">${esc(e.message)}</div>`; }
 }
 
@@ -716,7 +717,7 @@ function sel(m, k, r) {
   if (k === 'projectCode' && v && m === 'project' && r._lv != null) { const n = (S.rows.project || []).filter(x => x.parentCode === r.projectCode).length;
     return `<span class="pj-tree" style="--lv:${r._lv}">${r._lv ? '<i class="pj-sik" aria-hidden="true"></i>' : ''}${r.isParent && n ? `<button type="button" class="pj-lipat" data-aksi="pjLipat" data-k="${esc(v)}" aria-expanded="${!PJV.tutup.has(v)}" title="${PJV.tutup.has(v) ? 'Tampilkan' : 'Sembunyikan'} ${n} sub-proyek"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>` : ''}<b>${esc(v)}</b></span>`; }
   if (k === 'projectCode' && v) return m === 'project' ? esc(v) : `<span class="nw">${esc(v)}</span><span class="sub">${esc(namaProyek(v))}</span>`;
-  if (m === 'rab' && TAB.tab === 'data' && k === 'rabNo') return `<b>${esc(v)}</b>` + (r.parentRab ? `<span class="sub">↳ sub dari ${esc(r.parentRab)}</span>` : N(r.subCount) ? `<span class="sub">induk · ${N(r.subCount)} sub-RAB</span>` : '');
+  if (m === 'rab' && TAB.tab === 'data' && k === 'rabNo') return `<b>${esc(v)}</b>`;
   if (m === 'project' && k === 'parentCode') { const n = (S.rows.project || []).filter(x => x.parentCode === r.projectCode).length;
     return r.isParent ? `<span class="pill info">Induk</span><span class="sub">${n} sub-proyek</span>` : v ? `<span class="pj-anak">↳ ${esc(v)}</span><span class="sub">${esc(namaProyek(v))}</span>` : '<span class="muted">—</span>'; }
   if (k === 'zahir') return v === 'Terkirim' ? `<span class="pill ok" title="Zahir ID ${esc(r.zahirId)}">Terkirim</span>` : v === 'Gagal' ? `<span class="pill bad" title="${esc(r.zahirError)}">Gagal</span>` : '<span class="pill">Belum</span>';
@@ -762,11 +763,23 @@ async function pgDasbor() {
   </div>
   <div class="grid2 even">
     <div class="panel"><div class="panel-h"><h3>Proyek</h3><a href="#/project">Lihat semua</a></div><div class="plist">${d.proyek.length ? d.proyek.slice(0, 6).map(p => `<div class="pi"><div class="t"><a class="pi-link" href="#/cost" data-dash-proj="${esc(p.projectCode)}"><b>${esc(p.projectName)}</b></a>${pill(p.status)}</div><small>${esc(p.projectCode)} · ${esc(p.customer)} · biaya ${rpPendek(p.actualCost)} dari budget ${rpPendek(p.budget)}</small><div class="bar sm"><i class="${p.progress >= 100 ? 'g' : ''}" style="width:${Math.min(100, p.progress)}%"></i></div></div>`).join('') : '<div class="empty">Belum ada proyek. <a href="#/project">Tambah proyek</a> atau ambil dari Zahir.</div>'}</div></div>
+    <div class="panel"><div class="panel-h"><h3>Budget per jenis RAB</h3><a href="#/reports/kelompok">Lihat laporan</a></div>${panelJenisRab(d.jenisRab || [])}</div>
+  </div>
+  <div>
     <div class="panel"><div class="panel-h"><h3>Material budget per item</h3><a href="#/rab">Kelola material</a></div>${d.material.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Material</th><th class="num">Budget</th><th class="num">Terpakai</th><th class="num">Sisa</th><th>Status</th></tr></thead><tbody>${d.material.map(r => `<tr><td>${esc(r.material)}<span class="sub">${esc(r.projectCode)}</span></td><td class="num">${angka(r.budgetQty)} ${esc(r.unit)}</td><td class="num">${Math.round(r.utilized)}%</td><td class="num${r.availableQty < 0 ? ' neg' : ''}">${angka(r.availableQty)}</td><td>${pill(r.status)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada budget material.</div>'}</div>
   </div>`;
   if (bud) gambarBudget($('#dBud'), bud, 'dasbor', 0);
   $('#dP').onchange = e => { TAB.filterP = e.target.value; pgDasbor(); };
   $('#page').onclick = e => { const a = e.target.closest('[data-dash-proj]'); if (a) TAB = { ...TAB, m: 'cost', filterP: a.dataset.dashProj }; };
+}
+
+// panel dasbor: nilai budget RAB per jenis (kelompok baris RAB) untuk proyek yang difilter — angka sama dengan laporan Budget per Jenis RAB
+function panelJenisRab(rows) {
+  if (!rows.length) return '<div class="empty">Belum ada RAB. <a href="#/rab">Buat RAB</a> untuk melihat nilai budget per jenis.</div>';
+  const per = new Map(); for (const x of rows) { const o = per.get(x['Jenis RAB']) || { v: 0, n: 0 }; o.v += N(x['Nilai budget']); o.n += N(x['Baris RAB']); per.set(x['Jenis RAB'], o); }
+  const tot = [...per.values()].reduce((s, o) => s + o.v, 0), top = [...per].sort((a, b) => b[1].v - a[1].v)[0];
+  return `<div class="bud-k" style="margin-bottom:12px"><div><span>Total nilai budget RAB</span><b>${rp(tot)}</b></div><div><span>Jenis RAB</span><b>${angka(per.size)}</b></div><div><span>Terbesar</span><b title="${esc(top[0])}">${esc(top[0])}</b><small class="muted" style="display:block">${tot ? angka(Math.round(top[1].v / tot * 1000) / 10) + '%' : ''}</small></div></div>
+    ${grafikBatang(rows, { grup: 'Jenis RAB', seri: ['Nilai budget'] })}`;
 }
 
 /* ---------- halaman modul ---------- */
@@ -795,6 +808,7 @@ function statistik(m, rows) {
   }
   return [];
 }
+const tDesainCetak = m => DOK_MODUL[m] && boleh({ po: 'po' }[m] || m, 'cetak') ? `<a class="btn" href="#/${m}/desain-cetak" title="Ubah tampilan dokumen cetak modul ini">${ik('cetak')}Desain cetak</a>` : '';
 const TOMBOL_EKSTRA = {
   project: () => `<div class="vw-seg" role="group" aria-label="Tampilan daftar proyek"><button type="button" data-aksi="pjTampil" data-v="tabel" aria-pressed="${PJV.v !== 'pohon'}">${ik('reports')}Tabel</button><button type="button" data-aksi="pjTampil" data-v="pohon" aria-pressed="${PJV.v === 'pohon'}">${ik('project')}Hirarki</button></div>${boleh('project', 'tambah') ? `<button class="btn" type="button" data-aksi="imporProyek" title="Tambah banyak proyek sekaligus dari file Excel / CSV">${ik('unduh')}Impor proyek</button>` : ''}${boleh('project', 'tambah') && S.boot?.zahir ? `<button class="btn" type="button" data-aksi="tarikProyek" title="Ambil proyek yang dibuat/diubah di Zahir. Berjalan otomatis tiap 5 menit selama CMS terbuka dan Anda masuk Zahir.">${ik('zahir')}Tarik dari Zahir</button>` : ''}`,
   rab: () => boleh('rab', 'tambah') ? `<button class="btn" type="button" data-aksi="imporRabDok">${ik('unduh')}Impor RAB</button>` : '',
@@ -834,7 +848,7 @@ async function pgModul(m) {
   const modAct = m === 'subkon' && TAB.tab === 'opname' ? 'subkon' : m;
   const tTambah = m === 'po' ? boleh('po', 'tambah') : boleh(modAct, 'tambah');
   const tCetak = boleh(modAct, 'cetak');
-  const eks = typeof TOMBOL_EKSTRA[m] === 'function' ? TOMBOL_EKSTRA[m]() : (TOMBOL_EKSTRA[m] || '');
+  const eks = (typeof TOMBOL_EKSTRA[m] === 'function' ? TOMBOL_EKSTRA[m]() : (TOMBOL_EKSTRA[m] || '')) + tDesainCetak(m);
   const stats = srv ? statistikSrv(m, r0.stat) : statistik(m, rows);
   const statHtml = stats.map(([label, nilai, sub, warna], idx) => `<div class="m-stat k-${warna}${idx === 0 ? ' act' : ''}"><span class="m-stat-l">${esc(label)}</span><div class="m-stat-v"><b title="${esc(nilai)}">${esc(nilai)}</b>${idx > 0 ? '<i class="dot-st" aria-hidden="true"></i>' : ''}</div><small>${esc(sub)}</small></div>`).join('');
   const kurvaTab = (m === 'progress' || m === 'jadwal') && TAB.tab === 'kurva';
@@ -933,8 +947,17 @@ $('#page').addEventListener('click', e => {
 });
 $('#page').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('[data-tabel] tbody tr.dp-r')) { e.preventDefault(); pilihBaris(e.target); }
   if (e.key === 'Escape' && TAB.dpPilih && !$('#dpane')?.hidden) { TAB.dpPilih = ''; for (const x of document.querySelectorAll('#page tr.dp-sel')) x.classList.remove('dp-sel'); segarPanel(); } });
+// tombol cetak dokumen resmi per baris (template di Pengaturan → Desain dokumen cetak)
+// jenis dokumen cetak per modul (editor desain dibuka dari modulnya: #/po/desain-cetak)
+const DOK_MODUL = { rab: ['rab'], procurement: ['pr'], po: ['po'], subkon: ['spk', 'opname'], bast: ['bast'], termin: ['invoice', 'kuitansi'], kasbon: ['kasbon'] };
+const modulDok = j => Object.keys(DOK_MODUL).find(m => DOK_MODUL[m].includes(j));
+const CETAK_MODUL = { procurement: [['pr', 'Cetak PR']], po: [['po', 'Cetak PO']], subkon: [['spk', 'Cetak SPK']], opname: [['opname', 'Cetak berita acara opname']], bast: [['bast', 'Cetak BAST']], termin: [['invoice', 'Cetak invoice'], ['kuitansi', 'Cetak kuitansi']], kasbon: [['kasbon', 'Cetak bukti kasbon']] };
+const tCetakDok = (j, id, judul, teks) => `<button class="btn small${teks ? '' : ' ikon'}" type="button" data-r="cetakDok" data-j="${j}" data-id="${esc(id)}" title="${esc(judul)}" aria-label="${esc(judul)}">${ik('cetak')}${teks ? esc(teks) : ''}</button>`;
 function aksiBaris(m, r) {
   const b = [];
+  const modCetak = m === 'procurement' && r.poNumber ? 'procurement' : m, izinCetak = { po: 'po', opname: 'subkon' }[m] || m;
+  if (m === 'rab' && TAB.tab === 'data' && boleh('rab', 'cetak')) b.push(tCetakDok('rab', r.kode, 'Cetak RAB'));
+  else if (CETAK_MODUL[modCetak] && boleh(izinCetak, 'cetak')) for (const [j, judul] of CETAK_MODUL[modCetak]) b.push(tCetakDok(j, r.id, judul, m === 'termin' ? (j === 'invoice' ? 'Invoice' : 'Kuitansi') : ''));
   if (m === 'rab' && TAB.tab === 'data') {
     b.push(`<button class="btn small" type="button" data-r="bukaRab" data-k="${esc(r.kode)}">${boleh('rab', 'ubah') ? 'Edit' : 'Buka'}</button>`);
     if (boleh('rab', 'hapus')) b.push(`<button class="btn small danger ikon" type="button" data-r="hapusRab" data-k="${esc(r.kode)}" title="Hapus ${esc(r.kode)}" aria-label="Hapus ${esc(r.kode)}">${TONG}</button>`);
@@ -1105,6 +1128,7 @@ $('#page').addEventListener('click', async e => {
     if (a === 'gantiPw') return gantiPassword(t);
     if (!r) return;
     if (r === 'lampiran') return dlgLampiran(t.dataset.lm, t.dataset.lr);
+    if (r === 'cetakDok') { busy(t, true, '…'); try { await cetakDok(t.dataset.j, t.dataset.id); } finally { busy(t, false); } return; }
     const m = modE(), row = (S.rows[m] || []).find(x => x.id === t.dataset.id);
     if (r === 'opname') return formModul('opname', null, { spkNo: row.spkNo });
     if (r === 'cairkanKasbon') { if (!(await ask(`Tandai kasbon ${row.kode} (${rp(row.amount)}) sudah dicairkan?`, 'Cairkan'))) return; busy(t, true, '…'); const x = await api(`/api/kasbon/${row.id}/cairkan`, { body: {} }); toast(x.pesan, 'sukses'); return segarkan(); }
@@ -1323,14 +1347,14 @@ async function dlgImpor(jenis) {
 }
 function dlgBiaya() {
   const d = new Date(), awal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-  bukaDlg('Tarik biaya aktual dari Zahir', `<p style="margin-top:0">Faktur pembelian Zahir yang memakai <b>proyek</b> dijumlahkan per faktur × proyek lalu dicatat sebagai biaya <b>Actual</b>. Menarik ulang periode yang sama memperbarui baris yang ada, tidak menggandakan.</p>
+  bukaDlg('Tarik biaya aktual dari Zahir', `<p style="margin-top:0"><b>Faktur pembelian</b> dan <b>kas keluar</b> Zahir yang memakai <b>proyek</b> dijumlahkan per bukti × proyek lalu dicatat sebagai biaya <b>Actual</b>. Kas keluar dihitung pada akun biaya (awalan ${esc(String(S.boot.pengaturan.akunBiaya || '5,6,7,9').replace(/^5,6$/, '5,6,7,9'))}). Menarik ulang periode yang sama memperbarui baris yang ada, tidak menggandakan.</p>
     <div class="fgrid"><label class="f"><span>Dari</span><input type="date" id="bDari" value="${awal}"></label><label class="f"><span>Sampai</span><input type="date" id="bSmp" value="${hariIni()}"></label></div>
-    <p class="hint">Proyek dicocokkan lewat proyek Zahir yang diambil ke CMS (ID), lalu kode, lalu nama proyek.</p><div id="bHasil"></div><p class="err" id="bErr"></p>`,
+    <p class="hint">Proyek dicocokkan lewat proyek Zahir yang diambil ke CMS (ID), lalu kode, lalu nama proyek. Transaksi tanpa proyek (proyek <b>N/A</b>) tidak dibawa.</p><div id="bHasil"></div><p class="err" id="bErr"></p>`,
   `<button class="btn ghost" type="button" data-close>Tutup</button><button class="btn primary" type="button" id="bOk">Tarik biaya</button>`);
   $('#bOk').onclick = async () => {
     const b = $('#bOk'); busy(b, true, 'Mengambil dari Zahir…'); $('#bErr').textContent = '';
     try { const r = await denganZahir(() => api('/api/zahir/biaya', { body: { dari: $('#bDari').value, sampai: $('#bSmp').value } }));
-      $('#bHasil').innerHTML = `<div class="stats"><div class="stat ok"><b>${r.baru}</b><span>biaya baru</span></div><div class="stat"><b>${r.ubah}</b><span>diperbarui</span></div><div class="stat"><b>${r.faktur}</b><span>faktur dibaca</span></div><div class="stat ${r.tanpaProyek ? 'warn' : ''}"><b>${r.tanpaProyek}</b><span>baris tanpa proyek CMS</span></div></div>`;
+      $('#bHasil').innerHTML = `<div class="stats"><div class="stat ok"><b>${r.baru}</b><span>biaya baru</span></div><div class="stat"><b>${r.ubah}</b><span>diperbarui</span></div><div class="stat"><b>${r.faktur}</b><span>faktur dibaca</span></div><div class="stat"><b>${r.kasKeluar ?? 0}</b><span>kas keluar berproyek</span></div><div class="stat ${r.tanpaProyek ? 'warn' : ''}"><b>${r.tanpaProyek}</b><span>baris tanpa proyek / N/A (dilewati)</span></div></div>${/tidak tersedia/.test(r.kasKeluarEp || '') ? '<p class="hint bad">Endpoint kas keluar Zahir (/api/v2/cash_outs) tidak tersedia di server Zahir ini; hanya faktur pembelian yang ditarik.</p>' : ''}`;
       S.rows.cost = null; await pgModul('cost');
     } catch (x) { $('#bErr').textContent = x.message; } finally { busy(b, false); }
   };
@@ -1432,7 +1456,7 @@ const rpRingkas = v => { const n = N(v), a = Math.abs(n), f = (x, s) => 'Rp ' + 
 // kategori laporan (seperti menu Laporan di Zahir: kartu kategori → daftar laporan → filter → laporan)
 const LAP_GRUP = [
   { k: 'proyek', nama: 'Laporan Proyek & Tender', ket: 'Pipeline tender, progress pekerjaan, dan laporan harian lapangan.', ik: 'project', w: '#2F6FAE', bg: '#E6EFF8', daftar: [['Tender', ['tender']], ['Pelaksanaan', ['progress', 'site']]] },
-  { k: 'anggaran', nama: 'Laporan Anggaran', ket: 'RAB proyek dan kontrol material budget terhadap pemakaian.', ik: 'rab', w: '#1E8C82', bg: '#E1F2F0', daftar: [['RAB', ['rab']], ['Budget control', ['budget']]] },
+  { k: 'anggaran', nama: 'Laporan Anggaran', ket: 'RAB proyek dan kontrol material budget terhadap pemakaian.', ik: 'rab', w: '#1E8C82', bg: '#E1F2F0', daftar: [['RAB', ['rab', 'kelompok']], ['Budget control', ['budget']]] },
   { k: 'pengadaan', nama: 'Laporan Pengadaan & Stok', ket: 'Purchase request, pesanan pembelian, purchase receipt, dan saldo material.', ik: 'procurement', w: '#C26A1E', bg: '#FBEBDD', daftar: [['Pembelian', ['procurement', 'receipt']], ['Persediaan', ['jejak', 'inventory']]] },
   { k: 'keuangan', nama: 'Laporan Keuangan Proyek', ket: 'Biaya actual, purchase receipt, komitmen, accrual, dan profitabilitas proyek.', ik: 'cost', w: '#8A4FA0', bg: '#F1E6F5', daftar: [['Biaya & Receipt', ['cost', 'receipt']], ['Profitabilitas', ['profit']]] },
 ];
@@ -1450,6 +1474,11 @@ const LAP_CFG = {
     chart: { judul: 'Anggaran pendapatan per status', grup: 'Status', seri: ['Anggaran pendapatan'] } },
   rab: { kpi: r => [['Baris RAB', angka(r.length)], ['Total nilai budget', rp(jml(r, 'Nilai budget'))], ['Barang', angka(hitungBy(r, x => x.Jenis !== 'Jasa'))], ['Jasa', angka(hitungBy(r, x => x.Jenis === 'Jasa'))]],
     chart: { judul: 'Nilai RAB per proyek', grup: 'Proyek', seri: ['Nilai budget'] } },
+  kelompok: { kpi: r => { const nb = jml(r, 'Nilai budget'), per = new Map(); for (const x of r) per.set(x['Jenis RAB'], (per.get(x['Jenis RAB']) || 0) + N(x['Nilai budget']));
+      const top = [...per].sort((a, b) => b[1] - a[1])[0];
+      return [['Total nilai budget', rp(nb), `${angka(jml(r, 'Baris RAB'))} baris RAB`], ['Jenis RAB', angka(per.size)], ['Proyek', angka(new Set(r.map(x => x.Proyek)).size)],
+        ['Jenis terbesar', top ? esc(top[0]) : '—', top && nb ? `${rp(top[1])} · ${angka(Math.round(top[1] / nb * 1000) / 10)}%` : '']]; },
+    chart: { judul: 'Nilai budget per jenis RAB', grup: 'Jenis RAB', seri: ['Nilai budget'] } },
   budget: { kpi: r => { const nb = jml(r, 'Nilai budget'), sisa = jml(r, 'Sisa budget'), pakai = jml(r, 'Nilai terpakai'), pct = nb ? pakai / nb * 100 : 0;
     return [['Total nilai budget', rp(nb), `${angka(r.length)} material`], ['Actual Purchase Receipt', rp(jml(r, 'Actual Receipt'))], ['Sisa budget', rp(sisa), nb ? `${angka(Math.round((sisa / nb) * 1000) / 10)}% tersisa` : '', sisa < 0 ? 'bad' : 'ok'],
       ['Nilai terpakai', rp(pakai), `${angka(Math.round(pct * 10) / 10)}% dari nilai budget`, pct >= N(S.boot.pengaturan.criticalAt || 90) ? 'warn' : ''], ['Rata-rata terpakai', r.length ? angka(Math.round(jml(r, 'Terpakai %') / r.length * 10) / 10) + '%' : '—', 'per material'], ['Terlampaui', angka(hitungBy(r, x => x.Status === 'Exceeded')), 'material', 'bad']]; },
@@ -2281,15 +2310,8 @@ async function pgRab(kode) {
         <label><span>Tanggal</span><input id="rTgl" type="date" value="${esc(doc.date)}"></label></div></div>
     <div class="trx-fields">
       <label class="f"><span>Proyek <i>*</i></span><select id="rProj"${baru ? '' : ' disabled'}><option value="">— pilih proyek —</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === doc.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select></label>
-      <label class="f"><span>RAB induk</span><select id="rInduk"></select><small id="rIndukInfo">Kosongkan bila RAB utama.</small></label>
       <label class="f" style="grid-column:span 2"><span>Nama / keterangan RAB</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
     </div>
-    ${!baru && (doc.induk || (doc.subRab || []).length) ? `<div class="rab-str">
-      ${doc.induk ? `<div class="rab-str-induk"><span class="muted">Sub-RAB dari</span> <a href="#/rab/${encodeURIComponent(doc.induk.kode)}"><b>${esc(doc.induk.kode)}</b></a> <span class="muted">${esc(doc.induk.projectCode)}${doc.induk.description ? ' · ' + esc(doc.induk.description) : ''}</span></div>` : ''}
-      ${(doc.subRab || []).length ? `<div class="rab-str-sub"><div class="rab-str-h"><b>Sub-RAB</b><span class="muted">${doc.subRab.length} dokumen</span></div>
-        <ul>${doc.subRab.map(x => `<li style="--lv:${x.tingkat - 1}"><a href="#/rab/${encodeURIComponent(x.kode)}"><b>${esc(x.kode)}</b></a><span class="muted">${esc(x.projectCode)}${x.description ? ' · ' + esc(x.description) : ''}</span><b class="num">${rp(x.total)}</b></li>`).join('')}</ul>
-        <div class="rab-str-tot"><span>RAB ini <b>${rp(doc.rekap.sendiri)}</b></span><span>Sub-RAB <b>${rp(doc.rekap.sub)}</b></span><span class="tot">Total gabungan <b>${rp(doc.rekap.total)}</b></span></div></div>` : ''}
-    </div>` : ''}
     <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th>Pajak</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
       <tfoot><tr><td colspan="12"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn" title="Kolom yang dikenali: Jenis, Kode, Nama/Uraian, WBS, Qty, Satuan, Harga satuan">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt,.tsv" hidden>` : ''}</div></td></tr></tfoot></table>
       <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>${KEL.map(k => { const isi = brg.filter(o => (katBrg.get(o.v.toLowerCase()) || '').toLowerCase() === k.nama.toLowerCase());
@@ -2321,14 +2343,6 @@ async function pgRab(kode) {
     $('#rTP').textContent = rp(tp); $('#rTPT').textContent = rp(tb + tj + tp);
     RAB.nilai = tb + tj; gambarBudget($('#rBud'), RAB.bud, 'rab', RAB.nilai); };
   const muatBud = async () => { RAB.bud = await muatBudget($('#rProj').value, baru ? {} : { kecualiRab: doc.rabNo }); total(); };
-  // pilihan RAB induk: RAB proyek ini atau proyek induk di atasnya; bukan dirinya dan bukan sub-RAB-nya
-  const semuaDok = await api('/api/rabdoc').catch(() => []); const bawah = new Set((doc.subRab || []).map(x => x.kode));
-  const isiInduk = () => { const pk = $('#rProj').value, atas = []; for (let k = pk, n = 0; k && n < 20; n++) { atas.push(k); k = ((S.rows.project || []).find(x => x.projectCode === k) || {}).parentCode || ''; }
-    const ops = semuaDok.filter(d => atas.includes(d.projectCode) && d.kode !== doc.rabNo && !bawah.has(d.kode));
-    const cur = $('#rInduk').value || doc.parentRab || '';
-    $('#rInduk').innerHTML = `<option value="">— RAB utama (tanpa induk) —</option>` + ops.map(d => `<option value="${esc(d.kode)}"${d.kode === cur ? ' selected' : ''}>${esc(labelRab(d))}</option>`).join('');
-    $('#rIndukInfo').textContent = !pk ? 'Pilih proyek dulu.' : ops.length ? 'Kosongkan bila RAB utama.' : 'Tidak ada RAB lain untuk dipilih.'; };
-  isiInduk();
   const cocok = (b, f, tr) => {
     if (b.type === 'Jasa' && !kelDari(b.kelompok)) { if (f === 'accountCode') { const a = akun.find(x => x.v.toLowerCase() === String(b.accountCode).toLowerCase()); b.accountName = a?.nama || ''; b.zahirAccountId = a?.zid || ''; if (a && !b.material) b.material = a.nama; } }
     else { const o = f === 'itemCode' ? brg.find(x => x.kode && x.kode.toLowerCase() === String(b.itemCode).toLowerCase()) : f === 'material' ? brg.find(x => x.v.toLowerCase() === String(b.material).toLowerCase()) : null;
@@ -2349,7 +2363,7 @@ async function pgRab(kode) {
   const pg = $('#page');
   pg.oninput = e => { const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = RAB.baris[+tr.dataset.i], f = e.target.dataset.f; if (!f || f === 'type') return; if (f === 'taxCode') pasangPajak(b, e.target.value); else b[f] = e.target.value; if (['itemCode', 'accountCode', 'material'].includes(f)) cocok(b, f, tr); tr.querySelector('.jml').innerHTML = jmlHtml(N(b.budgetQty) * N(b.unitPrice), b); total(); };
   pg.onchange = async e => {
-    if (e.target.id === 'rProj') { isiInduk(); return muatBud(); }
+    if (e.target.id === 'rProj') { return muatBud(); }
     if (e.target.id === 'rImpFile') {
       const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
       const btn = $('#rImpBtn'); busy(btn, true, 'Mengimpor…'); $('#rErr').textContent = '';
@@ -2380,7 +2394,7 @@ async function pgRab(kode) {
     if (e.target.closest('#rRev')) return dlgRevisi(doc.rabNo, RAB.baris);
     if (e.target.closest('#rSimpan')) {
       const btn = $('#rSimpan'); $('#rErr').textContent = '';
-      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, parentRab: $('#rInduk').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', kelompok: b.kelompok || '', taxCode: b.taxCode || '', taxRate: N(b.taxRate), zahirTaxId: b.zahirTaxId || '', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
+      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', kelompok: b.kelompok || '', taxCode: b.taxCode || '', taxRate: N(b.taxRate), zahirTaxId: b.zahirTaxId || '', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
       if (!body.projectCode) return void ($('#rErr').textContent = 'Pilih proyek.'); if (!body.items.length) return void ($('#rErr').textContent = 'Isi minimal satu baris.');
       if (!baru) { body.alasan = await mintaAlasan('Alasan revisi RAB', 'Bila baris berubah, isi RAB sebelumnya disimpan di Riwayat revisi beserta alasan ini.'); if (!body.alasan) return; }
       busy(btn, true, 'Menyimpan…');
@@ -2520,7 +2534,7 @@ async function pgSetelan() {
   const s = await api('/api/pengaturan'); const gud = await sumber('@gudang'); let akses = null; try { akses = await api('/api/auth/akses'); } catch {}
   const lic = S.boot.lisensi || {}, bisaLic = S.boot.pengguna.pemilik || S.boot.pengguna.peran === 'admin';
   const licHtml = panelLangganan(lic, bisaLic);
-  $('#page').innerHTML = `<div class="phead"><div><h2>Pengaturan</h2><p>Profil perusahaan, kebijakan kontrol anggaran, dan bawaan PO untuk data <b>${esc(S.boot.ruang.nama)}</b>.</p></div><div class="row">${boleh('settings', 'ubah') ? '<button class="btn primary" type="button" data-aksi="simpanSet">Simpan pengaturan</button>' : ''}</div></div>
+  $('#page').innerHTML = `<div class="phead"><div><h2>Pengaturan</h2><p>Profil perusahaan, kebijakan kontrol anggaran, dan bawaan PO untuk data <b>${esc(S.boot.ruang.nama)}</b>.</p></div><div class="row"><a class="btn" href="#/settings/dokumen">${ik('cetak')}Desain dokumen cetak</a>${boleh('settings', 'ubah') ? '<button class="btn primary" type="button" data-aksi="simpanSet">Simpan pengaturan</button>' : ''}</div></div>
   ${licHtml}
   <div class="grid2 even">
     <div class="panel"><h3 style="margin-bottom:12px">Profil perusahaan</h3><div class="fgrid">
@@ -2532,7 +2546,7 @@ async function pgSetelan() {
       <label class="f"><span>Ambang peringatan (%)</span><input id="sWarn" type="number" min="1" max="200" value="${N(s.warningAt)}"></label>
       <label class="f"><span>Ambang kritis (%)</span><input id="sCrit" type="number" min="1" max="200" value="${N(s.criticalAt)}"></label>
       <label class="f full"><span>Akun pendapatan termin (kode akun Zahir)</span><input id="sAkunP" value="${esc(s.akunPendapatan || '')}" placeholder="mis. 410000" autocomplete="off"><small>Dipakai saat termin dikirim ke Zahir sebagai faktur penjualan.</small></label>
-      <label class="f full"><span>Akun biaya proyek (awalan kode akun Zahir)</span><input id="sAkun" value="${esc(s.akunBiaya || '5,6')}" placeholder="5,6" autocomplete="off"><small>Baris buku besar proyek dengan akun berawalan ini (pisahkan dengan koma) dihitung sebagai Actual di Project Costing. Akun jasa di RAB selalu ikut.</small></label></div>
+      <label class="f full"><span>Akun biaya proyek (awalan kode akun Zahir)</span><input id="sAkun" value="${esc(!s.akunBiaya || s.akunBiaya === '5,6' ? '5,6,7,9' : s.akunBiaya)}" placeholder="5,6,7,9" autocomplete="off"><small>Baris buku besar proyek dengan akun berawalan ini (pisahkan dengan koma) dihitung sebagai Actual di Project Costing. Akun jasa di RAB selalu ikut.</small></label></div>
       <div class="fgrid" style="margin-top:8px"><label class="f"><span>Approval tingkat 2 mulai (Rp)</span><input id="sT2" type="number" min="0" step="any" value="${N(s.tingkat2) || ''}" placeholder="0 = tidak dipakai"></label><label class="f"><span>Approval tingkat 3 mulai (Rp)</span><input id="sT3" type="number" min="0" step="any" value="${N(s.tingkat3) || ''}" placeholder="0 = tidak dipakai"></label></div>
       <p class="muted small" style="margin:0">Pengajuan senilai batas ini atau lebih perlu disetujui berurutan oleh pengguna dengan tingkat approval yang cukup (menu Pengguna), dan tiap tingkat oleh orang berbeda.</p>
       <div class="set-row" style="margin-top:8px"><div><b>Kontrol budget ketat</b><small>Blokir PR dan pemakaian material yang melebihi sisa budget. Bila mati, transaksi overbudget diteruskan lewat approval khusus.</small></div><input id="sStrict" class="switch" type="checkbox"${s.strictBudget ? ' checked' : ''}></div></div>
@@ -3357,4 +3371,138 @@ async function pgAudit() {
     }
     if (e.target.closest('#audPrt')) return cetak('Audit Trail / Log Aktivitas', $('#page .tbl-wrap')?.innerHTML || '');
   };
+}
+
+
+/* ---------- Cetak dokumen resmi (template {field} — public/dokumen.js) ---------- */
+let DOKT = null;
+async function muatDokT(segar) { if (segar || !DOKT) DOKT = await api('/api/dok/template'); return DOKT; }
+function templateDok(jenis, t) { const id = t.pilih?.[jenis], x = id && (t.daftar?.[jenis] || []).find(y => y.id === id); return x ? x.html : DOK.BAWAAN[jenis]; }
+function bukaCetakDok(judul, isi, otomatis = true) {
+  const w = window.open('', '_blank'); if (!w) { toast('Izinkan pop-up untuk mencetak.', 'galat'); return; }
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(judul)}</title><style>
+@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:12px/1.45 "Segoe UI",Arial,sans-serif;color:#1f2933;margin:0}
+.dok{width:186mm;margin:0 auto}.dok table{page-break-inside:auto}.dok tr{page-break-inside:avoid}.dok img{max-width:100%}
+.bar{position:sticky;top:0;display:flex;gap:8px;justify-content:center;padding:10px;background:#1f2933}.bar button{font:600 13px "Segoe UI",sans-serif;padding:8px 16px;border:0;border-radius:6px;background:#2f6fe0;color:#fff;cursor:pointer}
+@media screen{body{background:#e6e9ee}.dok{background:#fff;padding:12mm;margin:18px auto;box-shadow:0 2px 14px rgba(0,0,0,.15);min-height:297mm}}
+@media print{.bar{display:none}}</style></head><body><div class="bar"><button type="button" id="btnCetak">Cetak / simpan PDF</button></div><div class="dok">${isi}</div></body></html>`);
+  w.document.close(); w.document.getElementById('btnCetak').addEventListener('click', () => w.print()); w.focus(); if (otomatis) setTimeout(() => w.print(), 400);
+}
+// tombol cetak di baris → pratinjau dokumen dulu (pilih template), lalu Print / Export PDF / Edit desain
+async function cetakDok(jenis, id) {
+  let t, data; try { [t, data] = await Promise.all([muatDokT(true), api(`/api/dok/data/${jenis}/${encodeURIComponent(id)}`)]); } catch (x) { return toast(x.message, 'galat'); }
+  const list = t.daftar?.[jenis] || [], dipakai = t.pilih?.[jenis] || 'bawaan'; let pilih = list.some(x => x.id === dipakai) ? dipakai : 'bawaan';
+  const judul = `${DOK.JENIS[jenis].nama} ${data.number || ''}`.trim(), htmlT = () => pilih === 'bawaan' ? DOK.BAWAAN[jenis] : list.find(x => x.id === pilih).html;
+  const bisaDesain = boleh('settings', 'ubah'), mod = modulDok(jenis);
+  bukaDlg(judul, `<div class="dk-bar">${list.length ? `<label class="f"><span>Template</span><select id="dkTpl" data-dd="1"><option value="bawaan">Bawaan</option>${list.map(x => `<option value="${esc(x.id)}"${x.id === pilih ? ' selected' : ''}>${esc(x.nama)}${x.id === dipakai ? ' · dipakai' : ''}</option>`).join('')}</select></label>` : '<span class="muted small">Template bawaan</span>'}
+      <span class="sp"></span>${bisaDesain && mod ? `<a class="btn" href="#/${mod}/desain-cetak?j=${jenis}" id="dkEdit">Edit desain</a>` : ''}<button class="btn" type="button" id="dkPdf">${ik('unduh')}Export PDF</button><button class="btn primary" type="button" id="dkPrint">${ik('cetak')}Print</button></div>
+    <div class="dk-kertas"><div class="dd-doc" id="dkDoc"></div></div>`, '<button class="btn ghost" type="button" data-close>Tutup</button>', true);
+  $('#dlg').classList.add('dlg-dok'); $('#dlg').addEventListener('close', () => $('#dlg').classList.remove('dlg-dok'), { once: true });
+  const gambar = () => { $('#dkDoc').innerHTML = DOK.render(htmlT(), data); }; gambar();
+  if ($('#dkTpl')) $('#dkTpl').onchange = e => { pilih = e.target.value; gambar(); };
+  $('#dkPrint').onclick = () => bukaCetakDok(judul, DOK.render(htmlT(), data), true);
+  $('#dkPdf').onclick = () => { bukaCetakDok(judul.replace(/[\\/:*?"<>|]+/g, '-'), DOK.render(htmlT(), data), true); toast('Di jendela cetak, pilih printer "Simpan sebagai PDF" / "Microsoft Print to PDF".', 'info'); };
+  if ($('#dkEdit')) $('#dkEdit').onclick = () => tutupDlg();
+}
+
+/* ---------- Pengaturan → Desain dokumen cetak (editor template seperti desain cetak Zahir) ---------- */
+const DDK = { jenis: 'po', id: 'bawaan', mode: 'desain', range: null };
+const uangKey = k => /(^|_)(total|subtotal|value|amount|price|tax|gross|dpp|ppn|retention|paid|settled|return|deduction|goods|services)$/.test(k) && !/_pct$|tax_code/.test(k);
+const tglKey = k => /(^|_)(date|start|end|tanggal)$|maintenance_(start|end)/.test(k);
+async function pgDesainDok(modul) {
+  // dibuka dari modul (#/po/desain-cetak) → hanya jenis dokumen modul itu; dari Pengaturan → semua jenis
+  if (modul !== undefined) { DDK.modul = modul || null; const j = new URLSearchParams(location.hash.split('?')[1] || '').get('j'); const boleh = modul ? DOK_MODUL[modul] : Object.keys(DOK.JENIS);
+    if (j && boleh.includes(j) && j !== DDK.jenis) { DDK.jenis = j; DDK.id = null; DDK.buffer = null; } else if (!boleh.includes(DDK.jenis)) { DDK.jenis = boleh[0]; DDK.id = null; DDK.buffer = null; } }
+  const daftarJ = DDK.modul ? DOK_MODUL[DDK.modul] : Object.keys(DOK.JENIS);
+  const t = await muatDokT(true), bisa = boleh('settings', 'ubah'); if (!DOK.JENIS[DDK.jenis]) DDK.jenis = daftarJ[0];
+  if (DDK.id == null) DDK.id = t.pilih[DDK.jenis] || 'bawaan';
+  const list = t.daftar[DDK.jenis] || []; if (DDK.id !== 'bawaan' && !list.some(x => x.id === DDK.id)) DDK.id = t.pilih[DDK.jenis] || 'bawaan';
+  const cur = DDK.id === 'bawaan' ? null : list.find(x => x.id === DDK.id), dipakai = t.pilih[DDK.jenis] || 'bawaan';
+  const html = cur ? cur.html : DOK.BAWAAN[DDK.jenis];
+  const grup = DOK.isianJenis(DDK.jenis);
+  const panel = grup.map(([pre, judul, f], gi) => `<details class="dd-g"${gi < 2 ? ' open' : ''}><summary>${esc(judul)}${pre === 'items' || pre === 'checklist' ? ' <span class="muted small">(baris berulang)</span>' : ''}</summary>
+    ${f.map(([k, l]) => { const p = pre ? `${pre}.${k}` : k, kk = k.split('.').pop(); return `<div class="dd-f"><button type="button" class="dd-ins" data-ph="${esc(p)}" title="Sisipkan {${esc(p)}}"><span>${esc(l)}</span><code>{${esc(p)}}</code></button>${uangKey(kk) ? `<button type="button" class="dd-chip" data-ph="${esc(p)}|rupiah">Rp</button><button type="button" class="dd-chip" data-ph="${esc(p)}|terbilang">terbilang</button>` : ''}${tglKey(kk) ? `<button type="button" class="dd-chip" data-ph="${esc(p)}|panjang">2 Januari</button>` : ''}</div>`; }).join('')}</details>`).join('');
+  const k = t.kop || {};
+  $('#page').innerHTML = `<div class="phead"><div><nav class="crumb">${DDK.modul ? `<a href="#/${DDK.modul}">${esc(JUDUL[DDK.modul] || DDK.modul)}</a>` : '<a href="#/settings">Pengaturan</a>'}<span>/</span><b>Desain cetak</b></nav><h2>Desain cetak ${DDK.modul ? esc(daftarJ.map(j => DOK.JENIS[j].nama).join(' & ')) : 'dokumen'}</h2><p>Ubah tampilan dokumen cetak. Klik isian di kanan untuk menyisipkan <code>{isian}</code> di posisi kursor. Hasilnya dipakai saat tombol cetak di ${DDK.modul ? 'daftar ' + esc(JUDUL[DDK.modul] || '') : 'setiap modul'} diklik.</p></div>
+    <div class="row">${bisa ? `<button class="btn danger" type="button" id="ddReset">Setel ulang</button><button class="btn danger" type="button" id="ddHapus"${cur ? '' : ' disabled title="Template bawaan tidak bisa dihapus"'}>Hapus</button><button class="btn ok" type="button" id="ddSalin">Simpan sebagai salinan</button><button class="btn ok primary" type="button" id="ddSimpan">Simpan</button>` : '<span class="muted small">Hanya pengguna dengan hak ubah Pengaturan yang bisa menyimpan template.</span>'}</div></div>
+  <div class="dd-top panel"><label class="f"><span>Jenis dokumen</span><select id="ddJenis"${daftarJ.length < 2 ? ' disabled' : ''}>${daftarJ.map(j => `<option value="${j}"${j === DDK.jenis ? ' selected' : ''}>${esc(DOK.JENIS[j].nama)}</option>`).join('')}</select></label>
+    <label class="f"><span>Template</span><select id="ddTpl"><option value="bawaan"${DDK.id === 'bawaan' ? ' selected' : ''}>Bawaan${dipakai === 'bawaan' ? ' · dipakai' : ''}</option>${list.map(x => `<option value="${esc(x.id)}"${x.id === DDK.id ? ' selected' : ''}>${esc(x.nama)}${dipakai === x.id ? ' · dipakai' : ''}</option>`).join('')}</select></label>
+    <label class="f"><span>Nama template</span><input id="ddNama" maxlength="80" value="${esc(cur ? cur.nama : DOK.JENIS[DDK.jenis].nama)}"${bisa ? '' : ' disabled'}></label>
+    <div class="f"><span>&nbsp;</span><div class="row">${bisa && dipakai !== DDK.id ? '<button class="btn" type="button" id="ddPakai">Pakai untuk cetak</button>' : `<span class="pill ok">${dipakai === DDK.id ? 'Dipakai saat mencetak' : ''}</span>`}
+      <div class="vw-seg" role="group" aria-label="Tampilan editor">${[['desain', 'Desain'], ['pratinjau', 'Pratinjau'], ['html', 'HTML']].map(([v, l]) => `<button type="button" data-ddm="${v}" aria-pressed="${DDK.mode === v}">${l}</button>`).join('')}</div></div></div></div>
+  <div class="dd-wrap">
+    <div class="dd-main">
+      <div class="dd-tb"${DDK.mode !== 'desain' ? ' hidden' : ''}>
+        <select data-dd="1" data-cmd="fontName" title="Jenis huruf"><option value="">Huruf</option>${['Segoe UI', 'Arial', 'Calibri', 'Times New Roman', 'Georgia', 'Courier New'].map(f => `<option>${f}</option>`).join('')}</select>
+        <select data-dd="1" data-cmd="fontSize" title="Ukuran huruf"><option value="">Ukuran</option>${[['1', '8'], ['2', '10'], ['3', '12'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '32']].map(([v, l]) => `<option value="${v}">${l} pt</option>`).join('')}</select>
+        ${[['bold', 'B', 'Tebal'], ['italic', 'I', 'Miring'], ['underline', 'U', 'Garis bawah']].map(([c, l, tt]) => `<button type="button" data-cmd="${c}" title="${tt}"><b>${l}</b></button>`).join('')}
+        <label class="dd-warna" title="Warna huruf">A<input type="color" data-cmd="foreColor" value="#1f2933"></label><label class="dd-warna bg" title="Warna latar">A<input type="color" data-cmd="hiliteColor" value="#fff3bf"></label>
+        ${[['justifyLeft', '⯇', 'Rata kiri'], ['justifyCenter', '≡', 'Tengah'], ['justifyRight', '⯈', 'Rata kanan'], ['justifyFull', '☰', 'Rata kiri-kanan'], ['insertOrderedList', '1.', 'Daftar bernomor'], ['insertUnorderedList', '•', 'Daftar'], ['outdent', '⇤', 'Kurangi indentasi'], ['indent', '⇥', 'Tambah indentasi'], ['insertHorizontalRule', '―', 'Garis'], ['undo', '↶', 'Urungkan'], ['redo', '↷', 'Ulangi']].map(([c, l, tt]) => `<button type="button" data-cmd="${c}" title="${tt}">${l}</button>`).join('')}
+        <button type="button" id="ddGbr" title="Sisipkan gambar">Gambar</button><input type="file" id="ddGbrF" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+        <span class="dd-tbl"><button type="button" id="ddTbl" title="Sisipkan tabel">Tabel</button><span id="ddTblF" hidden>baris <input id="ddTblR" type="number" min="1" max="30" value="2"> kolom <input id="ddTblK" type="number" min="1" max="12" value="3"> <button type="button" id="ddTblOk">Sisipkan</button></span></span>
+      </div>
+      <div class="dd-kertas">${DDK.mode === 'html' ? `<textarea id="ddSrc" spellcheck="false"${bisa ? '' : ' readonly'}>${esc(html)}</textarea>` : DDK.mode === 'pratinjau' ? `<div class="dd-doc" id="ddPrev"></div>` : `<div class="dd-doc" id="ddEd" contenteditable="${bisa}" spellcheck="false">${DOK.bersihkan(html)}</div>`}</div>
+      <details class="panel dd-help"><summary>Cara memakai isian</summary><ul>
+        <li><code>{number}</code> menampilkan isian. Angka otomatis berformat <code>1.234.567</code>, tanggal <code>02/01/2027</code>.</li>
+        <li>Akhiran: <code>{total|rupiah}</code> → Rp 1.234.567 · <code>{total|terbilang}</code> → Satu juta … rupiah · <code>{date|panjang}</code> → 2 Januari 2027 · <code>{qty|angka}</code> · <code>{retention_pct|persen}</code> · <code>{vendor.name|besar}</code> (huruf kapital).</li>
+        <li>Baris tabel yang berisi <code>{items.…}</code> (atau <code>{checklist.…}</code>) otomatis diulang untuk setiap baris barang. Letakkan semua isian baris dalam satu baris tabel.</li>
+        <li>Nama penanda tangan: <code>{ttd.dibuat.nama}</code> = pembuat dokumen, <code>{ttd.diperiksa.nama}</code> = approval tingkat 1, <code>{ttd.disetujui.nama}</code> = approval terakhir di Approval Center. Jabatan ditulis langsung di template.</li>
+        <li>Sembunyikan bila kosong: di tampilan HTML tambahkan <code>data-jika="isian"</code> pada elemen, mis. <code>&lt;div data-jika="company.npwp"&gt;NPWP {company.npwp}&lt;/div&gt;</code>.</li>
+        <li>Logo & data perusahaan diatur di kotak <b>Kop perusahaan</b>. Hasil cetak bisa disimpan sebagai PDF dari jendela cetak browser.</li></ul></details>
+    </div>
+    <aside class="dd-side">
+      <div class="panel dd-fields"><div class="panel-h"><h3>Isian</h3></div><input type="search" id="ddCari" placeholder="Cari isian…" autocomplete="off">${panel}</div>
+      <details class="panel dd-kop"${k.name || k.logo ? '' : ' open'}><summary><b>Kop perusahaan</b></summary>
+        <div class="dd-logo">${k.logo ? `<img src="${esc(k.logo)}" alt="Logo">` : '<span class="muted small">Belum ada logo</span>'}</div>
+        ${bisa ? `<div class="row"><button class="btn small" type="button" id="kpLogo">Pilih logo</button>${k.logo ? '<button class="btn small ghost" type="button" id="kpLogoX">Hapus logo</button>' : ''}<input type="file" id="kpLogoF" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden></div>` : ''}
+        ${[['name', 'Nama perusahaan'], ['address', 'Alamat'], ['phone', 'Telepon'], ['email', 'Email'], ['npwp', 'NPWP'], ['city', 'Kota (untuk tanggal kuitansi)']].map(([f, l]) => `<label class="f"><span>${l}</span>${f === 'address' ? `<textarea data-kp="${f}" rows="2"${bisa ? '' : ' disabled'}>${esc(k[f] || '')}</textarea>` : `<input data-kp="${f}" value="${esc(k[f] || '')}"${bisa ? '' : ' disabled'}>`}</label>`).join('')}
+        ${bisa ? '<button class="btn primary small" type="button" id="kpSimpan">Simpan kop</button>' : ''}</details>
+    </aside>
+  </div>`;
+  const ed = $('#ddEd'), src = $('#ddSrc');
+  const ambilHtml = () => ed ? ed.innerHTML : src ? src.value : (DDK.buffer ?? html);
+  DDK.buffer = DDK.buffer ?? null;
+  // pratinjau: data contoh, kop asli (contoh kop hanya bila kop belum diisi)
+  if ($('#ddPrev')) { const cth = DOK.contoh(DDK.jenis); $('#ddPrev').innerHTML = DOK.render(DDK.buffer ?? html, { ...cth, company: k.name || k.logo ? { ...k } : cth.company }); }
+  if (DDK.buffer != null) { if (ed) ed.innerHTML = DOK.bersihkan(DDK.buffer); if (src) src.value = DDK.buffer; }
+  const simpanPos = () => { const s = getSelection(); if (ed && s.rangeCount && ed.contains(s.anchorNode)) DDK.range = s.getRangeAt(0).cloneRange(); };
+  if (ed) { ['keyup', 'mouseup', 'input'].forEach(ev => ed.addEventListener(ev, simpanPos)); ed.addEventListener('paste', e => { const h = e.clipboardData?.getData('text/html'); if (h) { e.preventDefault(); document.execCommand('insertHTML', false, DOK.bersihkan(h)); } }); }
+  const sisip = teks => {
+    if (src) { const a = src.selectionStart ?? src.value.length; src.setRangeText(teks, a, src.selectionEnd ?? a, 'end'); src.focus(); return; }
+    if (!ed) { toast('Pindah ke tampilan Desain atau HTML untuk menyisipkan isian.', 'info'); return; }
+    ed.focus(); const s = getSelection(); if (DDK.range) { s.removeAllRanges(); s.addRange(DDK.range); } else { const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); s.removeAllRanges(); s.addRange(r); }
+    document.execCommand('insertText', false, teks); simpanPos();
+  };
+  const ganti = async fn => { DDK.buffer = null; DDK.range = null; await fn(); };
+  $('#ddJenis').onchange = e => ganti(() => { DDK.jenis = e.target.value; DDK.id = (DOKT.pilih || {})[DDK.jenis] || 'bawaan'; return pgDesainDok(); });
+  $('#ddTpl').onchange = e => ganti(() => { DDK.id = e.target.value; return pgDesainDok(); });
+  $('#page').querySelectorAll('[data-ddm]').forEach(b => b.onclick = () => { DDK.buffer = ambilHtml(); DDK.mode = b.dataset.ddm; pgDesainDok(); });
+  $('#page').querySelectorAll('.dd-ins, .dd-chip').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => sisip(`{${b.dataset.ph}}`); });
+  $('#ddCari').oninput = e => { const q = e.target.value.trim().toLowerCase(); $('#page').querySelectorAll('.dd-g').forEach(g => { let ada = 0; g.querySelectorAll('.dd-f').forEach(f => { const ok = !q || f.textContent.toLowerCase().includes(q); f.hidden = !ok; ada += ok; }); g.hidden = !ada; if (q) g.open = true; }); };
+  $('#page').querySelectorAll('.dd-tb [data-cmd]').forEach(el => {
+    if (el.tagName === 'BUTTON') { el.onmousedown = e => e.preventDefault(); el.onclick = () => { ed?.focus(); document.execCommand(el.dataset.cmd, false, null); simpanPos(); }; }
+    else el.onchange = () => { if (!el.value) return; ed?.focus(); if (DDK.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(DDK.range); } document.execCommand('styleWithCSS', false, true); document.execCommand(el.dataset.cmd, false, el.value); if (el.tagName === 'SELECT') el.value = ''; simpanPos(); };
+  });
+  if ($('#ddGbr')) { $('#ddGbr').onclick = () => $('#ddGbrF').click(); $('#ddGbrF').onchange = e => { const f = e.target.files[0]; if (!f) return; if (f.size > 400 * 1024) return toast('Gambar maksimal 400 KB.', 'galat'); const rd = new FileReader(); rd.onload = () => { ed?.focus(); if (DDK.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(DDK.range); } document.execCommand('insertImage', false, rd.result); }; rd.readAsDataURL(f); }; }
+  if ($('#ddTbl')) { $('#ddTbl').onclick = () => { $('#ddTblF').hidden = !$('#ddTblF').hidden; };
+    $('#ddTblOk').onclick = () => { const r = Math.min(30, Math.max(1, N($('#ddTblR').value))), kol = Math.min(12, Math.max(1, N($('#ddTblK').value))), td = '<td style="padding:5px 6px;border:1px solid #cfd8e3">&nbsp;</td>';
+      ed?.focus(); if (DDK.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(DDK.range); }
+      document.execCommand('insertHTML', false, `<table style="width:100%;border-collapse:collapse;margin:6px 0"><tbody>${Array.from({ length: r }, () => `<tr>${td.repeat(kol)}</tr>`).join('')}</tbody></table><p></p>`); $('#ddTblF').hidden = true; }; }
+  const simpan = async (salin) => {
+    const h = ambilHtml(); if (!h.trim()) return toast('Template kosong.', 'galat');
+    const nama = ($('#ddNama').value.trim() || DOK.JENIS[DDK.jenis].nama) + (salin && DDK.id !== 'bawaan' ? ' (salinan)' : '');
+    const r = await api('/api/dok/template/' + DDK.jenis, { method: 'PUT', body: { id: salin ? undefined : DDK.id, nama, html: h } });
+    DOKT = { ...r, kop: DOKT.kop }; DDK.id = r.template.id; DDK.buffer = null; toast(`Template "${r.template.nama}" disimpan dan dipakai saat mencetak.`, 'sukses'); pgDesainDok();
+  };
+  if ($('#ddSimpan')) $('#ddSimpan').onclick = () => simpan(DDK.id === 'bawaan').catch(x => toast(x.message, 'galat'));
+  if ($('#ddSalin')) $('#ddSalin').onclick = () => simpan(true).catch(x => toast(x.message, 'galat'));
+  if ($('#ddReset')) $('#ddReset').onclick = async () => { if (!(await ask('Kembalikan isi editor ke template bawaan? Perubahan baru tersimpan setelah Anda klik Simpan.', 'Setel ulang'))) return; DDK.buffer = DOK.BAWAAN[DDK.jenis]; pgDesainDok(); };
+  if ($('#ddHapus')) $('#ddHapus').onclick = async () => { if (!cur || !(await ask(`Hapus template "${cur.nama}"? Cetak akan kembali memakai template bawaan bila template ini sedang dipakai.`, 'Hapus'))) return; try { await api(`/api/dok/template/${DDK.jenis}/${cur.id}`, { method: 'DELETE' }); DDK.id = 'bawaan'; DDK.buffer = null; toast('Template dihapus.', 'sukses'); pgDesainDok(); } catch (x) { toast(x.message, 'galat'); } };
+  if ($('#ddPakai')) $('#ddPakai').onclick = async () => { try { await api(`/api/dok/template/${DDK.jenis}/pakai`, { body: { id: DDK.id } }); toast('Template ini dipakai saat mencetak.', 'sukses'); pgDesainDok(); } catch (x) { toast(x.message, 'galat'); } };
+  // kop perusahaan
+  let logo = k.logo || '';
+  if ($('#kpLogo')) { $('#kpLogo').onclick = () => $('#kpLogoF').click(); $('#kpLogoF').onchange = e => { const f = e.target.files[0]; if (!f) return; if (f.size > 500 * 1024) return toast('Logo maksimal 500 KB.', 'galat'); const rd = new FileReader(); rd.onload = () => { logo = rd.result; $('.dd-logo').innerHTML = `<img src="${esc(logo)}" alt="Logo">`; }; rd.readAsDataURL(f); }; }
+  if ($('#kpLogoX')) $('#kpLogoX').onclick = () => { logo = ''; $('.dd-logo').innerHTML = '<span class="muted small">Belum ada logo</span>'; };
+  if ($('#kpSimpan')) $('#kpSimpan').onclick = async () => { const b = { logo }; $('#page').querySelectorAll('[data-kp]').forEach(i => { b[i.dataset.kp] = i.value; });
+    try { DOKT.kop = await api('/api/dok/kop', { method: 'PUT', body: b }); toast('Kop perusahaan disimpan.', 'sukses'); DDK.buffer = ambilHtml(); pgDesainDok(); } catch (x) { toast(x.message, 'galat'); } };
 }

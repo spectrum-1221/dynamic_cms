@@ -46,10 +46,12 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.deepStrictEqual([dI.subRab.map(x => x.kode), dI.rekap.sendiri, dI.rekap.sub, dI.rekap.total], [[rS.kode], 10000000, 50000000, 60000000]);
     assert.strictEqual((await A.api('/api/rabdoc/' + rS.kode)).induk.kode, rI.kode);
     await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'PUT', body: { projectCode: 'PRJ-INDUK', parentRab: rS.kode, items: dI.items } }), /milik proyek PRJ-SUB-1/);
-    await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'DELETE' }), /masih menjadi induk 1 sub-RAB/);
     // rekap proyek induk: baris induk (punya RAB sendiri) + sub-proyek
     const rk = await A.api('/api/project/PRJ-INDUK/rekap');
     assert.deepStrictEqual(rk.baris.map(x => [x.kode, x.tingkat, x.rab]), [['PRJ-INDUK', 0, 10000000], ['PRJ-SUB-1', 1, 50000000]]);
+    // laporan Budget per Jenis RAB: baris jasa tanpa kelompok masuk "(Jasa / akun biaya)", persen terhadap RAB proyeknya
+    const lk = (await A.api('/api/laporan/kelompok')).filter(x => /^PRJ-(INDUK|SUB-1) /.test(x.Proyek));
+    assert.deepStrictEqual(lk.map(x => [x.Proyek.split(' ')[0], x['Jenis RAB'], x['Nilai budget'], x['% dari RAB proyek']]), [['PRJ-INDUK', '(Jasa / akun biaya)', 10000000, 100], ['PRJ-SUB-1', '(Jasa / akun biaya)', 50000000, 100]]);
     assert.strictEqual(rk.total.rab, 60000000); assert.deepStrictEqual([rk.total.budget, rk.total.subBudget, rk.total.kontrak], [500000000, 200000000, 700000000]);
     // Project Costing gabungan: induk + sub-proyek, pos dikelompokkan per proyek; budget total = estimasi biaya induk
     const cg = await A.api('/api/costing/PRJ-INDUK?sub=1');
@@ -161,11 +163,17 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
       invoices: [{ id: 'iv1', number: 'PI-001', date: '2026-02-12', status: 'approved', supplier: sup, exchange_rate: 1, receipts: [{ number: 'RCV-001' }], line_items: [baris(150, { receipt: { transaction: { number: 'RCV-001', type: 'purchases_receipts' } } })] },
         { id: 'iv2', number: 'PI-002', date: '2026-02-13', status: 'approved', supplier: sup, exchange_rate: 1, project: { code: 'N/A' }, line_items: [baris(5, { order: null, project: { code: 'N/A', name: 'N/A' } })] },
         // bentuk asli Zahir: faktur dari receipt menaruh receipt di line_items[].order.transaction (type purchases_receipts)
-        { id: 'iv3', number: 'PI-003', date: '2026-02-14', status: 'approved', supplier: sup, exchange_rate: 1, orders: [], receipts: [{ number: 'RCV-001' }], line_items: [baris(150, { order: { transaction: { number: 'RCV-001', type: 'purchases_receipts' } } })] }] }) });
+        { id: 'iv3', number: 'PI-003', date: '2026-02-14', status: 'approved', supplier: sup, exchange_rate: 1, orders: [], receipts: [{ number: 'RCV-001' }], line_items: [baris(150, { order: { transaction: { number: 'RCV-001', type: 'purchases_receipts' } } })] }],
+      // kas keluar: baris berproyek di akun biaya (7xxx ikut), akun non-biaya dan proyek N/A dilewati
+      cashOuts: [{ id: 'co1', number: 'KK-001', date: '2026-02-15', status: 'approved', contact: { name: 'Toko Bangunan Jaya' }, exchange_rate: 1, line_items: [
+          { account: { code: '612000', name: 'Beban Sewa Alat' }, project: prj, amount: 750000, description: 'Sewa molen' },
+          { account: { code: '710100', name: 'Beban Lain-lain' }, project: prj, amount: 50000, description: 'Parkir' },
+          { account: { code: '114100', name: 'Uang Muka' }, project: prj, amount: 900000, description: 'Uang muka' },
+          { account: { code: '612000', name: 'Beban Sewa Alat' }, project: { code: 'N/A', name: 'N/A' }, amount: 123000, description: 'Tanpa proyek' }] }] }) });
     const t = await A.api('/api/zahir/receipt', { body: { dari: '2026-01-01', sampai: '2026-12-31' } });
-    assert.strictEqual(t.baris, 2); assert.match(t.ep, /2 baris dari receipt dilewati/);
+    assert.strictEqual(t.baris, 4); assert.match(t.ep, /2 baris dari receipt dilewati/); assert.match(t.ep, /cash_outs \(1\)/);
     const rec = await A.api('/api/laporan/receipt');
-    assert.deepStrictEqual(rec.map(r => [r['No. Receipt'], r.Sumber, r['No. PO'], r.Qty]).sort(), [['PI-002', 'Faktur (tanpa receipt)', '', 5], ['RCV-001', 'Receipt', noPo, 150]]);
+    assert.deepStrictEqual(rec.map(r => [r['No. Receipt'], r.Sumber, r['No. PO'], r.Qty, r.Nilai]).sort(), [['KK-001', 'Kas keluar', '', 1, 50000], ['KK-001', 'Kas keluar', '', 1, 750000], ['PI-002', 'Faktur (tanpa receipt)', '', 5, 325000], ['RCV-001', 'Receipt', noPo, 150, 9750000]]);
     // diterima: Zahir menggantikan penerimaan CMS (120) untuk PO yang sama, faktur langsung ikut dihitung
     const j = await A.api(`/api/stok/jejak?material=${encodeURIComponent('Semen Portland 50kg')}&proyek=${PRJ}`);
     assert.deepStrictEqual([j.ringkas.diterima, j.ringkas.poBelumDiterima], [150, 50]);   // faktur langsung PI-002 berproyek N/A → tidak masuk proyek ini
@@ -176,7 +184,7 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     const bud = (await A.api('/api/laporan/budget')).find(x => x.Proyek.startsWith(PRJ + ' ') && x.Material === 'Semen Portland 50kg');
     assert.deepStrictEqual([bud['Receipt qty'], bud['Actual Receipt']], [150, 150 * 65000]);
     // kembalikan supaya uji lain tidak terpengaruh
-    await fetch(E.zahir + '/__set', { method: 'POST', body: JSON.stringify({ receipts: [], invoices: [] }) }); await A.api('/api/zahir/receipt', { body: {} });
+    await fetch(E.zahir + '/__set', { method: 'POST', body: JSON.stringify({ receipts: [], invoices: [], cashOuts: [] }) }); await A.api('/api/zahir/receipt', { body: {} });
   });
 
   it('impor RAB dari CSV dan .xlsx', async () => {
@@ -395,6 +403,28 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     const r = await A.api('/api/zahir/tarik-proyek', { body: {} });
     for (const k of ['ZPRJ-NEW', 'ZPRJ-NEW-A', 'PRJ-2026-01']) assert.ok(r.kodeBaru.includes(k), 'harus baru: ' + k + ' → ' + JSON.stringify(r));
     assert.ok(r.kodeUbah.includes('PRJ-TRK-01'), JSON.stringify(r));
+    assert.ok(!r.kodeBaru.includes('N/A') && !(await ambil('project', x => x.projectCode === 'N/A')), 'proyek N/A Zahir tidak dibawa');
+    // Tarik biaya: faktur pembelian + kas keluar (cash_outs) berproyek; N/A dan akun non-biaya dilewati
+    // bentuk asli respons Zahir /api/v2/cash_outs/:id (kode akun berupa angka, amount = mata uang dasar, amount_origin = mata uang asli)
+    const akunKK = (code, name) => ({ id: 'a' + code, code, name, code_formatted: String(code) });
+    await fetch(zbase + '/__set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cashOuts: [{ id: 'co7', status: 'approved', date: '2026-11-25', number: 'CD000001', description: 'Pengeluaran Ke : Bengkel Maju',
+      contact: { id: 'k1', code: 'BKL', name: 'Bengkel Maju' }, project: { id: 'zp1', code: 'PRJ-2026-01', name: 'Gedung Kantor Cikarang' },
+      line_items: [
+        { line_number: 1, project: { id: 'zp1', code: 'PRJ-2026-01', name: 'Gedung Kantor Cikarang' }, note: 'servis genset', account: akunKK(590000099, 'Beban Atas Pendapatan Lain'), exchange_rate: 15000, amount_origin: 20, amount: 300000 },
+        { line_number: 2, project: { id: 'zp1', code: 'PRJ-2026-01' }, note: 'lain-lain', account: akunKK(912000, 'Beban Lain'), exchange_rate: 1, amount_origin: 100000, amount: 100000 },
+        { line_number: 3, project: { id: 'zpna', code: 'N/A', name: 'N/A' }, note: 'tanpa proyek', account: akunKK(612000, 'Beban Sewa'), exchange_rate: 1, amount_origin: 1, amount: 1 },
+        { line_number: 4, project: { id: 'zp1' }, note: 'uang muka', account: akunKK(111000, 'Kas Kecil'), exchange_rate: 1, amount_origin: 5, amount: 5 }],
+      cash: { account: akunKK(111100002, 'Kas'), exchange_rate: 1, amount_origin: 400006, amount: 400006 } }] }) });
+    const by = await A.api('/api/zahir/biaya', { body: { dari: '2026-11-01', sampai: '2026-11-30' } });
+    assert.strictEqual(by.kasKeluar, 1);
+    const kkRow = (await A.api('/api/m/cost')).find(x => x.source === 'Kas Keluar Zahir' && x.projectCode === 'PRJ-2026-01');
+    assert.deepStrictEqual([kkRow?.amount, kkRow?.costCode], [400000, 'KK']);
+    await fetch(zbase + '/__set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cashOuts: [] }) });
+    // Project Costing: buku besar per proyek (faktur, kas keluar, jurnal) — rincian per jenis transaksi; baris "Faktur Zahir" lama diganti
+    await A.api('/api/m/cost', { body: { projectCode: 'PRJ-2026-01', costCode: 'PI', description: 'Faktur pembelian lama', costType: 'Actual', amount: 999, date: '2026-11-21', status: 'Posted', source: 'Faktur Zahir' } });
+    const gl = await A.api('/api/costing/PRJ-2026-01/tarik', { body: { dari: '2026-11-01', sampai: '2026-11-30' } });
+    assert.deepStrictEqual([gl.baris, gl.total, gl.perJenis], [2, 7500000, { 'Jurnal umum': 1, 'Kas keluar': 1 }]);
+    assert.ok(!(await A.api('/api/m/cost')).some(x => x.projectCode === 'PRJ-2026-01' && x.source === 'Faktur Zahir'), 'faktur lama diganti buku besar');
     const nw = await ambil('project', x => x.projectCode === 'ZPRJ-NEW');
     assert.deepStrictEqual([nw.projectName, nw.customer, nw.status, nw.startDate, nw.endDate, nw.orderNumber, nw.budget, nw.contractValue, nw.jobOrder, nw.isParent, nw.zahirId, nw.contactPerson],
       ['Gudang Logistik Karawang', 'PT Mitra Usaha', 'In Progress', '2026-05-01', '2027-01-31', 'SO-77', 1500000000, 2000000000, true, true, 'zp9', 'Budi']);
@@ -488,6 +518,33 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
 
     const aud = await A.api('/api/audit?modul=kasbon');
     assert.ok(aud.rows.length >= 2);
+  });
+
+  it('cetak dokumen resmi: data per jenis, tanda tangan dari approval, template & kop buatan pengguna', async () => {
+    const D = require('../public/dokumen');
+    const po = (await A.api('/api/m/procurement')).find(p => p.status === 'PO Issued' && p.projectCode === PRJ);
+    const dPo = await A.api(`/api/dok/data/po/${po.id}`);
+    assert.strictEqual(dPo.number, po.poNumber); assert.strictEqual(dPo.pr_number, po.kode); assert.ok(dPo.items.length >= 1 && dPo.total > 0); assert.strictEqual(dPo.project.code, PRJ);
+    assert.ok(dPo.ttd.disetujui.nama, 'PR disetujui → nama penyetuju terisi');
+    const dPr = await A.api(`/api/dok/data/pr/${po.id}`); assert.strictEqual(dPr.number, po.kode);
+    const kb = await ambil('kasbon', x => x.projectCode === PRJ); const dKb = await A.api(`/api/dok/data/kasbon/${kb.id}`);
+    assert.deepStrictEqual([dKb.amount, dKb.settled, dKb.return], [1500000, 1200000, 300000]); assert.ok(dKb.ttd.disetujui.nama);
+    const bst = await ambil('bast', x => x.projectCode === PRJ); assert.strictEqual((await A.api(`/api/dok/data/bast/${bst.id}`)).maintenance_end, '2026-05-30');
+    const rabK = (await A.api('/api/rabdoc')).find(x => x.projectCode === PRJ).kode; const dRab = await A.api(`/api/dok/data/rab/${encodeURIComponent(rabK)}`);
+    assert.ok(dRab.items.length && dRab.total >= dRab.subtotal);
+    const spk = await ambil('subkon', x => x.projectCode === PRJ); if (spk) assert.strictEqual((await A.api(`/api/dok/data/spk/${spk.id}`)).vendor.name, spk.vendor);
+    const trm = await ambil('termin', x => x.projectCode === PRJ); if (trm) { const di = await A.api(`/api/dok/data/invoice/${trm.id}`); assert.strictEqual(di.total, trm.tagihan); }
+    await assert.rejects(A.api('/api/dok/data/xyz/1'), e => e.status === 404);
+    // semua template bawaan terisi tanpa sisa {isian}
+    for (const [j, d] of [['po', dPo], ['pr', dPr], ['kasbon', dKb], ['rab', dRab]]) assert.ok(!/\{[a-z_][\w.]*(\|[a-z]+)?\}/i.test(D.render(D.BAWAAN[j], d)), j);
+    // template & kop buatan pengguna (skrip/atribut on… dibuang)
+    const t = await A.api('/api/dok/template/po', { method: 'PUT', body: { nama: 'PO ringkas', html: '<h1 onclick="x()">PO {number}</h1><script>alert(1)</script><table><tr><td>{items.name}</td></tr></table>' } });
+    assert.strictEqual(t.pilih.po, t.template.id); assert.ok(!/script|onclick/i.test(t.template.html));
+    assert.strictEqual(D.render(t.template.html, dPo).match(/<tr>/g).length, dPo.items.length);
+    const kop = await A.api('/api/dok/kop', { method: 'PUT', body: { name: 'PT Uji', city: 'Bekasi', logo: 'data:image/png;base64,iVBORw0KGgo=' } });
+    assert.strictEqual(kop.city, 'Bekasi'); await assert.rejects(A.api('/api/dok/kop', { method: 'PUT', body: { logo: 'javascript:alert(1)' } }), /Logo/);
+    assert.strictEqual((await A.api(`/api/dok/data/po/${po.id}`)).company.name, 'PT Uji');
+    const h = await A.api(`/api/dok/template/po/${t.template.id}`, { method: 'DELETE' }); assert.ok(!h.pilih.po);
   });
 
   it('langganan per data CMS: trial → hanya baca → lisensi ditempel; satu kode satu data; kuota pengguna', async () => {

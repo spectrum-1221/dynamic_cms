@@ -638,6 +638,7 @@ const LAP = require('./laporan');
 const RULES = require('./public/rules');
 const ExcelJS = require('exceljs');
 const F = require('./fitur');   // VO, termin, subkon, revisi RAB, kurva S, lampiran (mendaftarkan kait ke logika)
+const CETAK = require('./cetak');   // cetak dokumen resmi: data, template, kop
 const { MODUL, LAPORAN } = require('./public/modul');
 const siapa = req => ({ nama: req.sesi.nama || req.sesi.username, username: req.sesi.username, id: req.sesi.pengguna_id });
 
@@ -801,7 +802,7 @@ app.put('/api/pengaturan', wrap(async (req, res) => {
   for (const k of ['tingkat2', 'tingkat3']) if (b[k] != null) { const x = Number(b[k]) || 0; if (x < 0) throw bad('Batas approval bertingkat tidak boleh negatif.'); v[k] = x; }
   if (v.tingkat2 > 0 && v.tingkat3 > 0 && v.tingkat3 <= v.tingkat2) throw bad('Batas approval tingkat 3 harus lebih besar dari batas tingkat 2.');
   if (b.akunPendapatan != null) v.akunPendapatan = String(b.akunPendapatan).trim().slice(0, 60);
-  if (b.akunBiaya != null) v.akunBiaya = String(b.akunBiaya).replace(/[^\d,\s]/g, '').slice(0, 60) || '5,6';
+  if (b.akunBiaya != null) v.akunBiaya = String(b.akunBiaya).replace(/[^\d,\s]/g, '').slice(0, 60) || '5,6,7,9';
   if (b.poGudang != null) { v.poGudang = String(b.poGudang).trim().slice(0, 120); const gz = (await db.q(`SELECT nama FROM master_warehouses`)).rows.map(x => x.nama); if (v.poGudang && gz.length && !gz.includes(v.poGudang)) throw bad(`Gudang "${v.poGudang}" tidak ada di Zahir.`); }
   for (const k of ['nomorPR', 'nomorPO']) if (b[k] != null) v[k] = L.cekPola(b[k]) || (k === 'nomorPR' ? 'PR-{####}' : 'PO-{####}');
   await db.q(`INSERT INTO pengaturan (k, v) VALUES ('umum', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [v]);
@@ -1233,8 +1234,13 @@ function proyekDariZahir(x) {
 }
 const PJ_KUNCI = ['projectName', 'customer', 'zahirCustomerId', 'manager', 'zahirManagerId', 'contactPerson', 'startDate', 'endDate', 'estFinishDate', 'status', 'zahirStatusId', 'isActive', 'isParent', 'parentCode', 'jobOrder', 'orderNumber', 'budget', 'contractValue'];
 let PJ_JALAN = null;   // satu tarikan sekaligus; permintaan lain menunggu hasil yang sama
+// proyek "N/A" / tanpa proyek di Zahir (bawaan Zahir untuk transaksi yang tidak memakai proyek): tidak dibawa ke CMS
+// awalan akun biaya proyek di Zahir (Pengaturan "akunBiaya"): bawaan 5, 6, 7, 9; nilai lama bawaan "5,6" ikut diperluas
+const awalanBiaya = set => { const v = String(set?.akunBiaya || '').replace(/\s+/g, ''); return (!v || v === '5,6' ? '5,6,7,9' : v).split(',').filter(Boolean); };
+const akunBiayaOk = (set, kode) => { const k = String(kode || ''); return !k || awalanBiaya(set).some(a => k.startsWith(a)); };
+const proyekNA = (...v) => v.some(x => /^\s*(n\s*\/\s*a|na|-+|tanpa proyek|no project|none)\s*$/i.test(String(x ?? '')));
 async function tarikProyekZahir(ctx, oleh) {
-  const daftar = await zList(ctx, '/api/v2/projects', 60);
+  const daftar = (await zList(ctx, '/api/v2/projects', 60)).filter(x => !proyekNA(x.code, x.name));
   const byId = new Map(daftar.map(x => [String(x.id), x]));
   const ada = (await db.q(`SELECT id, kode, zahir_id FROM projects`)).rows;
   const kenal = new Set([...ada.map(r => r.zahir_id).filter(Boolean), ...ada.map(r => r.kode.toLowerCase())]);
@@ -1734,6 +1740,13 @@ app.post('/api/alat/:id/post-biaya', wrap(async (req, res) => { await cekAkses(r
 app.get('/api/cashflow', wrap(async (req, res) => { await cekAkses(req, 'cashflow', 'lihat'); res.json(await cachedRead(req, `cf:${req.query.proyek || ''}:${req.query.granularity || 'bulan'}`, () => F.cashflow({ projectCode: String(req.query.proyek || ''), granularity: String(req.query.granularity || 'bulan') }))); }));
 app.get('/api/penerimaan', wrap(async (req, res) => { await cekAkses(req, 'penerimaan', 'lihat'); res.json(await F.penerimaanDaftar({ projectCode: String(req.query.proyek || ''), q: String(req.query.q || '') })); }));
 app.get('/api/audit', wrap(async (req, res) => { await cekAkses(req, 'audit', 'lihat'); res.json(await F.auditDaftar(req.query || {})); }));
+// ---- cetak dokumen resmi: data per jenis (hak 'cetak' modul dokumennya), template & kop (ubah = Pengaturan) ----
+app.get('/api/dok/data/:jenis/:id', wrap(async (req, res) => { const m = CETAK.MODUL_JENIS[req.params.jenis]; if (!m) throw bad('Jenis dokumen tidak dikenal.', 404); await cekAkses(req, m, 'cetak'); res.json(await CETAK.dataDok(req.params.jenis, req.params.id, siapa(req))); }));
+app.get('/api/dok/template', wrap(async (req, res) => { res.json({ ...(await CETAK.bacaTemplate()), kop: await CETAK.kop() }); }));
+app.put('/api/dok/template/:jenis', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.simpanTemplate(req.params.jenis, req.body || {}, siapa(req))); }));
+app.post('/api/dok/template/:jenis/pakai', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.pakaiTemplate(req.params.jenis, String(req.body?.id || 'bawaan'), siapa(req))); }));
+app.delete('/api/dok/template/:jenis/:id', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.hapusTemplate(req.params.jenis, req.params.id, siapa(req))); }));
+app.put('/api/dok/kop', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.simpanKop(req.body || {}, siapa(req))); }));
 // ---- lampiran: hak akses mengikuti modul dokumennya ----
 async function cekAksesLampiran(req, modul, tulis) { await cekAkses(req, modul, tulis ? 'ubah' : 'lihat'); }
 app.get('/api/lampiran', wrap(async (req, res) => { const m = String(req.query.modul || ''); await cekAksesLampiran(req, m, false); res.json(await F.daftarLampiran(m, String(req.query.ref || ''))); }));
@@ -1876,17 +1889,28 @@ function barisGL(r, induk = {}) {
   const akun = r.account || (r.code && r.name && !r.transaction ? { code: r.code, name: r.name } : null) || induk.account;
   return anak ? anak.flatMap(a => barisGL(a, { account: akun })) : [{ ...r, account: r.account || induk.account }];
 }
+// jenis transaksi buku besar (untuk ringkasan hasil tarik): dari tipe transaksi, atau awalan nomor bukti bila tipe tidak ada
+function jenisTrx(t, no) {
+  const s = `${t} ${no}`.toLowerCase();
+  if (/payment|pembayaran|kas ?keluar|cash ?(out|disburse)|expense|pengeluaran|\bbkk\b|\bck\b|^\s*(bkk|kk|ck)[-/.]/.test(s)) return 'Kas keluar';
+  if (/invoice|faktur|\bpi\b|^\s*pi[-/.]/.test(s)) return 'Faktur pembelian';
+  if (/receipt|penerimaan|\bgrn\b|^\s*(rc|prc)[-/.]/.test(s)) return 'Penerimaan barang';
+  if (/journal|jurnal|\bju\b|^\s*ju[-/.]/.test(s)) return 'Jurnal umum';
+  return 'Lainnya';
+}
 function normGL(x) {
   const acc = x.account || {}; const sign = String(x.sign ?? x.type ?? '').toLowerCase();
   let debit = angkaPertama(x.debit, x.debit_amount, x.amount_debit, x.amount?.debit, x.mutation?.debit), kredit = angkaPertama(x.credit, x.credit_amount, x.amount_credit, x.amount?.credit, x.mutation?.credit);
   if (debit == null && kredit == null) { const a = angkaPertama(typeof x.amount === 'object' ? null : x.amount, x.value, x.total); if (a != null) { if (/^(c|credit|kredit|-1)$/.test(sign)) kredit = a; else debit = a; } }
-  return { akun: String(acc.code ?? x.account_code ?? ''), namaAkun: acc.name ?? x.account_name ?? '', debit: N(debit), kredit: N(kredit), no: x.transaction?.number ?? x.number ?? x.reference ?? '', tgl: String(x.transaction?.date ?? x.date ?? '').slice(0, 10),
+  const jenisT = String(x.transaction?.type ?? x.transaction?.transaction_type ?? x.transaction_type ?? x.type_transaction ?? x.source ?? x.journal_type ?? '');
+  return { akun: String(acc.code ?? x.account_code ?? ''), namaAkun: acc.name ?? x.account_name ?? '', debit: N(debit), kredit: N(kredit), no: x.transaction?.number ?? x.number ?? x.reference ?? '', tgl: String(x.transaction?.date ?? x.date ?? '').slice(0, 10), jenis: jenisTrx(jenisT, x.transaction?.number ?? x.number ?? ''),
     ket: x.description ?? x.transaction?.description ?? x.memo ?? x.note ?? '', produk: x.product?.code ?? x.item?.code ?? '', awal: x.is_beginning_balance === true || /saldo awal|beginning/i.test(String(x.description ?? x.type ?? '')) };
 }
 app.post('/api/costing/:proyek/tarik', zwrap(async (req, res) => {
   await cekAkses(req, 'cost', 'proses');
   const kode = req.params.proyek; const pRow = await repo.findByKode(db, 'project', kode); if (!pRow) throw bad('Proyek tidak ditemukan.', 404);
   const p = pRow.data;
+  if (proyekNA(kode, p.projectName)) throw bad(`Proyek ${kode} adalah proyek "N/A" Zahir (transaksi tanpa proyek), tidak ditarik ke Project Costing.`);
   // bawaan: dari 1 Januari tahun sebelum proyek mulai (uang muka/biaya awal sering sebelum tanggal mulai) s.d. hari ini; seluruh baris buku besar proyek diganti
   const d2 = isDate(req.body?.sampai) ? req.body.sampai : L.hariIni(); const rentang = isDate(req.body?.dari);
   const d1 = rentang ? req.body.dari : `${Number(String(isDate(p.startDate) && p.startDate <= d2 ? p.startDate : d2).slice(0, 4)) - 1}-01-01`;
@@ -1894,46 +1918,55 @@ app.post('/api/costing/:proyek/tarik', zwrap(async (req, res) => {
   const mentah = await zList(ctx, '/api/v2/reports/general_ledger', 60, { period: 'daily', 'date[$gte]': d1, 'date[$lte]': d2, 'project[code][$gte]': kode, 'project[code][$lte]': kode, label_currency: 'Base Currency', display_currency: 'amount', 'isort[transaction.date]': '1', 'isort[sign]': '1', 'isort[transaction.number]': '1' });
   const rab = (await db.q(`SELECT * FROM rab_items WHERE project_code = $1`, [kode])).rows.map(r => repo.toLegacyRow('rab', repo.rowToDoc('rab', r)));
   const akunJasa = new Set(rab.filter(r => r.data.type === 'Jasa' && r.data.accountCode).map(r => String(r.data.accountCode)));
-  const awalan = String(set.akunBiaya || '5,6').split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
+  const awalan = awalanBiaya(set);
   const baris = mentah.flatMap(r => barisGL(r)).map(normGL).filter(x => !x.awal && x.akun && (akunJasa.has(x.akun) || awalan.some(a => x.akun.startsWith(a))) && Math.abs(x.debit - x.kredit) > 0.004);
   if (mentah.length && !baris.length && !mentah.flatMap(r => barisGL(r)).some(x => normGL(x).akun)) { await L.catat(db, siapa(req).nama, 'tarik buku besar Zahir', 'cost', kode, 'Baris buku besar tidak terbaca. Contoh field: ' + JSON.stringify(mentah[0]).slice(0, 1500), false); throw bad('Format buku besar Zahir belum dikenali. Contoh respons dicatat di Riwayat aktivitas (Integrasi Zahir).'); }
   const c = await db.connect(); let n = 0, total = 0;
   try {
     await c.query('BEGIN');
-    if (rentang) await c.query(`DELETE FROM project_costs WHERE source = 'GL Zahir' AND project_code = $1 AND date BETWEEN $2 AND $3`, [kode, d1, d2]);
-    else await c.query(`DELETE FROM project_costs WHERE source = 'GL Zahir' AND project_code = $1`, [kode]);
+    // buku besar sudah memuat faktur pembelian, kas keluar, dan jurnal: baris "Faktur Zahir" lama proyek ini diganti supaya tidak terhitung dua kali
+    if (rentang) await c.query(`DELETE FROM project_costs WHERE source IN ('GL Zahir', 'Faktur Zahir', 'Kas Keluar Zahir') AND project_code = $1 AND date BETWEEN $2 AND $3`, [kode, d1, d2]);
+    else await c.query(`DELETE FROM project_costs WHERE source IN ('GL Zahir', 'Faktur Zahir', 'Kas Keluar Zahir') AND project_code = $1`, [kode]);
+    const perJenis = {};
     for (const x of baris) {
       const pos = rab.find(r => r.data.type === 'Jasa' && String(r.data.accountCode) === x.akun) || (x.produk && rab.find(r => r.data.itemCode === x.produk)) || null;
-      const v = Math.round((x.debit - x.kredit) * 100) / 100; total += v; n++;
+      const v = Math.round((x.debit - x.kredit) * 100) / 100; total += v; n++; perJenis[x.jenis] = (perJenis[x.jenis] || 0) + 1;
       await L.tambah(c, 'cost', { projectCode: kode, costCode: x.akun, accountCode: x.akun, description: `${x.no ? x.no + ' · ' : ''}${x.ket || x.namaAkun}`.slice(0, 300), costType: 'Actual', amount: v, date: x.tgl || d2, status: 'Posted', source: 'GL Zahir', zahirRef: x.no, ...(pos ? { rabLine: String(pos.id) } : {}) }, siapa(req).nama);
     }
-    const cur = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {}; cur[kode] = { waktu: new Date().toISOString(), dari: d1, sampai: d2, baris: n, total };
+    const cur = (await c.query(`SELECT v FROM pengaturan WHERE k = 'gl_sinkron'`)).rows[0]?.v || {}; cur[kode] = { waktu: new Date().toISOString(), dari: d1, sampai: d2, baris: n, total, perJenis };
+    req._perJenis = perJenis;
     await c.query(`INSERT INTO pengaturan (k, v) VALUES ('gl_sinkron', $1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [cur]);
     await L.catat(c, siapa(req).nama, 'tarik buku besar Zahir', 'cost', kode, `${d1} s.d. ${d2}: ${n} baris biaya, total ${Math.round(total)}`);
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
-  res.json({ baris: n, total, dari: d1, sampai: d2, pesan: `Buku besar Zahir ditarik: ${n} baris biaya (${d1} s.d. ${d2}).` });
+  const rinci = Object.entries(req._perJenis || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ');
+  res.json({ baris: n, total, dari: d1, sampai: d2, perJenis: req._perJenis || {}, pesan: `Buku besar Zahir ditarik: ${n} baris biaya (${d1} s.d. ${d2})${rinci ? ` — ${rinci}` : ''}.` });
 }));
 app.post('/api/zahir/biaya', zwrap(async (req, res) => {
   await cekAkses(req, 'cost', 'proses');
   const d1 = String(req.body?.dari || ''), d2 = String(req.body?.sampai || ''); if (!isDate(d1) || !isDate(d2) || d1 > d2) throw bad('Periode tidak valid.');
   const ctx = await bukaZahir(req); const { mentah, ep } = await lapZahir(ctx, LAP.LAPORAN.pembelian, d1, d2);
   const peta = {}; const rows = LAP.seragam(mentah.flatMap(r => LAP.pecah(r)), peta);
-  const proyek = (await db.q(`SELECT * FROM projects`)).rows.map(r => repo.toLegacyRow('project', repo.rowToDoc('project', r)));
-  const cocok = r => (proyek.find(p => r.zid_area && p.data.zahirId === r.zid_area) || proyek.find(p => r.kode_area && p.kode.toLowerCase() === r.kode_area.toLowerCase()) || proyek.find(p => r.nama_area && String(p.data.projectName || '').toLowerCase() === r.nama_area.toLowerCase()) || {}).kode;
+  const proyek = (await db.q(`SELECT * FROM projects`)).rows.map(r => repo.toLegacyRow('project', repo.rowToDoc('project', r))).filter(p => !proyekNA(p.kode, p.data.projectName));
+  const cocok = r => proyekNA(r.kode_area, r.nama_area) ? '' : (proyek.find(p => r.zid_area && p.data.zahirId === r.zid_area) || proyek.find(p => r.kode_area && p.kode.toLowerCase() === r.kode_area.toLowerCase()) || proyek.find(p => r.nama_area && String(p.data.projectName || '').toLowerCase() === r.nama_area.toLowerCase()) || {}).kode;
   const grup = new Map(); let tanpa = 0;
   for (const r of rows) { const pk = cocok(r); if (!pk) { tanpa++; continue; } const k = `ZPI-${r.nomor}-${pk}`; const g = grup.get(k) || { projectCode: pk, nomor: r.nomor, tanggal: r.tanggal, pemasok: r.nama_pemasok, nilai: 0 }; g.nilai += r.nilai; grup.set(k, g); }
+  // kas keluar Zahir (/api/v2/cash_outs): baris berproyek pada akun biaya (awalan Pengaturan, bawaan 5/6/7/9), dijumlahkan per bukti × proyek
+  const set = await L.pengaturan(db); let kk = { baris: [], ep: '' };
+  try { kk = await tarikKasKeluarZahir(ctx, d1, d2, set); } catch (e) { if (e.zahirLogin) throw e; if (e.http !== 404) throw e; kk.ep = 'cash_outs tidak tersedia'; }
+  for (const r of kk.baris) { if (!r.projectCode) { tanpa++; continue; } const k = `ZKK-${r.receiptNumber}-${r.projectCode}`; const g = grup.get(k) || { kas: true, projectCode: r.projectCode, nomor: r.receiptNumber, tanggal: r.receiptDate, pemasok: r.vendor, nilai: 0 }; g.nilai += r.amount; grup.set(k, g); }
   const u = siapa(req); let baru = 0, ubah = 0; const c = await db.connect();
   try {
     await c.query('BEGIN');
     for (const [k, g] of grup) {
-      const data = { projectCode: g.projectCode, costCode: 'PI', description: `Faktur pembelian ${g.nomor}${g.pemasok ? ' — ' + g.pemasok : ''}`, costType: 'Actual', amount: Math.round(g.nilai * 100) / 100, date: g.tanggal || d2, status: 'Posted', source: 'Faktur Zahir', zahirNumber: g.nomor };
+      const data = g.kas ? { projectCode: g.projectCode, costCode: 'KK', description: `Kas keluar ${g.nomor}${g.pemasok ? ' — ' + g.pemasok : ''}`, costType: 'Actual', amount: Math.round(g.nilai * 100) / 100, date: g.tanggal || d2, status: 'Posted', source: 'Kas Keluar Zahir', zahirNumber: g.nomor }
+        : { projectCode: g.projectCode, costCode: 'PI', description: `Faktur pembelian ${g.nomor}${g.pemasok ? ' — ' + g.pemasok : ''}`, costType: 'Actual', amount: Math.round(g.nilai * 100) / 100, date: g.tanggal || d2, status: 'Posted', source: 'Faktur Zahir', zahirNumber: g.nomor };
       const ada = await L.cariKode(c, 'cost', k, true); if (ada) { await L.ubahData(c, 'cost', ada.id, { ...ada.data, ...data }); ubah++; } else { await L.tambah(c, 'cost', data, u.nama, k); baru++; }
     }
-    await L.catat(c, u.nama, 'tarik biaya Zahir', 'cost', null, `${d1} s.d. ${d2}: ${baru} baru, ${ubah} diperbarui, ${tanpa} baris tanpa proyek CMS (${ep})`);
+    await L.catat(c, u.nama, 'tarik biaya Zahir', 'cost', null, `${d1} s.d. ${d2}: ${baru} baru, ${ubah} diperbarui, ${tanpa} baris tanpa proyek CMS (${ep} + ${kk.ep})`);
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
-  res.json({ baru, ubah, tanpaProyek: tanpa, faktur: new Set(rows.map(r => r.nomor)).size, ep, peta, contoh: req.body?.cek ? mentah.slice(0, 2) : undefined });
+  res.json({ baru, ubah, tanpaProyek: tanpa, faktur: new Set(rows.map(r => r.nomor)).size, kasKeluar: new Set(kk.baris.filter(r => r.projectCode).map(r => r.receiptNumber)).size, kasKeluarEp: kk.ep, ep, peta, contoh: req.body?.cek ? mentah.slice(0, 2) : undefined });
 }));
 // ---- actual & penerimaan dari transaksi Zahir: Purchase Receipt + Purchase Invoice ----
 // aturan: semua baris Receipt dihitung; baris Invoice dihitung hanya bila TIDAK berasal dari Receipt (invoice tarik PO / langsung),
@@ -1985,7 +2018,7 @@ async function tarikPembelianZahir(ctx, d1, d2) {
   catch (e) { if (e.zahirLogin) throw e; if (e.http !== 404) throw e; }
   const [dRec, dInv] = [await detailSemua(ctx, '/api/v2/purchases_receipts', rec), await detailSemua(ctx, '/api/v2/purchases_invoices', inv)];
   const proyek = (await db.q(`SELECT kode, zahir_id FROM projects`)).rows;
-  const kodeProyek = p => { if (!p) return ''; const a = proyek.find(x => p.id && x.zahir_id === String(p.id)) || proyek.find(x => p.code && x.kode.toLowerCase() === String(p.code).toLowerCase()); return a ? a.kode : ''; };
+  const kodeProyek = p => { if (!p || proyekNA(p.code, p.name)) return ''; const a = proyek.find(x => p.id && x.zahir_id === String(p.id)) || proyek.find(x => p.code && x.kode.toLowerCase() === String(p.code).toLowerCase()); return a ? a.kode : ''; };
   const norm = [];
   const tambah = (sumber, h, line, i) => {
     const kurs = N(h.exchange_rate) || 1, qty = N(line.quantity), pr = line.product || {};
@@ -1999,7 +2032,36 @@ async function tarikPembelianZahir(ctx, d1, d2) {
   for (const h of dRec) (h.line_items || []).forEach((l, i) => tambah('receipt', h, l, i));
   let lewat = 0;
   for (const h of dInv) (h.line_items || []).forEach((l, i) => { if (sumberBaris(l, h) === 'receipt') { lewat++; return; } tambah('invoice', h, l, i); });
-  return { norm, ep: `purchases_receipts (${dRec.length}) + purchases_invoices (${dInv.length}, ${lewat} baris dari receipt dilewati)` };
+  // kas keluar berproyek (akun biaya) ikut sebagai actual; yang tanpa proyek / proyek N/A tidak dibawa
+  let kk = { baris: [], n: 0, ep: 'cash_outs tidak tersedia' };
+  try { kk = await tarikKasKeluarZahir(ctx, d1, d2, await L.pengaturan(db), kodeProyek); } catch (e) { if (e.zahirLogin) throw e; if (e.http !== 404) throw e; }
+  norm.push(...kk.baris.filter(r => r.projectCode));
+  return { norm, ep: `purchases_receipts (${dRec.length}) + purchases_invoices (${dInv.length}, ${lewat} baris dari receipt dilewati) + ${kk.ep}` };
+}
+// ---- kas keluar Zahir: GET /api/v2/cash_outs (daftar) + /api/v2/cash_outs/:id (rincian). Dibaca longgar: baris di line_items/details/items/…,
+// nilai dari amount/debit/…, proyek dari baris atau kepala bukti. Hanya akun biaya (awalan Pengaturan) yang dihitung. ----
+async function tarikKasKeluarZahir(ctx, d1, d2, set, kodeProyekFn) {
+  const daftar = await daftarTransaksi(ctx, '/api/v2/cash_outs', d1, d2);
+  const det = await detailSemua(ctx, '/api/v2/cash_outs', daftar);
+  let kodeProyek = kodeProyekFn;
+  if (!kodeProyek) { const proyek = (await db.q(`SELECT kode, zahir_id, project_name FROM projects`)).rows.filter(x => !proyekNA(x.kode, x.project_name));
+    kodeProyek = p => { if (!p || proyekNA(p.code, p.name)) return ''; const a = proyek.find(x => p.id && x.zahir_id === String(p.id)) || proyek.find(x => p.code && x.kode.toLowerCase() === String(p.code).toLowerCase()); return a ? a.kode : ''; }; }
+  const baris = [];
+  for (const h of det) {
+    const kurs = N(h.exchange_rate) || 1, nomor = String(h.number || h.code || h.id || '').slice(0, 120), tgl = String(h.date || '').slice(0, 10) || d2;
+    const penerima = String(h.contact?.name || h.payee?.name || h.payee || h.supplier?.name || h.paid_to || '').slice(0, 300);
+    const lines = ['line_items', 'details', 'items', 'accounts', 'entries', 'lines'].map(k => h[k]).find(a => Array.isArray(a) && a.length);
+    // bentuk Zahir: line_items[].amount sudah dalam mata uang dasar (amount_origin = mata uang asli); kurs hanya dipakai bila amount_origin tidak ada
+    const daftarB = lines ? lines.map(l => ({ project: l.project || h.project, akun: l.account || {}, nilai: angkaPertama(l.amount, l.debit, l.value, l.subtotal, l.total, l.nominal), dasar: l.amount_origin != null, ket: l.note || l.description || l.memo || h.description || '' }))
+      : [{ project: h.project, akun: {}, nilai: angkaPertama(h.cash?.amount, h.amount, h.total, h.grand_total, h.total_amount), dasar: h.cash?.amount_origin != null, ket: h.description || h.memo || '' }];
+    daftarB.forEach((l, i) => {
+      if (!akunBiayaOk(set, l.akun.code ?? l.akun.account_code)) return;
+      const v = Math.round(N(l.nilai) * (l.dasar ? 1 : kurs) * 100) / 100; if (!v) return;
+      baris.push({ kode: `ZKK-${h.id}-${i + 1}`.slice(0, 120), receiptNumber: nomor, receiptDate: tgl, projectCode: kodeProyek(l.project), vendor: penerima, warehouse: '', itemCode: String(l.akun.code || '').slice(0, 80),
+        material: String(l.ket || l.akun.name || 'Kas keluar').slice(0, 200), qty: 1, unit: '', unitPrice: v, amount: v, zahirProductId: '', zahirId: String(h.id || '').slice(0, 80), status: String(h.status || 'approved'), sumber: 'kaskeluar', poNumber: '' });
+    });
+  }
+  return { baris, n: det.length, ep: `cash_outs (${det.length})` };
 }
 async function tarikReceiptLaporan(ctx, d1, d2) {
   let mentah = [], ep = '';

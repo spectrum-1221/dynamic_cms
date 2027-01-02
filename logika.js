@@ -9,7 +9,7 @@ const repo = require('./repo');
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const N = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const hariIni = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const PENGATURAN_AWAL = { akunPendapatan: '', tingkat2: 0, tingkat3: 0, companyName: '', currency: 'IDR', warningAt: 80, criticalAt: 90, strictBudget: false, defaultApprover: 'Project Director', poStatus: 'draft', poGudang: '', nomorPR: 'PR-{####}', nomorPO: 'PO-{####}', akunBiaya: '5,6' };
+const PENGATURAN_AWAL = { akunPendapatan: '', tingkat2: 0, tingkat3: 0, companyName: '', currency: 'IDR', warningAt: 80, criticalAt: 90, strictBudget: false, defaultApprover: 'Project Director', poStatus: 'draft', poGudang: '', nomorPR: 'PR-{####}', nomorPO: 'PO-{####}', akunBiaya: '5,6,7,9' };
 
 async function ambil(c, modul) { return repo.fetchModul(c, modul); }
 const cx = c => (c && c.query) ? c : { query: (t, p) => db.q(t, p) };
@@ -813,6 +813,7 @@ async function dasbor(filterProyek = '') {
         menunggu: all.approval.filter(a => a.status === 'Menunggu').length, kontrak: all.project.reduce((s, p) => s + N(p.contractValue), 0) },
       budget: { total: budget, terpakai: used, sisa: budget - used, persen: budget ? Math.min(100, used / budget * 100) : 0 },
       alerts: alerts.slice(0, 10), proyek, material: rab.slice(0, 8),
+      jenisRab: await lapKelompok(c, filterProyek),   // panel Budget per Jenis RAB (sama dengan laporan)
       tender: { aktif: tnd.aktif, nilai: tnd.nilai },
     };
   } finally { c.release(); }
@@ -827,7 +828,7 @@ function hitungCosting(all, projectCode, set) {
   const p = all.project.find(x => x.projectCode === projectCode); if (!p) throw bad('Proyek tidak ditemukan.', 404);
   const rab = all.rab.filter(r => r.projectCode === projectCode).sort((a, b) => String(a.rabDoc).localeCompare(String(b.rabDoc)) || N(a.line) - N(b.line));
   let biaya = all.cost.filter(x => x.projectCode === projectCode && x.status !== 'Cancelled' && x.costType !== 'Commitment');
-  if (biaya.some(x => x.source === 'GL Zahir')) biaya = biaya.filter(x => x.costCode !== 'PI' && !['Penerimaan PO', 'Opname Subkon'].includes(x.source));   // buku besar sudah memuat faktur pembelian & tagihan jasa/subkon: jangan dobel
+  if (biaya.some(x => x.source === 'GL Zahir')) biaya = biaya.filter(x => x.costCode !== 'PI' && !['Faktur Zahir', 'Kas Keluar Zahir'].includes(x.source) && !['Penerimaan PO', 'Opname Subkon'].includes(x.source));   // buku besar sudah memuat faktur pembelian & tagihan jasa/subkon: jangan dobel
   const pos = rab.map(r => ({ id: r.id, rabDoc: r.rabDoc || '', line: N(r.line), type: r.type || 'Barang', material: r.material, kode: r.type === 'Jasa' ? r.accountCode || '' : r.itemCode || '', wbs: r.wbs || '', unit: r.unit,
     budget: N(r.budgetQty) * N(r.unitPrice), po: 0, actual: 0, sumber: [] }));
   const cariPos = (material, type, rabDoc) => pos.find(x => x.material === material && x.type === (type === 'Jasa' ? 'Jasa' : 'Barang') && (!rabDoc || !x.rabDoc || x.rabDoc === rabDoc));
@@ -946,10 +947,30 @@ async function lapJejak(c) {
       Dipakai: R(b.pakai), 'Sisa RAB': R(sisaRab), 'Sisa budget': b.rab ? Math.round(sisaRab * (b.rabNilai / b.rab) * 100) / 100 : 0, '% diterima': b.po ? Math.round(b.terimaPo / b.po * 1000) / 10 : 0, Stok: R(stok.get(b.nama.toLowerCase()) || 0), Status: status };
   });
 }
+// laporan Budget per Jenis RAB: nilai budget RAB per proyek × jenis baris RAB (kelompok produk Zahir)
+// kelompok = pilihan kelompok di baris RAB; bila kosong diambil dari kelompok produk barangnya (master produk / inventori)
+async function lapKelompok(c, filterProyek = '') {
+  const all = await ambilModul(c, ['project', 'rab', 'procurement'], filterProyek), set = await pengaturan(c);
+  const nmP = new Map(all.project.map(p => [p.projectCode, p.projectName])), label = k => k ? `${k}${nmP.get(k) ? ' — ' + nmP.get(k) : ''}` : '(tanpa proyek)';
+  const byZid = new Map(), byKode = new Map();
+  for (const r of (await c.query(`SELECT zid, lower(kode) AS kode, kategori FROM master_products WHERE kategori <> ''`)).rows) { byZid.set(r.zid, r.kategori); if (r.kode && !byKode.has(r.kode)) byKode.set(r.kode, r.kategori); }
+  for (const r of (await c.query(`SELECT lower(item_code) AS kode, kategori FROM inventory_items WHERE kategori <> '' AND item_code <> ''`)).rows) if (!byKode.has(r.kode)) byKode.set(r.kode, r.kategori);
+  const kelOf = r => String(r.kelompok || '').trim() || (r.zahirProductId && byZid.get(String(r.zahirProductId))) || (r.itemCode && byKode.get(String(r.itemCode).toLowerCase())) || (r.type === 'Jasa' ? '(Jasa / akun biaya)' : '(Tanpa jenis)');
+  const peta = new Map(), totP = new Map();
+  for (const r of hitung('rab', all.rab, all, set)) {
+    const kel = kelOf(r), k = r.projectCode + '\u0000' + kel.toLowerCase(), v = N(r.budgetAmount);
+    let b = peta.get(k); if (!b) peta.set(k, b = { pj: r.projectCode, kel, n: 0, barang: 0, jasa: 0, v: 0 });
+    b.n++; if (r.type === 'Jasa') b.jasa++; else b.barang++; b.v += v; totP.set(r.projectCode, (totP.get(r.projectCode) || 0) + v);
+  }
+  return [...peta.values()].sort((a, b) => label(a.pj).localeCompare(label(b.pj), 'id', { numeric: true }) || b.v - a.v).map(b => ({
+    Proyek: label(b.pj), 'Jenis RAB': b.kel, 'Baris RAB': b.n, Barang: b.barang, Jasa: b.jasa, 'Nilai budget': Math.round(b.v * 100) / 100,
+    '% dari RAB proyek': totP.get(b.pj) ? Math.round(b.v / totP.get(b.pj) * 1000) / 10 : 0 }));
+}
 async function laporan(jenis) {
   const c = await db.connect();
   try {
     if (jenis === 'jejak') return await lapJejak(c);
+    if (jenis === 'kelompok') return await lapKelompok(c);
     const def = MODUL[jenis];
     if (!DEPS_LAPORAN[jenis] && !def) throw bad('Laporan tidak dikenal.', 404);
     const mods = DEPS_LAPORAN[jenis] || ['project', jenis, ...(jenis === 'project' ? ['progress'] : [])];
@@ -958,7 +979,7 @@ async function laporan(jenis) {
     const nama = kode => (all.project.find(p => p.projectCode === kode) || {}).projectName || '';
     const label = kode => kode ? `${kode}${nama(kode) ? ' — ' + nama(kode) : ''}` : '';
     if (jenis === 'receipt') return receipts.map(r => ({
-      Tanggal: r.receiptDate || '', 'No. Receipt': r.receiptNumber || r.kode, Sumber: r.sumber === 'invoice' ? 'Faktur (tanpa receipt)' : 'Receipt', 'No. PO': r.poNumber || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '',
+      Tanggal: r.receiptDate || '', 'No. Receipt': r.receiptNumber || r.kode, Sumber: r.sumber === 'invoice' ? 'Faktur (tanpa receipt)' : r.sumber === 'kaskeluar' ? 'Kas keluar' : 'Receipt', 'No. PO': r.poNumber || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '',
       Gudang: r.warehouse || '', 'Kode barang': r.itemCode || '', Material: r.material || '', Qty: r.qty, Satuan: r.unit || '', Harga: r.unitPrice, Nilai: r.amount, Status: r.status || 'Posted',
     }));
     const cocokRec = (r, rab) => (!rab.projectCode || r.projectCode === rab.projectCode) && (
@@ -1098,8 +1119,8 @@ async function hapusRabDoc(kode, user) {
   const c = await db.connect();
   try {
     await c.query('BEGIN'); const d = await cariKode(c, 'rabdoc', kode, true); if (!d) throw bad('Dokumen RAB tidak ditemukan.', 404);
-    const sub = (await c.query(`SELECT string_agg(kode, ', ' ORDER BY kode) AS k, count(*)::int AS n FROM rab_docs WHERE parent_rab = $1`, [kode])).rows[0];
-    if (sub.n) throw bad(`RAB ${kode} masih menjadi induk ${sub.n} sub-RAB (${sub.k}). Lepaskan atau hapus sub-RAB-nya dulu.`);
+    // fitur sub-RAB sudah tidak ditampilkan: RAB lama yang masih menunjuk RAB ini sebagai induk dilepaskan otomatis
+    await c.query(`UPDATE rab_docs SET parent_rab = '' WHERE parent_rab = $1`, [kode]);
     const prs = await ambil(c, 'procurement'); const l = (await c.query(`SELECT * FROM rab_items WHERE rab_doc = $1 FOR UPDATE`, [kode])).rows.map(r => repo.toLegacyRow('rab', repo.rowToDoc('rab', r)));
     const dipakai = l.find(r => pakai(r.data, prs) > 0); if (dipakai) throw bad(`RAB ${kode} tidak bisa dihapus: "${dipakai.data.material}" sudah terpakai/dipesan.`);
     await c.query(`DELETE FROM rab_items WHERE rab_doc = $1`, [kode]); await repo.deleteModul(c, 'rabdoc', d.id);

@@ -1,6 +1,6 @@
 {
   "name": "dynamic-cms",
-  "version": "1.12.0",
+  "version": "1.15.1",
   "description": "Dynamic CMS (Contractor Management System) — proyek, RAB, procurement, stok, progress & approval di PostgreSQL sendiri; master & biaya dibaca dari Zahir, PO dikirim ke Zahir.",
   "scripts": {
     "start": "node mulai.js",
@@ -48,6 +48,7 @@
       "cadangan.js",
       "impor.js",
       "fitur.js",
+      "cetak.js",
       "lisensi.js",
       "logika.js",
       "laporan.js",

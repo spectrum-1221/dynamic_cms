@@ -373,7 +373,7 @@ async function upsertPurchaseReceipts(c, rows) {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
        ON CONFLICT (kode) DO UPDATE SET receipt_number=EXCLUDED.receipt_number, receipt_date=EXCLUDED.receipt_date, project_code=EXCLUDED.project_code, vendor=EXCLUDED.vendor, warehouse=EXCLUDED.warehouse, item_code=EXCLUDED.item_code, material=EXCLUDED.material, qty=EXCLUDED.qty, unit=EXCLUDED.unit, unit_price=EXCLUDED.unit_price, amount=EXCLUDED.amount, zahir_product_id=EXCLUDED.zahir_product_id, zahir_id=EXCLUDED.zahir_id, status=EXCLUDED.status, sumber=EXCLUDED.sumber, po_number=EXCLUDED.po_number, diambil=now()
        RETURNING (xmax = 0) AS inserted`,
-      [S(r.kode), S(r.receiptNumber), D(r.receiptDate), S(r.projectCode), S(r.vendor), S(r.warehouse), S(r.itemCode), S(r.material), N(r.qty), S(r.unit), N(r.unitPrice), N(r.amount), S(r.zahirProductId), S(r.zahirId), S(r.status || 'Posted'), r.sumber === 'invoice' ? 'invoice' : 'receipt', S(r.poNumber)]
+      [S(r.kode), S(r.receiptNumber), D(r.receiptDate), S(r.projectCode), S(r.vendor), S(r.warehouse), S(r.itemCode), S(r.material), N(r.qty), S(r.unit), N(r.unitPrice), N(r.amount), S(r.zahirProductId), S(r.zahirId), S(r.status || 'Posted'), ['invoice', 'kaskeluar'].includes(r.sumber) ? r.sumber : 'receipt', S(r.poNumber)]
     );
     if (res.rows[0]?.inserted) baru++; else ubah++;
   }
