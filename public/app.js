@@ -3439,6 +3439,7 @@ async function pgDesainDok(modul) {
         <label class="dd-warna" title="Warna huruf">A<input type="color" data-cmd="foreColor" value="#1f2933"></label><label class="dd-warna bg" title="Warna latar">A<input type="color" data-cmd="hiliteColor" value="#fff3bf"></label>
         ${[['justifyLeft', '⯇', 'Rata kiri'], ['justifyCenter', '≡', 'Tengah'], ['justifyRight', '⯈', 'Rata kanan'], ['justifyFull', '☰', 'Rata kiri-kanan'], ['insertOrderedList', '1.', 'Daftar bernomor'], ['insertUnorderedList', '•', 'Daftar'], ['outdent', '⇤', 'Kurangi indentasi'], ['indent', '⇥', 'Tambah indentasi'], ['insertHorizontalRule', '―', 'Garis'], ['undo', '↶', 'Urungkan'], ['redo', '↷', 'Ulangi']].map(([c, l, tt]) => `<button type="button" data-cmd="${c}" title="${tt}">${l}</button>`).join('')}
         <button type="button" id="ddGbr" title="Sisipkan gambar">Gambar</button><input type="file" id="ddGbrF" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+        <span class="dd-tblx" id="ddTblX" hidden><button type="button" data-tx="barisAtas" title="Sisipkan baris di atas">+ Baris ↑</button><button type="button" data-tx="barisBawah" title="Sisipkan baris di bawah">+ Baris ↓</button><button type="button" data-tx="kolomKiri" title="Sisipkan kolom di kiri">+ Kolom ←</button><button type="button" data-tx="kolomKanan" title="Sisipkan kolom di kanan">+ Kolom →</button><button type="button" data-tx="hapusBaris" title="Hapus baris">− Baris</button><button type="button" data-tx="hapusKolom" title="Hapus kolom">− Kolom</button><button type="button" data-tx="ratakan" title="Samakan lebar semua kolom">Lebar sama</button><button type="button" data-tx="hapusTabel" title="Hapus tabel">Hapus tabel</button></span>
         <span class="dd-tbl"><button type="button" id="ddTbl" title="Sisipkan tabel">Tabel</button><span id="ddTblF" hidden>baris <input id="ddTblR" type="number" min="1" max="30" value="2"> kolom <input id="ddTblK" type="number" min="1" max="12" value="3"> <button type="button" id="ddTblOk">Sisipkan</button></span></span>
       </div>
       <div class="dd-kertas">${DDK.mode === 'html' ? `<textarea id="ddSrc" spellcheck="false"${bisa ? '' : ' readonly'}>${esc(html)}</textarea>` : DDK.mode === 'pratinjau' ? `<div class="dd-doc" id="ddPrev"></div>` : `<div class="dd-doc" id="ddEd" contenteditable="${bisa}" spellcheck="false">${DOK.bersihkan(html)}</div>`}</div>
@@ -3466,6 +3467,7 @@ async function pgDesainDok(modul) {
   if ($('#ddPrev')) { const cth = DOK.contoh(DDK.jenis); $('#ddPrev').innerHTML = DOK.render(DDK.buffer ?? html, { ...cth, company: k.name || k.logo ? { ...k } : cth.company }); }
   if (DDK.buffer != null) { if (ed) ed.innerHTML = DOK.bersihkan(DDK.buffer); if (src) src.value = DDK.buffer; }
   const simpanPos = () => { const s = getSelection(); if (ed && s.rangeCount && ed.contains(s.anchorNode)) DDK.range = s.getRangeAt(0).cloneRange(); };
+  if (ed && bisa) aturTabelEditor(ed, () => { simpanPos(); });
   if (ed) { ['keyup', 'mouseup', 'input'].forEach(ev => ed.addEventListener(ev, simpanPos)); ed.addEventListener('paste', e => { const h = e.clipboardData?.getData('text/html'); if (h) { e.preventDefault(); document.execCommand('insertHTML', false, DOK.bersihkan(h)); } }); }
   const sisip = teks => {
     if (src) { const a = src.selectionStart ?? src.value.length; src.setRangeText(teks, a, src.selectionEnd ?? a, 'end'); src.focus(); return; }
@@ -3505,4 +3507,46 @@ async function pgDesainDok(modul) {
   if ($('#kpLogoX')) $('#kpLogoX').onclick = () => { logo = ''; $('.dd-logo').innerHTML = '<span class="muted small">Belum ada logo</span>'; };
   if ($('#kpSimpan')) $('#kpSimpan').onclick = async () => { const b = { logo }; $('#page').querySelectorAll('[data-kp]').forEach(i => { b[i.dataset.kp] = i.value; });
     try { DOKT.kop = await api('/api/dok/kop', { method: 'PUT', body: b }); toast('Kop perusahaan disimpan.', 'sukses'); DDK.buffer = ambilHtml(); pgDesainDok(); } catch (x) { toast(x.message, 'galat'); } };
+}
+
+
+// ---- editor desain: geser garis kolom tabel (seperti Word) + alat tabel (sisip/hapus baris & kolom) ----
+function kolomLogis(cell) { let i = 0; for (const c of cell.parentElement.cells) { if (c === cell) return i; i += c.colSpan || 1; } return i; }
+function selPadaKolom(table, idx) { const out = []; for (const tr of table.rows) { let i = 0; for (const c of tr.cells) { if (i === idx) { out.push(c); break; } i += c.colSpan || 1; if (i > idx) break; } } return out; }
+function jumlahKolom(table) { return Math.max(0, ...[...table.rows].map(tr => [...tr.cells].reduce((s, c) => s + (c.colSpan || 1), 0))); }
+function aturTabelEditor(ed, berubah) {
+  const TEPI = 5; let drag = null;
+  const dekatTepi = (e) => { const td = e.target.closest?.('td,th'); if (!td || !ed.contains(td)) return null; const r = td.getBoundingClientRect(); const d = r.right - e.clientX; return d >= -3 && d <= TEPI ? td : null; };
+  ed.addEventListener('mousemove', e => { if (!drag) ed.classList.toggle('dd-geser', !!dekatTepi(e)); });
+  ed.addEventListener('mousedown', e => {
+    const td = dekatTepi(e); if (!td) return; e.preventDefault();
+    const table = td.closest('table'), idx = kolomLogis(td) + (td.colSpan || 1) - 1, n = jumlahKolom(table), tw = table.getBoundingClientRect().width;
+    // bekukan lebar semua kolom saat ini (persen terhadap lebar tabel) supaya yang lain tidak ikut melompat
+    const lebar = Array.from({ length: n }, (_, i) => { const c = selPadaKolom(table, i).find(x => (x.colSpan || 1) === 1); return c ? c.getBoundingClientRect().width : tw / n; });
+    const pasang = () => { for (let i = 0; i < n; i++) for (const c of selPadaKolom(table, i)) if ((c.colSpan || 1) === 1) c.style.width = (lebar[i] / tw * 100).toFixed(2) + '%'; };
+    table.style.tableLayout = 'fixed'; if (!table.style.width) table.style.width = '100%'; pasang();
+    drag = { table, idx, n, tw, lebar, pasang, x0: e.clientX, a0: lebar[idx], b0: lebar[idx + 1] }; ed.classList.add('dd-geser', 'dd-geser-aktif');
+  });
+  document.addEventListener('mousemove', e => {
+    if (!drag) return; const dx = e.clientX - drag.x0, min = 18;
+    if (drag.idx < drag.n - 1) { const tot = drag.a0 + drag.b0; drag.lebar[drag.idx] = Math.min(tot - min, Math.max(min, drag.a0 + dx)); drag.lebar[drag.idx + 1] = tot - drag.lebar[drag.idx]; drag.pasang(); }
+    else { const w = Math.max(80, Math.min(ed.clientWidth, drag.tw + dx)); drag.table.style.width = (w / ed.clientWidth * 100).toFixed(1) + '%'; }
+  });
+  document.addEventListener('mouseup', () => { if (!drag) return; drag = null; ed.classList.remove('dd-geser-aktif', 'dd-geser'); berubah(); });
+  // alat tabel: muncul saat kursor di dalam tabel
+  const sel = () => { const s = getSelection(); const n = s.anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement); const c = el?.closest?.('td,th'); return c && ed.contains(c) ? c : null; };
+  const segar = () => { const x = $('#ddTblX'); if (x) x.hidden = !sel(); };
+  ['keyup', 'mouseup', 'focus', 'click'].forEach(ev => ed.addEventListener(ev, segar)); document.addEventListener('selectionchange', segar);
+  const selBaru = (ref) => { const c = document.createElement(ref?.tagName === 'TH' ? 'th' : 'td'); c.setAttribute('style', ref?.getAttribute('style') || 'padding:5px 6px;border:1px solid #cfd8e3'); c.innerHTML = '&nbsp;'; return c; };
+  document.querySelectorAll('#ddTblX [data-tx]').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => {
+    const c = sel(); if (!c) return; const tr = c.parentElement, table = c.closest('table'), idx = kolomLogis(c);
+    const aksi = b.dataset.tx;
+    if (aksi === 'barisAtas' || aksi === 'barisBawah') { const baru = tr.cloneNode(true); baru.querySelectorAll('td,th').forEach(x => { x.innerHTML = '&nbsp;'; }); tr.parentElement.insertBefore(baru, aksi === 'barisAtas' ? tr : tr.nextSibling); }
+    else if (aksi === 'kolomKiri' || aksi === 'kolomKanan') { for (const row of table.rows) { const ref = selPadaKolom({ rows: [row] }, idx)[0] || row.cells[row.cells.length - 1]; if (!ref) continue; const baru = selBaru(ref); baru.style.width = ''; row.insertBefore(baru, aksi === 'kolomKiri' ? ref : ref.nextSibling); } }
+    else if (aksi === 'hapusBaris') { if (table.rows.length <= 1) table.remove(); else tr.remove(); }
+    else if (aksi === 'hapusKolom') { if (jumlahKolom(table) <= 1) table.remove(); else for (const x of selPadaKolom(table, idx)) { if ((x.colSpan || 1) > 1) x.colSpan -= 1; else x.remove(); } }
+    else if (aksi === 'ratakan') { const n = jumlahKolom(table); table.style.tableLayout = 'fixed'; for (const row of table.rows) for (const x of row.cells) x.style.width = ((x.colSpan || 1) / n * 100).toFixed(2) + '%'; }
+    else if (aksi === 'hapusTabel') table.remove();
+    segar(); berubah();
+  }; });
 }
