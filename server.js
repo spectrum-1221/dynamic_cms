@@ -638,6 +638,7 @@ const LAP = require('./laporan');
 const RULES = require('./public/rules');
 const ExcelJS = require('exceljs');
 const F = require('./fitur');   // VO, termin, subkon, revisi RAB, kurva S, lampiran (mendaftarkan kait ke logika)
+const CETAK = require('./cetak');   // cetak dokumen resmi: data, template, kop
 const { MODUL, LAPORAN } = require('./public/modul');
 const siapa = req => ({ nama: req.sesi.nama || req.sesi.username, username: req.sesi.username, id: req.sesi.pengguna_id });
 
@@ -1739,6 +1740,13 @@ app.post('/api/alat/:id/post-biaya', wrap(async (req, res) => { await cekAkses(r
 app.get('/api/cashflow', wrap(async (req, res) => { await cekAkses(req, 'cashflow', 'lihat'); res.json(await cachedRead(req, `cf:${req.query.proyek || ''}:${req.query.granularity || 'bulan'}`, () => F.cashflow({ projectCode: String(req.query.proyek || ''), granularity: String(req.query.granularity || 'bulan') }))); }));
 app.get('/api/penerimaan', wrap(async (req, res) => { await cekAkses(req, 'penerimaan', 'lihat'); res.json(await F.penerimaanDaftar({ projectCode: String(req.query.proyek || ''), q: String(req.query.q || '') })); }));
 app.get('/api/audit', wrap(async (req, res) => { await cekAkses(req, 'audit', 'lihat'); res.json(await F.auditDaftar(req.query || {})); }));
+// ---- cetak dokumen resmi: data per jenis (hak 'cetak' modul dokumennya), template & kop (ubah = Pengaturan) ----
+app.get('/api/dok/data/:jenis/:id', wrap(async (req, res) => { const m = CETAK.MODUL_JENIS[req.params.jenis]; if (!m) throw bad('Jenis dokumen tidak dikenal.', 404); await cekAkses(req, m, 'cetak'); res.json(await CETAK.dataDok(req.params.jenis, req.params.id, siapa(req))); }));
+app.get('/api/dok/template', wrap(async (req, res) => { res.json({ ...(await CETAK.bacaTemplate()), kop: await CETAK.kop() }); }));
+app.put('/api/dok/template/:jenis', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.simpanTemplate(req.params.jenis, req.body || {}, siapa(req))); }));
+app.post('/api/dok/template/:jenis/pakai', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.pakaiTemplate(req.params.jenis, String(req.body?.id || 'bawaan'), siapa(req))); }));
+app.delete('/api/dok/template/:jenis/:id', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.hapusTemplate(req.params.jenis, req.params.id, siapa(req))); }));
+app.put('/api/dok/kop', wrap(async (req, res) => { await cekAkses(req, 'settings', 'ubah'); res.json(await CETAK.simpanKop(req.body || {}, siapa(req))); }));
 // ---- lampiran: hak akses mengikuti modul dokumennya ----
 async function cekAksesLampiran(req, modul, tulis) { await cekAkses(req, modul, tulis ? 'ubah' : 'lihat'); }
 app.get('/api/lampiran', wrap(async (req, res) => { const m = String(req.query.modul || ''); await cekAksesLampiran(req, m, false); res.json(await F.daftarLampiran(m, String(req.query.ref || ''))); }));

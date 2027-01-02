@@ -520,6 +520,33 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.ok(aud.rows.length >= 2);
   });
 
+  it('cetak dokumen resmi: data per jenis, tanda tangan dari approval, template & kop buatan pengguna', async () => {
+    const D = require('../public/dokumen');
+    const po = (await A.api('/api/m/procurement')).find(p => p.status === 'PO Issued' && p.projectCode === PRJ);
+    const dPo = await A.api(`/api/dok/data/po/${po.id}`);
+    assert.strictEqual(dPo.number, po.poNumber); assert.strictEqual(dPo.pr_number, po.kode); assert.ok(dPo.items.length >= 1 && dPo.total > 0); assert.strictEqual(dPo.project.code, PRJ);
+    assert.ok(dPo.ttd.disetujui.nama, 'PR disetujui → nama penyetuju terisi');
+    const dPr = await A.api(`/api/dok/data/pr/${po.id}`); assert.strictEqual(dPr.number, po.kode);
+    const kb = await ambil('kasbon', x => x.projectCode === PRJ); const dKb = await A.api(`/api/dok/data/kasbon/${kb.id}`);
+    assert.deepStrictEqual([dKb.amount, dKb.settled, dKb.return], [1500000, 1200000, 300000]); assert.ok(dKb.ttd.disetujui.nama);
+    const bst = await ambil('bast', x => x.projectCode === PRJ); assert.strictEqual((await A.api(`/api/dok/data/bast/${bst.id}`)).maintenance_end, '2026-05-30');
+    const rabK = (await A.api('/api/rabdoc')).find(x => x.projectCode === PRJ).kode; const dRab = await A.api(`/api/dok/data/rab/${encodeURIComponent(rabK)}`);
+    assert.ok(dRab.items.length && dRab.total >= dRab.subtotal);
+    const spk = await ambil('subkon', x => x.projectCode === PRJ); if (spk) assert.strictEqual((await A.api(`/api/dok/data/spk/${spk.id}`)).vendor.name, spk.vendor);
+    const trm = await ambil('termin', x => x.projectCode === PRJ); if (trm) { const di = await A.api(`/api/dok/data/invoice/${trm.id}`); assert.strictEqual(di.total, trm.tagihan); }
+    await assert.rejects(A.api('/api/dok/data/xyz/1'), e => e.status === 404);
+    // semua template bawaan terisi tanpa sisa {isian}
+    for (const [j, d] of [['po', dPo], ['pr', dPr], ['kasbon', dKb], ['rab', dRab]]) assert.ok(!/\{[a-z_][\w.]*(\|[a-z]+)?\}/i.test(D.render(D.BAWAAN[j], d)), j);
+    // template & kop buatan pengguna (skrip/atribut on… dibuang)
+    const t = await A.api('/api/dok/template/po', { method: 'PUT', body: { nama: 'PO ringkas', html: '<h1 onclick="x()">PO {number}</h1><script>alert(1)</script><table><tr><td>{items.name}</td></tr></table>' } });
+    assert.strictEqual(t.pilih.po, t.template.id); assert.ok(!/script|onclick/i.test(t.template.html));
+    assert.strictEqual(D.render(t.template.html, dPo).match(/<tr>/g).length, dPo.items.length);
+    const kop = await A.api('/api/dok/kop', { method: 'PUT', body: { name: 'PT Uji', city: 'Bekasi', logo: 'data:image/png;base64,iVBORw0KGgo=' } });
+    assert.strictEqual(kop.city, 'Bekasi'); await assert.rejects(A.api('/api/dok/kop', { method: 'PUT', body: { logo: 'javascript:alert(1)' } }), /Logo/);
+    assert.strictEqual((await A.api(`/api/dok/data/po/${po.id}`)).company.name, 'PT Uji');
+    const h = await A.api(`/api/dok/template/po/${t.template.id}`, { method: 'DELETE' }); assert.ok(!h.pilih.po);
+  });
+
   it('langganan per data CMS: trial → hanya baca → lisensi ditempel; satu kode satu data; kuota pengguna', async () => {
     const db = require('../db'); const rid = (await A.api('/api/ruang')).aktif;
     await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ berlaku: '2020-01-01' }) } }), e => e.status === 400 && /berakhir/i.test(e.message));

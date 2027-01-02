@@ -667,7 +667,7 @@ async function rute() {
   pg.innerHTML = modeUI() === 'modern' ? SKEL_HAL : '<div class="empty">Memuat…</div>';
   try {
     if (HAL === 'procurement' && seg[1] && seg[2] === 'po') { location.hash = `#/po/${seg[1]}`; return; }
-    if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (HAL === 'cashflow') await pgCashflow(); else if (HAL === 'penerimaan') await pgPenerimaan(); else if (HAL === 'audit') await pgAudit(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings') await pgSetelan();
+    if (HAL === 'procurement' && seg[1]) await pgTransaksi(seg[1], false); else if (HAL === 'po' && seg[1] === 'baru') await pgPilihPR(); else if (HAL === 'po' && seg[1]) await pgTransaksi(seg[1], true); else if (HAL === 'users') await pgPengguna(); else if (HAL === 'project' && seg[1]) await pgProyek(seg[1]); else if (HAL === 'tender' && seg[1]) await pgTender(seg[1]); else if (HAL === 'rab' && seg[1]) await pgRab(decodeURIComponent(seg[1])); else if (HAL === 'dashboard') await pgDasbor(); else if (HAL === 'cost' && seg[1] !== 'daftar') await pgCosting(); else if (HAL === 'cashflow') await pgCashflow(); else if (HAL === 'penerimaan') await pgPenerimaan(); else if (HAL === 'audit') await pgAudit(); else if (MODUL[HAL]) await pgModul(HAL); else if (HAL === 'reports') await pgLaporan(seg[1], seg[2]); else if (HAL === 'integrasi') await pgIntegrasi(); else if (HAL === 'settings' && seg[1] === 'dokumen') await pgDesainDok(); else if (HAL === 'settings') await pgSetelan();
   } catch (e) { pg.innerHTML = `<div class="hint bad">${esc(e.message)}</div>`; }
 }
 
@@ -945,8 +945,14 @@ $('#page').addEventListener('click', e => {
 });
 $('#page').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('[data-tabel] tbody tr.dp-r')) { e.preventDefault(); pilihBaris(e.target); }
   if (e.key === 'Escape' && TAB.dpPilih && !$('#dpane')?.hidden) { TAB.dpPilih = ''; for (const x of document.querySelectorAll('#page tr.dp-sel')) x.classList.remove('dp-sel'); segarPanel(); } });
+// tombol cetak dokumen resmi per baris (template di Pengaturan → Desain dokumen cetak)
+const CETAK_MODUL = { procurement: [['pr', 'Cetak PR']], po: [['po', 'Cetak PO']], subkon: [['spk', 'Cetak SPK']], opname: [['opname', 'Cetak berita acara opname']], bast: [['bast', 'Cetak BAST']], termin: [['invoice', 'Cetak invoice'], ['kuitansi', 'Cetak kuitansi']], kasbon: [['kasbon', 'Cetak bukti kasbon']] };
+const tCetakDok = (j, id, judul, teks) => `<button class="btn small${teks ? '' : ' ikon'}" type="button" data-r="cetakDok" data-j="${j}" data-id="${esc(id)}" title="${esc(judul)}" aria-label="${esc(judul)}">${ik('cetak')}${teks ? esc(teks) : ''}</button>`;
 function aksiBaris(m, r) {
   const b = [];
+  const modCetak = m === 'procurement' && r.poNumber ? 'procurement' : m, izinCetak = { po: 'po', opname: 'subkon' }[m] || m;
+  if (m === 'rab' && TAB.tab === 'data' && boleh('rab', 'cetak')) b.push(tCetakDok('rab', r.kode, 'Cetak RAB'));
+  else if (CETAK_MODUL[modCetak] && boleh(izinCetak, 'cetak')) for (const [j, judul] of CETAK_MODUL[modCetak]) b.push(tCetakDok(j, r.id, judul, m === 'termin' ? (j === 'invoice' ? 'Invoice' : 'Kuitansi') : ''));
   if (m === 'rab' && TAB.tab === 'data') {
     b.push(`<button class="btn small" type="button" data-r="bukaRab" data-k="${esc(r.kode)}">${boleh('rab', 'ubah') ? 'Edit' : 'Buka'}</button>`);
     if (boleh('rab', 'hapus')) b.push(`<button class="btn small danger ikon" type="button" data-r="hapusRab" data-k="${esc(r.kode)}" title="Hapus ${esc(r.kode)}" aria-label="Hapus ${esc(r.kode)}">${TONG}</button>`);
@@ -1117,6 +1123,7 @@ $('#page').addEventListener('click', async e => {
     if (a === 'gantiPw') return gantiPassword(t);
     if (!r) return;
     if (r === 'lampiran') return dlgLampiran(t.dataset.lm, t.dataset.lr);
+    if (r === 'cetakDok') { busy(t, true, '…'); try { await cetakDok(t.dataset.j, t.dataset.id); } finally { busy(t, false); } return; }
     const m = modE(), row = (S.rows[m] || []).find(x => x.id === t.dataset.id);
     if (r === 'opname') return formModul('opname', null, { spkNo: row.spkNo });
     if (r === 'cairkanKasbon') { if (!(await ask(`Tandai kasbon ${row.kode} (${rp(row.amount)}) sudah dicairkan?`, 'Cairkan'))) return; busy(t, true, '…'); const x = await api(`/api/kasbon/${row.id}/cairkan`, { body: {} }); toast(x.pesan, 'sukses'); return segarkan(); }
@@ -2522,7 +2529,7 @@ async function pgSetelan() {
   const s = await api('/api/pengaturan'); const gud = await sumber('@gudang'); let akses = null; try { akses = await api('/api/auth/akses'); } catch {}
   const lic = S.boot.lisensi || {}, bisaLic = S.boot.pengguna.pemilik || S.boot.pengguna.peran === 'admin';
   const licHtml = panelLangganan(lic, bisaLic);
-  $('#page').innerHTML = `<div class="phead"><div><h2>Pengaturan</h2><p>Profil perusahaan, kebijakan kontrol anggaran, dan bawaan PO untuk data <b>${esc(S.boot.ruang.nama)}</b>.</p></div><div class="row">${boleh('settings', 'ubah') ? '<button class="btn primary" type="button" data-aksi="simpanSet">Simpan pengaturan</button>' : ''}</div></div>
+  $('#page').innerHTML = `<div class="phead"><div><h2>Pengaturan</h2><p>Profil perusahaan, kebijakan kontrol anggaran, dan bawaan PO untuk data <b>${esc(S.boot.ruang.nama)}</b>.</p></div><div class="row"><a class="btn" href="#/settings/dokumen">${ik('cetak')}Desain dokumen cetak</a>${boleh('settings', 'ubah') ? '<button class="btn primary" type="button" data-aksi="simpanSet">Simpan pengaturan</button>' : ''}</div></div>
   ${licHtml}
   <div class="grid2 even">
     <div class="panel"><h3 style="margin-bottom:12px">Profil perusahaan</h3><div class="fgrid">
@@ -3359,4 +3366,122 @@ async function pgAudit() {
     }
     if (e.target.closest('#audPrt')) return cetak('Audit Trail / Log Aktivitas', $('#page .tbl-wrap')?.innerHTML || '');
   };
+}
+
+
+/* ---------- Cetak dokumen resmi (template {field} — public/dokumen.js) ---------- */
+let DOKT = null;
+async function muatDokT(segar) { if (segar || !DOKT) DOKT = await api('/api/dok/template'); return DOKT; }
+function templateDok(jenis, t) { const id = t.pilih?.[jenis], x = id && (t.daftar?.[jenis] || []).find(y => y.id === id); return x ? x.html : DOK.BAWAAN[jenis]; }
+function bukaCetakDok(judul, isi, otomatis = true) {
+  const w = window.open('', '_blank'); if (!w) { toast('Izinkan pop-up untuk mencetak.', 'galat'); return; }
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(judul)}</title><style>
+@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font:12px/1.45 "Segoe UI",Arial,sans-serif;color:#1f2933;margin:0}
+.dok{width:186mm;margin:0 auto}.dok table{page-break-inside:auto}.dok tr{page-break-inside:avoid}.dok img{max-width:100%}
+.bar{position:sticky;top:0;display:flex;gap:8px;justify-content:center;padding:10px;background:#1f2933}.bar button{font:600 13px "Segoe UI",sans-serif;padding:8px 16px;border:0;border-radius:6px;background:#2f6fe0;color:#fff;cursor:pointer}
+@media screen{body{background:#e6e9ee}.dok{background:#fff;padding:12mm;margin:18px auto;box-shadow:0 2px 14px rgba(0,0,0,.15);min-height:297mm}}
+@media print{.bar{display:none}}</style></head><body><div class="bar"><button type="button" id="btnCetak">Cetak / simpan PDF</button></div><div class="dok">${isi}</div></body></html>`);
+  w.document.close(); w.document.getElementById('btnCetak').addEventListener('click', () => w.print()); w.focus(); if (otomatis) setTimeout(() => w.print(), 400);
+}
+async function cetakDok(jenis, id) {
+  try { const [t, data] = await Promise.all([muatDokT(true), api(`/api/dok/data/${jenis}/${encodeURIComponent(id)}`)]);
+    bukaCetakDok(`${DOK.JENIS[jenis].nama} ${data.number || ''}`, DOK.render(templateDok(jenis, t), data)); }
+  catch (x) { toast(x.message, 'galat'); }
+}
+
+/* ---------- Pengaturan → Desain dokumen cetak (editor template seperti desain cetak Zahir) ---------- */
+const DDK = { jenis: 'po', id: 'bawaan', mode: 'desain', range: null };
+const uangKey = k => /(^|_)(total|subtotal|value|amount|price|tax|gross|dpp|ppn|retention|paid|settled|return|deduction|goods|services)$/.test(k) && !/_pct$|tax_code/.test(k);
+const tglKey = k => /(^|_)(date|start|end|tanggal)$|maintenance_(start|end)/.test(k);
+async function pgDesainDok() {
+  const t = await muatDokT(true), bisa = boleh('settings', 'ubah'); if (!DOK.JENIS[DDK.jenis]) DDK.jenis = 'po';
+  const list = t.daftar[DDK.jenis] || []; if (DDK.id !== 'bawaan' && !list.some(x => x.id === DDK.id)) DDK.id = t.pilih[DDK.jenis] || 'bawaan';
+  const cur = DDK.id === 'bawaan' ? null : list.find(x => x.id === DDK.id), dipakai = t.pilih[DDK.jenis] || 'bawaan';
+  const html = cur ? cur.html : DOK.BAWAAN[DDK.jenis];
+  const grup = DOK.isianJenis(DDK.jenis);
+  const panel = grup.map(([pre, judul, f], gi) => `<details class="dd-g"${gi < 2 ? ' open' : ''}><summary>${esc(judul)}${pre === 'items' || pre === 'checklist' ? ' <span class="muted small">(baris berulang)</span>' : ''}</summary>
+    ${f.map(([k, l]) => { const p = pre ? `${pre}.${k}` : k, kk = k.split('.').pop(); return `<div class="dd-f"><button type="button" class="dd-ins" data-ph="${esc(p)}" title="Sisipkan {${esc(p)}}"><span>${esc(l)}</span><code>{${esc(p)}}</code></button>${uangKey(kk) ? `<button type="button" class="dd-chip" data-ph="${esc(p)}|rupiah">Rp</button><button type="button" class="dd-chip" data-ph="${esc(p)}|terbilang">terbilang</button>` : ''}${tglKey(kk) ? `<button type="button" class="dd-chip" data-ph="${esc(p)}|panjang">2 Januari</button>` : ''}</div>`; }).join('')}</details>`).join('');
+  const k = t.kop || {};
+  $('#page').innerHTML = `<div class="phead"><div><nav class="crumb"><a href="#/settings">Pengaturan</a><span>/</span><b>Desain dokumen cetak</b></nav><h2>Desain dokumen cetak</h2><p>Ubah tampilan PO, PR, SPK, opname, BAST, invoice, kuitansi, kasbon, dan RAB. Klik isian di kanan untuk menyisipkan <code>{isian}</code> di posisi kursor.</p></div>
+    <div class="row">${bisa ? `<button class="btn danger" type="button" id="ddReset">Setel ulang</button><button class="btn danger" type="button" id="ddHapus"${cur ? '' : ' disabled title="Template bawaan tidak bisa dihapus"'}>Hapus</button><button class="btn ok" type="button" id="ddSalin">Simpan sebagai salinan</button><button class="btn ok primary" type="button" id="ddSimpan">Simpan</button>` : '<span class="muted small">Hanya pengguna dengan hak ubah Pengaturan yang bisa menyimpan template.</span>'}</div></div>
+  <div class="dd-top panel"><label class="f"><span>Jenis dokumen</span><select id="ddJenis">${Object.entries(DOK.JENIS).map(([j, x]) => `<option value="${j}"${j === DDK.jenis ? ' selected' : ''}>${esc(x.nama)}</option>`).join('')}</select></label>
+    <label class="f"><span>Template</span><select id="ddTpl"><option value="bawaan"${DDK.id === 'bawaan' ? ' selected' : ''}>Bawaan${dipakai === 'bawaan' ? ' · dipakai' : ''}</option>${list.map(x => `<option value="${esc(x.id)}"${x.id === DDK.id ? ' selected' : ''}>${esc(x.nama)}${dipakai === x.id ? ' · dipakai' : ''}</option>`).join('')}</select></label>
+    <label class="f"><span>Nama template</span><input id="ddNama" maxlength="80" value="${esc(cur ? cur.nama : DOK.JENIS[DDK.jenis].nama)}"${bisa ? '' : ' disabled'}></label>
+    <div class="f"><span>&nbsp;</span><div class="row">${bisa && dipakai !== DDK.id ? '<button class="btn" type="button" id="ddPakai">Pakai untuk cetak</button>' : `<span class="pill ok">${dipakai === DDK.id ? 'Dipakai saat mencetak' : ''}</span>`}
+      <div class="vw-seg" role="group" aria-label="Tampilan editor">${[['desain', 'Desain'], ['pratinjau', 'Pratinjau'], ['html', 'HTML']].map(([v, l]) => `<button type="button" data-ddm="${v}" aria-pressed="${DDK.mode === v}">${l}</button>`).join('')}</div></div></div></div>
+  <div class="dd-wrap">
+    <div class="dd-main">
+      <div class="dd-tb"${DDK.mode !== 'desain' ? ' hidden' : ''}>
+        <select data-dd="1" data-cmd="fontName" title="Jenis huruf"><option value="">Huruf</option>${['Segoe UI', 'Arial', 'Calibri', 'Times New Roman', 'Georgia', 'Courier New'].map(f => `<option>${f}</option>`).join('')}</select>
+        <select data-dd="1" data-cmd="fontSize" title="Ukuran huruf"><option value="">Ukuran</option>${[['1', '8'], ['2', '10'], ['3', '12'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '32']].map(([v, l]) => `<option value="${v}">${l} pt</option>`).join('')}</select>
+        ${[['bold', 'B', 'Tebal'], ['italic', 'I', 'Miring'], ['underline', 'U', 'Garis bawah']].map(([c, l, tt]) => `<button type="button" data-cmd="${c}" title="${tt}"><b>${l}</b></button>`).join('')}
+        <label class="dd-warna" title="Warna huruf">A<input type="color" data-cmd="foreColor" value="#1f2933"></label><label class="dd-warna bg" title="Warna latar">A<input type="color" data-cmd="hiliteColor" value="#fff3bf"></label>
+        ${[['justifyLeft', '⯇', 'Rata kiri'], ['justifyCenter', '≡', 'Tengah'], ['justifyRight', '⯈', 'Rata kanan'], ['justifyFull', '☰', 'Rata kiri-kanan'], ['insertOrderedList', '1.', 'Daftar bernomor'], ['insertUnorderedList', '•', 'Daftar'], ['outdent', '⇤', 'Kurangi indentasi'], ['indent', '⇥', 'Tambah indentasi'], ['insertHorizontalRule', '―', 'Garis'], ['undo', '↶', 'Urungkan'], ['redo', '↷', 'Ulangi']].map(([c, l, tt]) => `<button type="button" data-cmd="${c}" title="${tt}">${l}</button>`).join('')}
+        <button type="button" id="ddGbr" title="Sisipkan gambar">Gambar</button><input type="file" id="ddGbrF" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+        <span class="dd-tbl"><button type="button" id="ddTbl" title="Sisipkan tabel">Tabel</button><span id="ddTblF" hidden>baris <input id="ddTblR" type="number" min="1" max="30" value="2"> kolom <input id="ddTblK" type="number" min="1" max="12" value="3"> <button type="button" id="ddTblOk">Sisipkan</button></span></span>
+      </div>
+      <div class="dd-kertas">${DDK.mode === 'html' ? `<textarea id="ddSrc" spellcheck="false"${bisa ? '' : ' readonly'}>${esc(html)}</textarea>` : DDK.mode === 'pratinjau' ? `<div class="dd-doc" id="ddPrev"></div>` : `<div class="dd-doc" id="ddEd" contenteditable="${bisa}" spellcheck="false">${DOK.bersihkan(html)}</div>`}</div>
+      <details class="panel dd-help"><summary>Cara memakai isian</summary><ul>
+        <li><code>{number}</code> menampilkan isian. Angka otomatis berformat <code>1.234.567</code>, tanggal <code>02/01/2027</code>.</li>
+        <li>Akhiran: <code>{total|rupiah}</code> → Rp 1.234.567 · <code>{total|terbilang}</code> → Satu juta … rupiah · <code>{date|panjang}</code> → 2 Januari 2027 · <code>{qty|angka}</code> · <code>{retention_pct|persen}</code> · <code>{vendor.name|besar}</code> (huruf kapital).</li>
+        <li>Baris tabel yang berisi <code>{items.…}</code> (atau <code>{checklist.…}</code>) otomatis diulang untuk setiap baris barang. Letakkan semua isian baris dalam satu baris tabel.</li>
+        <li>Nama penanda tangan: <code>{ttd.dibuat.nama}</code> = pembuat dokumen, <code>{ttd.diperiksa.nama}</code> = approval tingkat 1, <code>{ttd.disetujui.nama}</code> = approval terakhir di Approval Center. Jabatan ditulis langsung di template.</li>
+        <li>Sembunyikan bila kosong: di tampilan HTML tambahkan <code>data-jika="isian"</code> pada elemen, mis. <code>&lt;div data-jika="company.npwp"&gt;NPWP {company.npwp}&lt;/div&gt;</code>.</li>
+        <li>Logo & data perusahaan diatur di kotak <b>Kop perusahaan</b>. Hasil cetak bisa disimpan sebagai PDF dari jendela cetak browser.</li></ul></details>
+    </div>
+    <aside class="dd-side">
+      <div class="panel dd-fields"><div class="panel-h"><h3>Isian</h3></div><input type="search" id="ddCari" placeholder="Cari isian…" autocomplete="off">${panel}</div>
+      <details class="panel dd-kop"${k.name || k.logo ? '' : ' open'}><summary><b>Kop perusahaan</b></summary>
+        <div class="dd-logo">${k.logo ? `<img src="${esc(k.logo)}" alt="Logo">` : '<span class="muted small">Belum ada logo</span>'}</div>
+        ${bisa ? `<div class="row"><button class="btn small" type="button" id="kpLogo">Pilih logo</button>${k.logo ? '<button class="btn small ghost" type="button" id="kpLogoX">Hapus logo</button>' : ''}<input type="file" id="kpLogoF" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden></div>` : ''}
+        ${[['name', 'Nama perusahaan'], ['address', 'Alamat'], ['phone', 'Telepon'], ['email', 'Email'], ['npwp', 'NPWP'], ['city', 'Kota (untuk tanggal kuitansi)']].map(([f, l]) => `<label class="f"><span>${l}</span>${f === 'address' ? `<textarea data-kp="${f}" rows="2"${bisa ? '' : ' disabled'}>${esc(k[f] || '')}</textarea>` : `<input data-kp="${f}" value="${esc(k[f] || '')}"${bisa ? '' : ' disabled'}>`}</label>`).join('')}
+        ${bisa ? '<button class="btn primary small" type="button" id="kpSimpan">Simpan kop</button>' : ''}</details>
+    </aside>
+  </div>`;
+  const ed = $('#ddEd'), src = $('#ddSrc');
+  const ambilHtml = () => ed ? ed.innerHTML : src ? src.value : (DDK.buffer ?? html);
+  DDK.buffer = DDK.buffer ?? null;
+  // pratinjau: data contoh, kop asli (contoh kop hanya bila kop belum diisi)
+  if ($('#ddPrev')) { const cth = DOK.contoh(DDK.jenis); $('#ddPrev').innerHTML = DOK.render(DDK.buffer ?? html, { ...cth, company: k.name || k.logo ? { ...k } : cth.company }); }
+  if (DDK.buffer != null) { if (ed) ed.innerHTML = DOK.bersihkan(DDK.buffer); if (src) src.value = DDK.buffer; }
+  const simpanPos = () => { const s = getSelection(); if (ed && s.rangeCount && ed.contains(s.anchorNode)) DDK.range = s.getRangeAt(0).cloneRange(); };
+  if (ed) { ['keyup', 'mouseup', 'input'].forEach(ev => ed.addEventListener(ev, simpanPos)); ed.addEventListener('paste', e => { const h = e.clipboardData?.getData('text/html'); if (h) { e.preventDefault(); document.execCommand('insertHTML', false, DOK.bersihkan(h)); } }); }
+  const sisip = teks => {
+    if (src) { const a = src.selectionStart ?? src.value.length; src.setRangeText(teks, a, src.selectionEnd ?? a, 'end'); src.focus(); return; }
+    if (!ed) { toast('Pindah ke tampilan Desain atau HTML untuk menyisipkan isian.', 'info'); return; }
+    ed.focus(); const s = getSelection(); if (DDK.range) { s.removeAllRanges(); s.addRange(DDK.range); } else { const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); s.removeAllRanges(); s.addRange(r); }
+    document.execCommand('insertText', false, teks); simpanPos();
+  };
+  const ganti = async fn => { DDK.buffer = null; DDK.range = null; await fn(); };
+  $('#ddJenis').onchange = e => ganti(() => { DDK.jenis = e.target.value; DDK.id = (DOKT.pilih || {})[DDK.jenis] || 'bawaan'; return pgDesainDok(); });
+  $('#ddTpl').onchange = e => ganti(() => { DDK.id = e.target.value; return pgDesainDok(); });
+  $('#page').querySelectorAll('[data-ddm]').forEach(b => b.onclick = () => { DDK.buffer = ambilHtml(); DDK.mode = b.dataset.ddm; pgDesainDok(); });
+  $('#page').querySelectorAll('.dd-ins, .dd-chip').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => sisip(`{${b.dataset.ph}}`); });
+  $('#ddCari').oninput = e => { const q = e.target.value.trim().toLowerCase(); $('#page').querySelectorAll('.dd-g').forEach(g => { let ada = 0; g.querySelectorAll('.dd-f').forEach(f => { const ok = !q || f.textContent.toLowerCase().includes(q); f.hidden = !ok; ada += ok; }); g.hidden = !ada; if (q) g.open = true; }); };
+  $('#page').querySelectorAll('.dd-tb [data-cmd]').forEach(el => {
+    if (el.tagName === 'BUTTON') { el.onmousedown = e => e.preventDefault(); el.onclick = () => { ed?.focus(); document.execCommand(el.dataset.cmd, false, null); simpanPos(); }; }
+    else el.onchange = () => { if (!el.value) return; ed?.focus(); if (DDK.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(DDK.range); } document.execCommand('styleWithCSS', false, true); document.execCommand(el.dataset.cmd, false, el.value); if (el.tagName === 'SELECT') el.value = ''; simpanPos(); };
+  });
+  if ($('#ddGbr')) { $('#ddGbr').onclick = () => $('#ddGbrF').click(); $('#ddGbrF').onchange = e => { const f = e.target.files[0]; if (!f) return; if (f.size > 400 * 1024) return toast('Gambar maksimal 400 KB.', 'galat'); const rd = new FileReader(); rd.onload = () => { ed?.focus(); if (DDK.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(DDK.range); } document.execCommand('insertImage', false, rd.result); }; rd.readAsDataURL(f); }; }
+  if ($('#ddTbl')) { $('#ddTbl').onclick = () => { $('#ddTblF').hidden = !$('#ddTblF').hidden; };
+    $('#ddTblOk').onclick = () => { const r = Math.min(30, Math.max(1, N($('#ddTblR').value))), kol = Math.min(12, Math.max(1, N($('#ddTblK').value))), td = '<td style="padding:5px 6px;border:1px solid #cfd8e3">&nbsp;</td>';
+      ed?.focus(); if (DDK.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(DDK.range); }
+      document.execCommand('insertHTML', false, `<table style="width:100%;border-collapse:collapse;margin:6px 0"><tbody>${Array.from({ length: r }, () => `<tr>${td.repeat(kol)}</tr>`).join('')}</tbody></table><p></p>`); $('#ddTblF').hidden = true; }; }
+  const simpan = async (salin) => {
+    const h = ambilHtml(); if (!h.trim()) return toast('Template kosong.', 'galat');
+    const nama = ($('#ddNama').value.trim() || DOK.JENIS[DDK.jenis].nama) + (salin && DDK.id !== 'bawaan' ? ' (salinan)' : '');
+    const r = await api('/api/dok/template/' + DDK.jenis, { method: 'PUT', body: { id: salin ? undefined : DDK.id, nama, html: h } });
+    DOKT = { ...r, kop: DOKT.kop }; DDK.id = r.template.id; DDK.buffer = null; toast(`Template "${r.template.nama}" disimpan dan dipakai saat mencetak.`, 'sukses'); pgDesainDok();
+  };
+  if ($('#ddSimpan')) $('#ddSimpan').onclick = () => simpan(DDK.id === 'bawaan').catch(x => toast(x.message, 'galat'));
+  if ($('#ddSalin')) $('#ddSalin').onclick = () => simpan(true).catch(x => toast(x.message, 'galat'));
+  if ($('#ddReset')) $('#ddReset').onclick = async () => { if (!(await ask('Kembalikan isi editor ke template bawaan? Perubahan baru tersimpan setelah Anda klik Simpan.', 'Setel ulang'))) return; DDK.buffer = DOK.BAWAAN[DDK.jenis]; pgDesainDok(); };
+  if ($('#ddHapus')) $('#ddHapus').onclick = async () => { if (!cur || !(await ask(`Hapus template "${cur.nama}"? Cetak akan kembali memakai template bawaan bila template ini sedang dipakai.`, 'Hapus'))) return; try { await api(`/api/dok/template/${DDK.jenis}/${cur.id}`, { method: 'DELETE' }); DDK.id = 'bawaan'; DDK.buffer = null; toast('Template dihapus.', 'sukses'); pgDesainDok(); } catch (x) { toast(x.message, 'galat'); } };
+  if ($('#ddPakai')) $('#ddPakai').onclick = async () => { try { await api(`/api/dok/template/${DDK.jenis}/pakai`, { body: { id: DDK.id } }); toast('Template ini dipakai saat mencetak.', 'sukses'); pgDesainDok(); } catch (x) { toast(x.message, 'galat'); } };
+  // kop perusahaan
+  let logo = k.logo || '';
+  if ($('#kpLogo')) { $('#kpLogo').onclick = () => $('#kpLogoF').click(); $('#kpLogoF').onchange = e => { const f = e.target.files[0]; if (!f) return; if (f.size > 500 * 1024) return toast('Logo maksimal 500 KB.', 'galat'); const rd = new FileReader(); rd.onload = () => { logo = rd.result; $('.dd-logo').innerHTML = `<img src="${esc(logo)}" alt="Logo">`; }; rd.readAsDataURL(f); }; }
+  if ($('#kpLogoX')) $('#kpLogoX').onclick = () => { logo = ''; $('.dd-logo').innerHTML = '<span class="muted small">Belum ada logo</span>'; };
+  if ($('#kpSimpan')) $('#kpSimpan').onclick = async () => { const b = { logo }; $('#page').querySelectorAll('[data-kp]').forEach(i => { b[i.dataset.kp] = i.value; });
+    try { DOKT.kop = await api('/api/dok/kop', { method: 'PUT', body: b }); toast('Kop perusahaan disimpan.', 'sukses'); DDK.buffer = ambilHtml(); pgDesainDok(); } catch (x) { toast(x.message, 'galat'); } };
 }
