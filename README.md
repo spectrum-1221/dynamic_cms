@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.15.1
+# Dynamic CMS — Contractor Management System v1.15.2
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -91,6 +91,7 @@ Semua aturan bisnis dijalankan di server dalam satu transaksi PostgreSQL (`logik
 - Tombol cetak (ikon printer) di baris **RAB, PR, PO, SPK, Opname, BAST, Termin (Invoice & Kuitansi), Kasbon** membuka **pratinjau** dokumen A4 berkop perusahaan dengan kolom tanda tangan (pilih template bila ada beberapa), lalu **Print**, **Export PDF** (jendela cetak → *Simpan sebagai PDF*), atau **Edit desain**. Perlu hak *Cetak* modul dokumennya.
 - Desain diubah **per modul**: tombol **Desain cetak** di halaman modul (mis. `#/po/desain-cetak`, Termin → Invoice & Kuitansi, Subkontraktor → SPK & Opname); semua jenis sekaligus tetap ada di Pengaturan → Desain dokumen cetak.
 - **Pengaturan → Desain dokumen cetak**: editor template seperti desain cetak Zahir. Kiri: kertas A4 yang bisa diketik langsung (huruf, ukuran, tebal/miring, warna, rata, daftar, tabel, gambar) plus tampilan *Pratinjau* (data contoh) dan *HTML*. Kanan: daftar **isian** per jenis dokumen; klik untuk menyisipkan `{isian}` di posisi kursor (tombol *Rp*, *terbilang*, *2 Januari* menyisipkan format). Tombol **Setel ulang** (kembali ke bawaan), **Hapus**, **Simpan sebagai salinan**, **Simpan**; template terpilih dipakai saat mencetak (beberapa template per jenis boleh, maks. 20).
+- Tabel di editor: **geser garis kolom** dengan mouse untuk mengatur lebar (kolom sebelahnya menyesuaikan; tepi kanan kolom terakhir mengubah lebar tabel). Saat kursor di dalam tabel muncul alat **+ Baris ↑/↓, + Kolom ←/→, − Baris, − Kolom, Lebar sama, Hapus tabel**.
 - Bahasa template (`public/dokumen.js`): `{number}`, `{vendor.name}`, format `{total|rupiah}`, `{total|terbilang}`, `{date|panjang}`, `{qty|angka}`, `{retention_pct|persen}`, `{x|besar}`; baris tabel yang memuat `{items.…}` / `{checklist.…}` diulang per baris; `data-jika="isian"` menyembunyikan elemen bila isian kosong. Tanda tangan otomatis: `{ttd.dibuat.nama}` (pembuat), `{ttd.diperiksa.nama}` (approval tingkat 1), `{ttd.disetujui.nama}` (approval akhir di Approval Center). Template disanitasi (skrip, atribut `on…`, tautan `javascript:` dibuang).
 - **Kop perusahaan** (logo ≤ 500 KB, nama, alamat, telepon, email, NPWP, kota) disimpan per data CMS. API: `GET /api/dok/data/:jenis/:id`, `GET/PUT/DELETE /api/dok/template…`, `PUT /api/dok/kop`.
 
