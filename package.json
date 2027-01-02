@@ -85,7 +85,7 @@
       "installerIcon": "build-resources/icon.ico",
       "uninstallerIcon": "build-resources/icon.ico",
       "installerHeaderIcon": "build-resources/icon.ico",
-      "artifactName": "${productName} Setup ${version}-build.3.${ext}"
+      "artifactName": "${productName} Setup ${version}-build.5.${ext}"
     },
     "beforePack": "scripts/before-pack.js",
     "afterPack": "scripts/after-pack.js",
@@ -100,5 +100,5 @@
     "@embedded-postgres/linux-x64": "16.9.0-beta.15",
     "@embedded-postgres/windows-x64": "16.9.0-beta.15"
   },
-  "buildNumber": 3
+  "buildNumber": 5
 }

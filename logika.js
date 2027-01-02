@@ -155,6 +155,30 @@ function hitung(modul, rows, all, set) {
   if (modul === 'subkon') return rows.map(r => { const o = (all.opname || []).filter(x => x.spkNo === r.spkNo && x.status === 'Disetujui'); return { ...r, opnamePct: o.reduce((m, x) => Math.max(m, N(x.progressPct)), 0), dibayar: o.reduce((s, x) => s + N(x.nilai), 0) }; });
   if (modul === 'cost') return rows.map(r => ({ ...r, source: r.source || 'CMS' }));
   if (modul === 'project') return rows.map(r => ({ ...r, zahir: r.zahirId ? 'Terkirim' : r.zahirError ? 'Gagal' : 'Belum', progress: all.progress.filter(x => x.projectCode === r.projectCode).reduce((s, x) => Math.max(s, N(x.actualPct)), 0) }));
+  if (modul === 'kasbon') return rows.map(r => ({ ...r, returnAmount: ['Dipertanggungjawabkan', 'Selesai'].includes(r.status) ? Math.max(0, Math.round((N(r.amount) - N(r.settledAmount)) * 100) / 100) : N(r.returnAmount) }));
+  if (modul === 'bast') {
+    const td = hariIni();
+    return rows.map(r => {
+      const d = r.maintenanceEnd ? Math.round((Date.parse(r.maintenanceEnd) - Date.parse(td)) / 864e5) : null;
+      const retentionDue = r.status === 'Selesai (FHO)' ? 'Selesai' : d == null ? '—' : d <= 0 ? 'Jatuh Tempo' : d <= 14 ? `Segera (${d} hr)` : `Aktif (${d} hr)`;
+      return { ...r, daysLeft: d, retentionDue };
+    });
+  }
+  if (modul === 'jadwal') return rows.map(r => ({ ...r, variance: Math.round((N(r.actualPct) - N(r.planPct)) * 100) / 100 }));
+  if (modul === 'absensi') return rows.map(r => {
+    const g = Math.round((N(r.hok) * N(r.dailyRate) + N(r.overtimeHours) * N(r.overtimeRate)) * 100) / 100;
+    const net = Math.max(0, Math.round((g - N(r.kasbonDeduction)) * 100) / 100);
+    return { ...r, grossWage: g, netWage: net };
+  });
+  if (modul === 'alat') {
+    const td = hariIni();
+    return rows.map(r => {
+      const totalCost = Math.round(N(r.rate) * N(r.usageQty) * 100) / 100;
+      const d = r.endDate ? Math.round((Date.parse(r.endDate) - Date.parse(td)) / 864e5) : null;
+      const daysLeft = r.status === 'Selesai / Kembali' || d == null ? '—' : d < 0 ? `Lewat ${Math.abs(d)} hr` : d === 0 ? 'Hari ini' : `${d} hr lagi`;
+      return { ...r, totalCost, daysLeft };
+    });
+  }
   return rows;
 }
 async function ambilModul(c, moduls, projectCode = '') {
@@ -219,6 +243,14 @@ const RINGKAS_MENU = {
   cost: `SELECT count(*)::int AS total FROM project_costs`,
   progress: `SELECT count(*)::int AS total, count(*) FILTER (WHERE actual_pct < plan_pct)::int AS terlambat FROM progress_reports`,
   termin: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status NOT IN ('Lunas', 'Dibatalkan'))::int AS belum FROM termins`,
+  kasbon: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'Dicairkan')::int AS terbuka FROM petty_cashes`,
+  bast: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status <> 'Selesai (FHO)' AND maintenance_end IS NOT NULL AND maintenance_end <= CURRENT_DATE + 14)::int AS jatuh FROM project_basts`,
+  jadwal: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'Terlambat' OR actual_pct < plan_pct)::int AS terlambat FROM project_schedules`,
+  absensi: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status <> 'Dibayar')::int AS belum FROM worker_attendances`,
+  alat: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'Aktif Dipakai' AND end_date IS NOT NULL AND end_date <= CURRENT_DATE + 7)::int AS jatuh FROM equipment_rentals`,
+  hse: `SELECT count(*)::int AS total, count(*) FILTER (WHERE status <> 'Closed')::int AS terbuka FROM hse_inspections`,
+  penerimaan: `SELECT count(*)::int AS total FROM goods_receipts`,
+  audit: `SELECT count(*)::int AS total, count(*) FILTER (WHERE NOT ok)::int AS gagal FROM jejak`,
 };
 async function ringkasMenu() {
   const c = await db.connect(), out = {};
@@ -276,7 +308,7 @@ async function simpan(modul, body, user, id) {
     if (modul === 'project') { if (data.budget < 0 || data.contractValue < 0) throw bad('Nilai kontrak dan budget tidak boleh negatif.'); }
     if (modul === 'inventory' && (data.stock < 0 || data.minStock < 0)) throw bad('Stok dan minimum stok tidak boleh negatif.');
     if (modul === 'progress' && (data.planPct > 100 || data.actualPct > 100 || data.planPct < 0 || data.actualPct < 0)) throw bad('Progress harus 0–100%.');
-    if (['rab', 'procurement', 'site', 'cost', 'progress', 'approval', 'vo', 'termin', 'subkon', 'opname'].includes(modul) && !(await cariKode(c, 'project', data.projectCode))) throw bad('Proyek belum terdaftar. Tambahkan di Project Management dulu.');
+    if (['rab', 'procurement', 'site', 'cost', 'progress', 'approval', 'vo', 'termin', 'subkon', 'opname', 'kasbon', 'bast', 'jadwal', 'absensi', 'alat', 'hse'].includes(modul) && !(await cariKode(c, 'project', data.projectCode))) throw bad('Proyek belum terdaftar. Tambahkan di Project Management dulu.');
     if (modul === 'rab') {
       if (!(data.budgetQty > 0) || data.unitPrice < 0) throw bad('Budget qty harus lebih dari 0 dan harga tidak boleh negatif.');
       if (!data.warningAt) data.warningAt = N(set.warningAt) || 80;
@@ -398,7 +430,7 @@ async function hapus(modul, id, user) {
     if (modul === 'project') {
       const anak = (await c.query(`SELECT count(*)::int AS n FROM projects WHERE parent_code = $1`, [r.kode])).rows[0].n;
       if (anak) throw bad(`Proyek ${r.kode} masih menjadi induk ${anak} sub-proyek. Lepaskan sub-proyeknya dulu.`);
-      const deps = ['rab_docs', 'rab_items', 'purchase_requests', 'stock_movements', 'site_reports', 'project_costs', 'progress_reports', 'approvals', 'variation_orders', 'termins', 'subcontracts', 'subcontract_opnames'];
+      const deps = ['rab_docs', 'rab_items', 'purchase_requests', 'stock_movements', 'site_reports', 'project_costs', 'progress_reports', 'approvals', 'variation_orders', 'termins', 'subcontracts', 'subcontract_opnames', 'petty_cashes', 'project_basts', 'project_schedules', 'worker_attendances', 'equipment_rentals', 'hse_inspections'];
       const sql = deps.map(t => `(SELECT count(*)::int FROM ${t} WHERE project_code = $1)`).join(' + ');
       const n = (await c.query(`SELECT (${sql})::int AS n`, [r.kode])).rows[0].n;
       if (n) throw bad(`Proyek ${r.kode} masih dipakai ${n} dokumen lain. Hapus dokumennya dulu atau ubah status proyek.`);
@@ -766,6 +798,12 @@ async function dasbor(filterProyek = '') {
       else if (pct >= N(set.warningAt || 80)) alerts.push({ level: pct >= N(set.criticalAt || 90) ? 'bad' : 'warn', title: 'Nilai budget proyek ' + (pct >= N(set.criticalAt || 90) ? 'kritis' : 'mendekati batas'), text: `${p.projectCode}: PR + PO ${rpS(r.komitmen)} = ${Math.round(pct)}% dari estimasi biaya ${rpS(r.budget)}.`, route: 'procurement' }); }
     for (const a of all.approval.filter(a => a.status === 'Menunggu')) alerts.push({ level: 'info', title: 'Menunggu approval', text: `${a.docType} ${a.referenceId} (${a.projectCode}) perlu keputusan.`, route: 'approval' });
     for (const i of all.inventory.filter(i => N(i.stock) < N(i.minStock))) alerts.push({ level: 'warn', title: 'Stok rendah', text: `${i.material} di ${i.warehouse}: ${i.stock} ${i.unit} (minimum ${i.minStock}).`, route: 'inventory' });
+    const [bastDue, alatDue] = await Promise.all([
+      c.query(`SELECT kode, project_code, maintenance_end, jenis FROM project_basts WHERE status <> 'Selesai (FHO)' AND maintenance_end IS NOT NULL AND maintenance_end <= CURRENT_DATE + 14${filterProyek ? ' AND project_code = $1' : ''} ORDER BY maintenance_end LIMIT 5`, fp).catch(() => ({ rows: [] })),
+      c.query(`SELECT kode, project_code, equipment_name, end_date FROM equipment_rentals WHERE status = 'Aktif Dipakai' AND end_date IS NOT NULL AND end_date <= CURRENT_DATE + 7${filterProyek ? ' AND project_code = $1' : ''} ORDER BY end_date LIMIT 5`, fp).catch(() => ({ rows: [] })),
+    ]);
+    for (const b of bastDue.rows) alerts.push({ level: String(b.maintenance_end) <= hariIni() ? 'bad' : 'warn', title: 'Retensi BAST jatuh tempo', text: `${b.kode} (${b.project_code} · ${b.jenis}): akhir pemeliharaan ${String(b.maintenance_end).slice(0, 10)}.`, route: 'bast' });
+    for (const a of alatDue.rows) alerts.push({ level: String(a.end_date) <= hariIni() ? 'bad' : 'warn', title: 'Sewa alat segera berakhir', text: `${a.kode} (${a.project_code}): ${a.equipment_name} jatuh tempo ${String(a.end_date).slice(0, 10)}.`, route: 'alat' });
     const proyek = hitung('project', all.project, all, set).map(p => {
       const biaya = all.cost.filter(x => x.projectCode === p.projectCode && x.status !== 'Cancelled');
       return { ...p, actualCost: biaya.filter(x => x.costType === 'Actual').reduce((s, x) => s + N(x.amount), 0), commitCost: biaya.filter(x => x.costType === 'Commitment').reduce((s, x) => s + N(x.amount), 0) };

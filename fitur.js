@@ -193,12 +193,13 @@ async function kurvaS(projectCode) {
 }
 
 // ======================= Lampiran =======================
-const LAMPIRAN_MODUL = ['tender', 'project', 'vo', 'procurement', 'site', 'subkon', 'opname', 'termin', 'progress', 'cost'];
+const LAMPIRAN_MODUL = ['tender', 'project', 'vo', 'procurement', 'site', 'subkon', 'opname', 'termin', 'progress', 'cost', 'kasbon', 'bast', 'alat', 'hse', 'penerimaan'];
 const MAKS_LAMPIRAN = 15 * 1024 * 1024;
 async function daftarLampiran(modul, ref) { return (await db.q(`SELECT id, nama, mime, ukuran, dibuat, oleh FROM lampiran WHERE modul = $1 AND ref = $2 ORDER BY id`, [modul, ref])).rows.map(x => ({ ...x, id: String(x.id) })); }
 async function simpanLampiran(modul, ref, nama, mime, isi, user) {
   if (!LAMPIRAN_MODUL.includes(modul)) throw bad('Modul ini tidak mendukung lampiran.');
-  const tbl = repo.MODUL_TBL[modul]; if (!(await db.q(`SELECT 1 FROM ${tbl} WHERE kode = $1`, [ref])).rowCount) throw bad('Dokumen tidak ditemukan.', 404);
+  const tbl = modul === 'penerimaan' ? 'goods_receipts' : repo.MODUL_TBL[modul];
+  if (!tbl || !(await db.q(`SELECT 1 FROM ${tbl} WHERE kode = $1`, [ref])).rowCount) throw bad('Dokumen tidak ditemukan.', 404);
   if (!isi?.length) throw bad('File kosong.'); if (isi.length > MAKS_LAMPIRAN) throw bad('Ukuran file maksimal 15 MB.');
   nama = String(nama || 'lampiran').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 200) || 'lampiran';
   mime = /^[\w.+-]+\/[\w.+-]+$/.test(mime || '') ? mime : 'application/octet-stream';
@@ -208,4 +209,416 @@ async function simpanLampiran(modul, ref, nama, mime, isi, user) {
 async function ambilLampiran(id) { const r = (await db.q(`SELECT * FROM lampiran WHERE id = $1`, [Number(id) || 0])).rows[0]; if (!r) throw bad('Lampiran tidak ditemukan.', 404); return r; }
 async function hapusLampiran(id, user) { const r = await ambilLampiran(id); await db.q(`DELETE FROM lampiran WHERE id = $1`, [r.id]); await catat(null, user.nama, 'hapus lampiran', r.modul, r.ref, r.nama); return r; }
 
-module.exports = { hitungTermin, konteksTermin, statusTermin, potretRab, revisiRab, kurvaS, hitungKurvaS, daftarLampiran, simpanLampiran, ambilLampiran, hapusLampiran, LAMPIRAN_MODUL };
+// ======================= 1a. Kasbon / Petty Cash Proyek =======================
+function hitungSettlementKasbon(amount, settledAmount) {
+  const a = bulat(N(amount)), s = bulat(N(settledAmount));
+  if (!(a > 0)) throw bad('Nominal kasbon harus lebih dari 0.');
+  if (s < 0) throw bad('Realisasi nota tidak boleh negatif.');
+  return { settledAmount: s, returnAmount: Math.max(0, bulat(a - s)), excessAmount: Math.max(0, bulat(s - a)) };
+}
+L.SEBELUM.kasbon = async (c, d, lamaR) => {
+  kunciUbah(lamaR, ['Disetujui', 'Dicairkan', 'Dipertanggungjawabkan', 'Selesai'], 'Kasbon');
+  if (!(d.amount > 0)) throw bad('Nominal kasbon harus lebih dari 0.');
+  d.settledAmount = 0; d.returnAmount = 0; d.status = 'Menunggu Approval';
+};
+L.SESUDAH.kasbon = async (c, row, lamaR, user) => {
+  await ajukan(c, { docType: 'Kasbon Proyek', ref: row.kode, projectCode: row.projectCode, amount: row.amount, user, reason: `${row.category} (${row.requester}): ${row.description}` });
+  return lamaR ? 'Kasbon diubah dan diajukan ulang ke Approval Center.' : 'Kasbon diajukan ke Approval Center.';
+};
+L.HAPUS.kasbon = async (c, r, user) => {
+  if (['Dicairkan', 'Dipertanggungjawabkan', 'Selesai'].includes(r.data.status) || r.data.costKode) throw bad(`Kasbon ${r.kode} sudah ${r.data.status.toLowerCase()}, tidak bisa dihapus.`);
+  await batalPengajuan(c, r.kode, user, 'Kasbon dihapus');
+};
+L.PUTUSAN.kasbon = async (c, a, setuju) => {
+  if (a.docType !== 'Kasbon Proyek') return;
+  const k = await cariKode(c, 'kasbon', a.referenceId, true);
+  if (k) await ubahData(c, 'kasbon', k.id, { ...k.data, status: setuju ? 'Disetujui' : 'Ditolak' });
+};
+async function cairkanKasbon(id, user) {
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const r = await L.satu(c, 'kasbon', id, true);
+    if (r.data.status !== 'Disetujui') throw bad(`Kasbon ${r.kode} berstatus ${r.data.status}; hanya kasbon yang sudah disetujui yang bisa dicairkan.`);
+    await ubahData(c, 'kasbon', r.id, { ...r.data, status: 'Dicairkan' });
+    await catat(c, user.nama, 'cairkan kasbon', 'kasbon', r.kode, `${r.data.requester} · ${rpS(r.data.amount)}`);
+    await c.query('COMMIT');
+    return { pesan: `Kasbon ${r.kode} sebesar ${rpS(r.data.amount)} ditandai dicairkan.` };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+async function settleKasbon(id, body, user) {
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const r = await L.satu(c, 'kasbon', id, true);
+    if (!['Disetujui', 'Dicairkan'].includes(r.data.status)) throw bad(`Kasbon ${r.kode} berstatus ${r.data.status}; settlement hanya untuk kasbon disetujui/dicairkan.`);
+    if (r.data.costKode) throw bad(`Kasbon ${r.kode} sudah dipertanggungjawabkan (${r.data.costKode}).`);
+    const calc = hitungSettlementKasbon(r.data.amount, body?.settledAmount);
+    const tgl = /^\d{4}-\d{2}-\d{2}$/.test(body?.settlementDate || '') ? body.settlementDate : hariIni();
+    const akun = String(body?.accountCode ?? r.data.accountCode ?? '').trim().slice(0, 60);
+    const cat = String(body?.settlementNotes || '').trim().slice(0, 1000);
+    let costKode = '';
+    if (calc.settledAmount > 0) {
+      const biaya = await tambah(c, 'cost', {
+        projectCode: r.data.projectCode,
+        costCode: akun || 'KASBON',
+        accountCode: akun,
+        description: `${r.kode} · ${r.data.category} · ${r.data.description}${cat ? ' (' + cat + ')' : ''}`.slice(0, 300),
+        costType: 'Actual',
+        amount: calc.settledAmount,
+        date: tgl,
+        status: 'Posted',
+        source: 'Kasbon Proyek',
+      }, user.nama);
+      costKode = biaya.kode;
+    }
+    await ubahData(c, 'kasbon', r.id, { ...r.data, settledAmount: calc.settledAmount, returnAmount: calc.returnAmount, settlementDate: tgl, settlementNotes: cat, accountCode: akun, costKode, status: 'Selesai' });
+    await catat(c, user.nama, 'settlement kasbon', 'kasbon', r.kode, `Realisasi ${rpS(calc.settledAmount)}, sisa kembali ${rpS(calc.returnAmount)}${costKode ? ' → ' + costKode : ''}`);
+    await c.query('COMMIT');
+    return { costKode, ...calc, pesan: `Pertanggungjawaban ${r.kode} disimpan: realisasi ${rpS(calc.settledAmount)}, sisa kembali ${rpS(calc.returnAmount)}${costKode ? ` (masuk biaya ${costKode})` : ''}.` };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+
+// ======================= 1b. Berita Acara & Masa Retensi (BAST / PHO–FHO) =======================
+function hitungAkhirPemeliharaan(mulai, hari) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(mulai || '') || !(N(hari) > 0)) return '';
+  const d = new Date(mulai + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + Math.trunc(N(hari)));
+  return d.toISOString().slice(0, 10);
+}
+function statusRetensiBast(r, today = hariIni()) {
+  if (r.status === 'Selesai (FHO)') return { daysLeft: null, retentionDue: 'Selesai' };
+  if (!r.maintenanceEnd) return { daysLeft: null, retentionDue: '—' };
+  const daysLeft = Math.round((Date.parse(r.maintenanceEnd) - Date.parse(today)) / 864e5);
+  return { daysLeft, retentionDue: daysLeft <= 0 ? 'Jatuh Tempo' : daysLeft <= 14 ? `Segera (${daysLeft} hr)` : `Aktif (${daysLeft} hr)` };
+}
+L.SEBELUM.bast = async (c, d) => {
+  if (!d.status) d.status = d.jenis === 'BAST 2 (FHO)' ? 'Selesai (FHO)' : 'BAST 1 (PHO)';
+  if (N(d.retentionDays) < 0 || N(d.retentionAmount) < 0) throw bad('Durasi pemeliharaan dan nilai retensi tidak boleh negatif.');
+  if (!d.maintenanceStart && d.jenis !== 'BAST 2 (FHO)') d.maintenanceStart = d.date || hariIni();
+  if (!d.maintenanceEnd && d.maintenanceStart && N(d.retentionDays) > 0) d.maintenanceEnd = hitungAkhirPemeliharaan(d.maintenanceStart, d.retentionDays);
+  if (d.jenis === 'BAST Subkon' && d.spkNo) {
+    const s = await cariKode(c, 'subkon', d.spkNo);
+    if (!s) throw bad(`SPK ${d.spkNo} tidak ditemukan.`);
+    d.projectCode = s.data.projectCode;
+  }
+};
+
+// ======================= 2a. Jadwal & Kurva S (Timeline Proyek) =======================
+L.SEBELUM.jadwal = async (c, d) => {
+  if (!d.status) d.status = 'Belum Mulai';
+  if (N(d.weightPct) < 0 || N(d.weightPct) > 100) throw bad('Bobot (%) harus antara 0–100%.');
+  if (N(d.planPct) < 0 || N(d.planPct) > 100 || N(d.actualPct) < 0 || N(d.actualPct) > 100) throw bad('Progress rencana & aktual harus antara 0–100%.');
+  if (d.startDate && d.endDate && d.endDate < d.startDate) throw bad('Tanggal selesai tidak boleh lebih awal dari tanggal mulai.');
+  if (N(d.actualPct) >= 100 && d.status !== 'Selesai') d.status = 'Selesai';
+};
+async function tarikJadwalDariRab(projectCode, user) {
+  if (!projectCode) throw bad('Pilih proyek terlebih dahulu.');
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const p = await cariKode(c, 'project', projectCode);
+    if (!p) throw bad('Proyek tidak ditemukan.', 404);
+    const rab = await repo.fetchModul(c, 'rab', { projectCode });
+    if (!rab.length) throw bad(`Proyek ${projectCode} belum memiliki baris RAB.`);
+    const ada = new Set((await repo.fetchModul(c, 'jadwal', { projectCode })).map(x => String(x.workPackage || '').trim().toLowerCase()));
+    const grup = new Map();
+    let totalRab = 0;
+    for (const r of rab) {
+      const k = String(r.wbs || r.material || 'Umum').trim();
+      const val = N(r.budgetQty) * N(r.unitPrice);
+      totalRab += val;
+      grup.set(k, (grup.get(k) || 0) + val);
+    }
+    let ditambah = 0, dilewati = 0;
+    const mulai = p.data.startDate || hariIni(), selesai = p.data.endDate || p.data.estFinishDate || hariIni();
+    for (const [wbs, val] of grup) {
+      if (ada.has(wbs.toLowerCase())) { dilewati++; continue; }
+      const bobot = totalRab > 0 ? Math.round((val / totalRab) * 10000) / 100 : Math.round((100 / grup.size) * 100) / 100;
+      await tambah(c, 'jadwal', {
+        projectCode, workPackage: wbs, startDate: mulai, endDate: selesai < mulai ? mulai : selesai,
+        weightPct: bobot, planPct: 0, actualPct: 0, pic: p.data.manager || '', status: 'Belum Mulai', notes: `Ditarik dari RAB (${rpS(val)})`,
+      }, user.nama);
+      ditambah++;
+    }
+    if (ditambah) await catat(c, user.nama, 'tarik jadwal dari RAB', 'jadwal', projectCode, `${ditambah} paket pekerjaan`);
+    await c.query('COMMIT');
+    return { ditambah, dilewati, pesan: ditambah ? `${ditambah} paket pekerjaan ditambahkan dari RAB${dilewati ? ` (${dilewati} sudah ada)` : ''}.` : 'Semua WBS dari RAB sudah ada di jadwal.' };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+
+// ======================= 2b. Absensi & Upah Tukang / Mandor =======================
+function hitungUpahAbsensi(d) {
+  const hok = N(d.hok), dr = N(d.dailyRate), otH = N(d.overtimeHours), otR = N(d.overtimeRate), kasbon = N(d.kasbonDeduction);
+  if (!(hok > 0)) throw bad('HOK harus lebih dari 0.');
+  if (dr < 0 || otH < 0 || otR < 0 || kasbon < 0) throw bad('Upah, lembur, dan potongan kasbon tidak boleh negatif.');
+  const grossWage = bulat(hok * dr + otH * otR);
+  const netWage = Math.max(0, bulat(grossWage - kasbon));
+  return { grossWage, netWage };
+}
+L.SEBELUM.absensi = async (c, d, lamaR) => {
+  kunciUbah(lamaR, ['Dibayar'], 'Catatan absensi');
+  if (!d.status) d.status = 'Draft';
+  if (lamaR?.data?.costKode) throw bad(`Catatan absensi ${lamaR.kode} sudah diposting ke biaya proyek (${lamaR.data.costKode}).`);
+  const { grossWage, netWage } = hitungUpahAbsensi(d);
+  d.grossWage = grossWage; d.netWage = netWage;
+};
+L.HAPUS.absensi = async (c, r) => {
+  if (r.data.status === 'Dibayar' || r.data.costKode) throw bad(`Catatan absensi ${r.kode} sudah dibayar / diposting ke biaya proyek (${r.data.costKode || ''}).`);
+};
+async function postBiayaAbsensi({ projectCode = '', ids = [] } = {}, user) {
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const conds = [`status <> 'Dibayar'`, `cost_kode = ''`], params = [];
+    if (projectCode) { params.push(String(projectCode)); conds.push(`project_code = $${params.length}`); }
+    if (Array.isArray(ids) && ids.length) { params.push(ids.map(x => Number(x)).filter(Boolean)); conds.push(`id = ANY($${params.length})`); }
+    const rows = (await c.query(`SELECT * FROM worker_attendances WHERE ${conds.join(' AND ')} FOR UPDATE`, params)).rows.map(r => repo.rowToDoc('absensi', r));
+    if (!rows.length) throw bad('Tidak ada catatan absensi yang belum diposting ke biaya proyek.');
+    const byProj = new Map();
+    for (const r of rows) { const a = byProj.get(r.projectCode) || []; a.push(r); byProj.set(r.projectCode, a); }
+    const hasil = [];
+    for (const [pk, list] of byProj) {
+      const total = bulat(list.reduce((s, r) => s + hitungUpahAbsensi(r).netWage, 0));
+      const tglAkhir = list.map(r => r.date).filter(Boolean).sort().pop() || hariIni();
+      const namaPekerja = [...new Set(list.map(r => r.workerName))].slice(0, 4).join(', ');
+      let costKode = '';
+      if (total > 0) {
+        const biaya = await tambah(c, 'cost', {
+          projectCode: pk, costCode: 'UPAH', accountCode: '',
+          description: `Upah tukang/mandor (${list.length} catatan: ${namaPekerja})`.slice(0, 300),
+          costType: 'Actual', amount: total, date: tglAkhir, status: 'Posted', source: 'Absensi & Upah',
+        }, user.nama);
+        costKode = biaya.kode;
+      }
+      for (const r of list) {
+        const u = hitungUpahAbsensi(r);
+        await ubahData(c, 'absensi', r.id, { ...r, ...u, status: 'Dibayar', costKode });
+      }
+      await catat(c, user.nama, 'posting upah ke biaya proyek', 'absensi', costKode || pk, `${pk}: ${list.length} catatan, total bersih ${rpS(total)}`);
+      hasil.push({ projectCode: pk, count: list.length, total, costKode });
+    }
+    await c.query('COMMIT');
+    return { hasil, pesan: `${rows.length} catatan upah diposting ke Project Costing (${hasil.map(h => `${h.projectCode}: ${rpS(h.total)}`).join('; ')}).` };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+
+// ======================= 2c. Alat Berat & Sewa Peralatan =======================
+function hitungBiayaAlat(d) {
+  const rate = N(d.rate), qty = N(d.usageQty);
+  if (rate < 0 || qty < 0) throw bad('Tarif dan durasi alat tidak boleh negatif.');
+  return { totalCost: bulat(rate * qty) };
+}
+L.SEBELUM.alat = async (c, d, lamaR) => {
+  if (!d.status) d.status = 'Aktif Dipakai';
+  if (lamaR?.data?.costKode && N(d.rate) * N(d.usageQty) !== N(lamaR.data.totalCost)) throw bad(`Alat ${lamaR.kode} sudah diposting biaya (${lamaR.data.costKode}); tarif/durasi terkunci.`);
+  if (d.startDate && d.endDate && d.endDate < d.startDate) throw bad('Tanggal jatuh tempo/selesai sewa tidak boleh lebih awal dari tanggal mulai.');
+  d.totalCost = hitungBiayaAlat(d).totalCost;
+};
+L.HAPUS.alat = async (c, r) => {
+  if (r.data.costKode) throw bad(`Pemakaian alat ${r.kode} sudah dicatat ke biaya proyek (${r.data.costKode}), tidak bisa dihapus.`);
+};
+async function postBiayaAlat(id, user) {
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    const r = await L.satu(c, 'alat', id, true);
+    if (r.data.costKode) throw bad(`Pemakaian alat ${r.kode} sudah dicatat ke biaya proyek (${r.data.costKode}).`);
+    const total = hitungBiayaAlat(r.data).totalCost;
+    if (!(total > 0)) throw bad('Total biaya alat harus lebih dari 0 untuk dicatat ke Project Costing.');
+    const biaya = await tambah(c, 'cost', {
+      projectCode: r.data.projectCode, costCode: 'ALAT', accountCode: '',
+      description: `${r.kode} · ${r.data.equipmentName} (${r.data.ownership}${r.data.vendor ? ' · ' + r.data.vendor : ''}) ${r.data.usageQty} ${r.data.rateUnit}`.slice(0, 300),
+      costType: 'Actual', amount: total, date: r.data.endDate || r.data.startDate || hariIni(), status: 'Posted', source: 'Sewa Peralatan',
+    }, user.nama);
+    await ubahData(c, 'alat', r.id, { ...r.data, totalCost: total, costKode: biaya.kode });
+    await catat(c, user.nama, 'posting biaya alat', 'alat', r.kode, `${biaya.kode} · ${rpS(total)}`);
+    await c.query('COMMIT');
+    return { costKode: biaya.kode, amount: total, pesan: `Biaya alat ${r.kode} sebesar ${rpS(total)} dicatat ke Project Costing (${biaya.kode}).` };
+  } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
+}
+
+// ======================= 2d. K3 / HSE & Inspeksi Lapangan =======================
+L.SEBELUM.hse = async (c, d) => {
+  if (!d.status) d.status = 'Open';
+  if (N(d.participants) < 0) throw bad('Jumlah peserta tidak boleh negatif.');
+};
+
+// ======================= 1c. Cash Flow Proyek =======================
+function kunciPeriodeCF(tglStr, granularity = 'bulan') {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(tglStr || '').slice(0, 10))) return '';
+  const s = String(tglStr).slice(0, 10);
+  if (granularity !== 'minggu') return s.slice(0, 7);
+  const d = new Date(s + 'T00:00:00Z');
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() - (day - 1));
+  return d.toISOString().slice(0, 10);
+}
+function hitungCashflow(all, { projectCode = '', granularity = 'bulan' } = {}) {
+  const fProj = r => !projectCode || r.projectCode === projectCode;
+  const transaksi = [];
+  const tambahTrx = (tgl, arah, sifat, sumber, ref, pk, ket, nilai) => {
+    const amt = bulat(N(nilai)); if (!(amt > 0)) return;
+    const period = kunciPeriodeCF(tgl, granularity) || 'Tanpa Tgl';
+    transaksi.push({ tanggal: tgl || '', period, arah, sifat, sumber, ref, projectCode: pk, ket, nilai: amt });
+  };
+  // Uang masuk dari Termin & Penagihan
+  for (const t of (all.termin || []).filter(fProj)) {
+    if (['Ditolak', 'Dibatalkan', 'Menunggu Approval'].includes(t.status)) continue;
+    const st = t.status === 'Lunas' ? 'Aktual' : 'Rencana';
+    tambahTrx(t.date || String(t.dibuat || '').slice(0, 10), 'masuk', st, 'Termin', t.kode, t.projectCode, `${t.jenis}${t.progressPct ? ' ' + t.progressPct + '%' : ''} (${t.status})`, t.tagihan);
+  }
+  // Uang keluar aktual: dari Project Costing (sudah termasuk BAPP Jasa, Opname Subkon, Kasbon Selesai, Upah Dibayar, Sewa Alat Terposting, Material, & GL Zahir)
+  for (const c of (all.cost || []).filter(fProj)) {
+    if (c.status === 'Cancelled' || c.costType === 'Commitment') continue;
+    tambahTrx(c.date || String(c.dibuat || '').slice(0, 10), 'keluar', c.costType === 'Accrual' ? 'Komitmen' : 'Aktual', c.source || 'Biaya Proyek', c.kode, c.projectCode, c.description, c.amount);
+  }
+  // Uang keluar komitmen / rencana belum aktual
+  for (const p of (all.procurement || []).filter(fProj)) {
+    if (p.status !== 'PO Issued') continue;
+    const tot = L.totalPR(p);
+    tambahTrx(p.poDate || p.requestDate, 'keluar', 'Komitmen', 'PO Terbit', p.poNumber || p.kode, p.projectCode, `PO ${p.vendor || ''}`, tot);
+  }
+  for (const k of (all.kasbon || []).filter(fProj)) {
+    if (k.status !== 'Dicairkan') continue;
+    tambahTrx(k.date, 'keluar', 'Komitmen', 'Kasbon Dicairkan', k.kode, k.projectCode, `${k.category}: ${k.description}`, k.amount);
+  }
+  for (const a of (all.absensi || []).filter(fProj)) {
+    if (a.status === 'Dibayar' || a.costKode) continue;
+    tambahTrx(a.date, 'keluar', 'Komitmen', 'Upah Belum Dibayar', a.kode, a.projectCode, `${a.workerName} (${a.role})`, a.netWage);
+  }
+  for (const al of (all.alat || []).filter(fProj)) {
+    if (al.costKode || al.status === 'Maintenance') continue;
+    tambahTrx(al.endDate || al.startDate, 'keluar', 'Komitmen', 'Sewa Alat', al.kode, al.projectCode, `${al.equipmentName} (${al.vendor || al.ownership})`, al.totalCost);
+  }
+  const byP = new Map();
+  for (const x of transaksi) {
+    const p = byP.get(x.period) || { period: x.period, masukAktual: 0, masukRencana: 0, keluarAktual: 0, keluarKomitmen: 0 };
+    if (x.arah === 'masuk') { if (x.sifat === 'Aktual') p.masukAktual += x.nilai; else p.masukRencana += x.nilai; }
+    else { if (x.sifat === 'Aktual') p.keluarAktual += x.nilai; else p.keluarKomitmen += x.nilai; }
+    byP.set(x.period, p);
+  }
+  const periods = [...byP.values()].sort((a, b) => a.period === 'Tanpa Tgl' ? 1 : b.period === 'Tanpa Tgl' ? -1 : a.period.localeCompare(b.period));
+  let kumAkt = 0, kumPro = 0;
+  for (const p of periods) {
+    p.masukAktual = bulat(p.masukAktual); p.masukRencana = bulat(p.masukRencana);
+    p.keluarAktual = bulat(p.keluarAktual); p.keluarKomitmen = bulat(p.keluarKomitmen);
+    p.masukTotal = bulat(p.masukAktual + p.masukRencana);
+    p.keluarTotal = bulat(p.keluarAktual + p.keluarKomitmen);
+    p.netAktual = bulat(p.masukAktual - p.keluarAktual);
+    p.netProyeksi = bulat(p.masukTotal - p.keluarTotal);
+    kumAkt = bulat(kumAkt + p.netAktual);
+    kumPro = bulat(kumPro + p.netProyeksi);
+    p.saldoAktual = kumAkt; p.saldoProyeksi = kumPro;
+    p.defisit = p.saldoAktual < 0 || p.netProyeksi < 0;
+  }
+  const sum = f => bulat(periods.reduce((s, p) => s + f(p), 0));
+  transaksi.sort((a, b) => String(b.tanggal).localeCompare(String(a.tanggal)));
+  return {
+    granularity,
+    projectCode,
+    ringkas: {
+      masukAktual: sum(p => p.masukAktual),
+      masukRencana: sum(p => p.masukRencana),
+      keluarAktual: sum(p => p.keluarAktual),
+      keluarKomitmen: sum(p => p.keluarKomitmen),
+      saldoAktual: periods.length ? periods[periods.length - 1].saldoAktual : 0,
+      saldoProyeksi: periods.length ? periods[periods.length - 1].saldoProyeksi : 0,
+      periodeDefisit: periods.filter(p => p.saldoAktual < 0 || p.saldoProyeksi < 0).length,
+    },
+    periode: periods,
+    transaksi: transaksi.slice(0, 500),
+  };
+}
+async function cashflow({ projectCode = '', granularity = 'bulan' } = {}) {
+  const c = await db.connect();
+  try {
+    const all = await L.ambilModul(c, ['termin', 'cost', 'procurement', 'kasbon', 'absensi', 'alat'], projectCode);
+    return hitungCashflow(all, { projectCode, granularity: granularity === 'minggu' ? 'minggu' : 'bulan' });
+  } finally { c.release(); }
+}
+
+// ======================= 3b. Penerimaan Barang (Goods Receipt / Surat Jalan Proyek) =======================
+async function penerimaanDaftar({ projectCode = '', q = '' } = {}) {
+  const c = await db.connect();
+  try {
+    const rows = (await c.query(`
+      SELECT g.id, g.kode, g.pr_id, g.po_number, g.project_code, g.date, g.warehouse, g.delivery_no, g.notes, g.dibuat, g.oleh,
+             pr.vendor, pr.kode AS pr_kode,
+             coalesce(json_agg(json_build_object('type', i.type, 'itemCode', i.item_code, 'material', i.material, 'qty', i.qty, 'unit', i.unit, 'unitPrice', i.unit_price) ORDER BY i.line_no) FILTER (WHERE i.id IS NOT NULL), '[]') AS items,
+             (SELECT count(*)::int FROM lampiran l WHERE l.modul = 'penerimaan' AND l.ref = g.kode) AS lampiran_count
+      FROM goods_receipts g
+      JOIN purchase_requests pr ON pr.id = g.pr_id
+      LEFT JOIN goods_receipt_items i ON i.gr_id = g.id
+      GROUP BY g.id, pr.vendor, pr.kode
+      ORDER BY g.date DESC NULLS LAST, g.id DESC`)).rows;
+    const ql = String(q || '').trim().toLowerCase();
+    const grns = rows.map(r => {
+      const items = Array.isArray(r.items) ? r.items : [];
+      return {
+        id: String(r.id), kode: r.kode, grNo: r.kode, prId: String(r.pr_id), prKode: r.pr_kode, poNumber: r.po_number,
+        projectCode: r.project_code, vendor: r.vendor || '', date: r.date ? String(r.date).slice(0, 10) : '',
+        warehouse: r.warehouse || '', deliveryNo: r.delivery_no || '', notes: r.notes || '', oleh: r.oleh || '',
+        itemSummary: items.map(x => `${x.material} (${N(x.qty)} ${x.unit || ''})`).join(', '),
+        itemCount: items.length, totalQty: items.reduce((s, x) => s + N(x.qty), 0), items, lampiranCount: N(r.lampiran_count),
+      };
+    }).filter(r => (!projectCode || r.projectCode === projectCode) && (!ql || [r.kode, r.poNumber, r.prKode, r.projectCode, r.vendor, r.warehouse, r.deliveryNo, r.itemSummary, r.oleh].some(v => String(v || '').toLowerCase().includes(ql))));
+    // PO yang belum lengkap penerimaannya
+    const prs = await repo.fetchModul(c, 'procurement', { status: 'PO Issued' });
+    const diterimaMap = new Map();
+    for (const g of rows) {
+      const cur = diterimaMap.get(String(g.pr_id)) || {};
+      for (const it of (Array.isArray(g.items) ? g.items : [])) {
+        const k = (it.type === 'Jasa' ? 'Jasa|' : 'Barang|') + String(it.material || '').toLowerCase();
+        cur[k] = (cur[k] || 0) + N(it.qty);
+      }
+      diterimaMap.set(String(g.pr_id), cur);
+    }
+    const poMenunggu = prs.map(p => {
+      const ter = diterimaMap.get(p.id) || {};
+      const sisa = L.itemsPR(p).reduce((s, it) => s + Math.max(0, N(it.requestQty) - (ter[(it.type === 'Jasa' ? 'Jasa|' : 'Barang|') + String(it.material || '').toLowerCase()] || 0)), 0);
+      return { prId: p.id, poNumber: p.poNumber || p.kode, prKode: p.kode, projectCode: p.projectCode, vendor: p.vendor, warehouse: p.warehouse, poDate: p.poDate || '', sisaQty: Math.round(sisa * 10000) / 10000 };
+    }).filter(x => x.sisaQty > 1e-9);
+    return { rows: grns, poMenunggu };
+  } finally { c.release(); }
+}
+
+// ======================= 3a. Audit Trail / Log Aktivitas =======================
+async function auditDaftar(o = {}) {
+  const c = await db.connect();
+  try {
+    const p = [], w = [];
+    const add = (sql, v) => { p.push(v); w.push(sql.replace('?', '$' + p.length)); };
+    if (o.modul) add(`modul = ?`, String(o.modul));
+    if (o.oleh) add(`oleh = ?`, String(o.oleh));
+    if (o.ok === '1') w.push(`ok = true`);
+    else if (o.ok === '0') w.push(`ok = false`);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(o.dari || '')) add(`waktu::date >= ?::date`, o.dari);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(o.sampai || '')) add(`waktu::date <= ?::date`, o.sampai);
+    if (o.q) add(`x::text ILIKE ?`, '%' + String(o.q).replace(/[\\%_]/g, m => '\\' + m).slice(0, 100) + '%');
+    const where = w.length ? 'WHERE ' + w.join(' AND ') : '';
+    const per = o.semua === '1' ? 10000 : Math.min(200, Math.max(10, Number(o.per) || 50)), hal = Math.max(1, Number(o.hal) || 1);
+    const [rowsQ, totQ, statQ, modsQ, usersQ] = await Promise.all([
+      c.query(`SELECT * FROM jejak x ${where} ORDER BY waktu DESC, id DESC LIMIT ${per} OFFSET ${(hal - 1) * per}`, p),
+      c.query(`SELECT count(*)::int AS n FROM jejak x ${where}`, p),
+      c.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE waktu::date = CURRENT_DATE)::int AS hari_ini, count(*) FILTER (WHERE NOT ok)::int AS gagal, count(DISTINCT nullif(oleh, ''))::int AS pengguna FROM jejak`),
+      c.query(`SELECT DISTINCT modul FROM jejak WHERE modul IS NOT NULL AND modul <> '' ORDER BY 1`),
+      c.query(`SELECT DISTINCT oleh FROM jejak WHERE oleh IS NOT NULL AND oleh <> '' ORDER BY 1`),
+    ]);
+    return {
+      rows: rowsQ.rows, total: totQ.rows[0].n, hal, per,
+      stat: statQ.rows[0], moduls: modsQ.rows.map(r => r.modul), users: usersQ.rows.map(r => r.oleh),
+    };
+  } finally { c.release(); }
+}
+
+module.exports = {
+  hitungTermin, konteksTermin, statusTermin, potretRab, revisiRab, kurvaS, hitungKurvaS, daftarLampiran, simpanLampiran, ambilLampiran, hapusLampiran, LAMPIRAN_MODUL,
+  hitungSettlementKasbon, cairkanKasbon, settleKasbon,
+  hitungAkhirPemeliharaan, statusRetensiBast,
+  tarikJadwalDariRab,
+  hitungUpahAbsensi, postBiayaAbsensi,
+  hitungBiayaAlat, postBiayaAlat,
+  hitungCashflow, cashflow,
+  penerimaanDaftar, auditDaftar,
+};

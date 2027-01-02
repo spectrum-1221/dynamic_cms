@@ -253,7 +253,7 @@ function modulRute(method, p, body) {
   if ((m = /^\/m\/([a-z]+)/.exec(p))) { const k = { movement: 'inventory', opname: 'subkon' }[m[1]] || m[1]; return { modul: k, tulis }; }
   if (/^\/rabdoc/.test(p)) return { modul: 'rab', tulis };
   if (/^\/(approval)\//.test(p)) return { modul: 'approval', tulis: true };
-  if (/^\/(stok|grn)/.test(p)) return { modul: 'inventory', tulis };
+  if (/^\/stok/.test(p)) return { modul: 'inventory', tulis };
   if (/^\/(costing)/.test(p)) return { modul: 'cost', tulis };
   if (/^\/zahir\/biaya/.test(p)) return { modul: 'cost', tulis: true };
   if (/^\/zahir\/tarik-proyek$/.test(p)) return { modul: 'project', tulis: true };
@@ -265,7 +265,13 @@ function modulRute(method, p, body) {
   if (/^\/termin/.test(p)) return { modul: 'termin', tulis };
   if (/^\/(spk|opname)/.test(p)) return { modul: 'subkon', tulis };
   if (/^\/vo/.test(p)) return { modul: 'vo', tulis };
-  if (/^\/kurva-s/.test(p)) return { modul: 'progress', tulis: false };
+  if (/^\/kasbon/.test(p)) return { modul: 'kasbon', tulis: true };
+  if (/^\/jadwal/.test(p)) return { modul: 'jadwal', tulis: true };
+  if (/^\/absensi/.test(p)) return { modul: 'absensi', tulis: true };
+  if (/^\/alat/.test(p)) return { modul: 'alat', tulis: true };
+  if (/^\/cashflow/.test(p)) return { modul: 'cashflow', tulis: false };
+  if (/^\/penerimaan/.test(p)) return { modul: 'penerimaan', tulis };
+  if (/^\/audit/.test(p)) return { modul: 'audit', tulis: false };
   return null;
 }
 
@@ -813,10 +819,15 @@ app.post('/api/m/:modul', (req, res, next) => req.params.modul === 'project' ? n
 app.put('/api/m/:modul/:id', (req, res, next) => req.params.modul === 'project' ? next('route') : next(), wrap(async (req, res) => { await cekAkses(req, req.params.modul, 'ubah'); res.json(await L.simpan(req.params.modul, req.body || {}, siapa(req), req.params.id)); }));
 app.delete('/api/m/:modul/:id', wrap(async (req, res) => { if (!MODUL[req.params.modul]) throw bad('Modul tidak dikenal.', 404); await cekAkses(req, req.params.modul, 'hapus'); await L.hapus(req.params.modul, req.params.id, siapa(req)); res.json({ ok: true }); }));
 app.post('/api/approval/:id/putus', wrap(async (req, res) => { const hak = await cekAkses(req, 'approval', 'proses'); res.json(await L.putuskan(req.params.id, req.body?.setuju === true, { ...siapa(req), hak }, req.body?.catatan)); }));
-// penerimaan barang / BAPP jasa dari PO
-app.get('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'lihat'); res.json(await L.infoTerima(req.params.prId)); }));
-app.post('/api/grn/:prId', wrap(async (req, res) => { await cekAkses(req, 'po', 'proses'); res.json(await L.terimaBarang(req.params.prId, req.body || {}, siapa(req))); }));
-app.delete('/api/grn/:prId/:id', wrap(async (req, res) => { await cekAkses(req, 'po', 'hapus'); res.json(await L.batalTerima(req.params.id, siapa(req))); }));
+// penerimaan barang / BAPP jasa dari PO (boleh diakses dari modul Purchase Order maupun Penerimaan Barang)
+async function cekAksesTerima(req, aksi) {
+  const h = await hakApproval(req);
+  if (RULES.punya(h, 'po', aksi) || RULES.punya(h, 'penerimaan', aksi)) return h;
+  return cekAkses(req, 'po', aksi);
+}
+app.get('/api/grn/:prId', wrap(async (req, res) => { await cekAksesTerima(req, 'lihat'); res.json(await L.infoTerima(req.params.prId)); }));
+app.post('/api/grn/:prId', wrap(async (req, res) => { await cekAksesTerima(req, 'proses'); res.json(await L.terimaBarang(req.params.prId, req.body || {}, siapa(req))); }));
+app.delete('/api/grn/:prId/:id', wrap(async (req, res) => { await cekAksesTerima(req, 'hapus'); res.json(await L.batalTerima(req.params.id, siapa(req))); }));
 app.get('/api/stok/jejak', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'lihat'); res.json(await L.jejakBarang({ material: req.query.material, kode: req.query.kode, proyek: req.query.proyek })); }));
 app.post('/api/stok', wrap(async (req, res) => { await cekAkses(req, 'inventory', 'tambah'); res.json(await L.gerakStok(req.body || {}, siapa(req))); }));
 app.get('/api/dasbor', wrap(async (req, res) => { await cekAkses(req, 'dashboard', 'lihat'); const p = String(req.query.proyek || '').slice(0, 60); res.json(await cachedRead(req, `dasbor:${p}`, () => L.dasbor(p))); }));
@@ -1708,8 +1719,21 @@ app.post('/api/termin/:id/zahir', zwrap(async (req, res) => {
   }
   throw bad('Endpoint faktur penjualan Zahir tidak ditemukan: ' + last, 502);
 }));
-// ---- kurva S ----
-app.get('/api/kurva-s/:proyek', wrap(async (req, res) => { await cekAkses(req, 'progress', 'lihat'); res.json(await F.kurvaS(req.params.proyek)); }));
+// ---- kurva S (boleh dibuka dari Progress Report maupun Jadwal & Kurva S) ----
+app.get('/api/kurva-s/:proyek', wrap(async (req, res) => {
+  const h = await hakApproval(req);
+  if (!RULES.punya(h, 'progress', 'lihat') && !RULES.punya(h, 'jadwal', 'lihat')) await cekAkses(req, 'progress', 'lihat');
+  res.json(await F.kurvaS(req.params.proyek));
+}));
+// ---- fitur baru: kasbon, jadwal dari RAB, posting upah & alat, cash flow, penerimaan barang, audit trail ----
+app.post('/api/kasbon/:id/cairkan', wrap(async (req, res) => { await cekAkses(req, 'kasbon', 'proses'); res.json(await F.cairkanKasbon(req.params.id, siapa(req))); }));
+app.post('/api/kasbon/:id/settle', wrap(async (req, res) => { await cekAkses(req, 'kasbon', 'proses'); res.json(await F.settleKasbon(req.params.id, req.body || {}, siapa(req))); }));
+app.post('/api/jadwal/dari-rab', wrap(async (req, res) => { await cekAkses(req, 'jadwal', 'proses'); res.json(await F.tarikJadwalDariRab(String(req.body?.projectCode || ''), siapa(req))); }));
+app.post('/api/absensi/post-biaya', wrap(async (req, res) => { await cekAkses(req, 'absensi', 'proses'); res.json(await F.postBiayaAbsensi(req.body || {}, siapa(req))); }));
+app.post('/api/alat/:id/post-biaya', wrap(async (req, res) => { await cekAkses(req, 'alat', 'proses'); res.json(await F.postBiayaAlat(req.params.id, siapa(req))); }));
+app.get('/api/cashflow', wrap(async (req, res) => { await cekAkses(req, 'cashflow', 'lihat'); res.json(await cachedRead(req, `cf:${req.query.proyek || ''}:${req.query.granularity || 'bulan'}`, () => F.cashflow({ projectCode: String(req.query.proyek || ''), granularity: String(req.query.granularity || 'bulan') }))); }));
+app.get('/api/penerimaan', wrap(async (req, res) => { await cekAkses(req, 'penerimaan', 'lihat'); res.json(await F.penerimaanDaftar({ projectCode: String(req.query.proyek || ''), q: String(req.query.q || '') })); }));
+app.get('/api/audit', wrap(async (req, res) => { await cekAkses(req, 'audit', 'lihat'); res.json(await F.auditDaftar(req.query || {})); }));
 // ---- lampiran: hak akses mengikuti modul dokumennya ----
 async function cekAksesLampiran(req, modul, tulis) { await cekAkses(req, modul, tulis ? 'ubah' : 'lihat'); }
 app.get('/api/lampiran', wrap(async (req, res) => { const m = String(req.query.modul || ''); await cekAksesLampiran(req, m, false); res.json(await F.daftarLampiran(m, String(req.query.ref || ''))); }));

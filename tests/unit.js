@@ -187,6 +187,12 @@ describe('repo.js — skema tabel master & modul terpisah', () => {
       'termins',
       'subcontracts',
       'subcontract_opnames',
+      'petty_cashes',
+      'project_basts',
+      'project_schedules',
+      'worker_attendances',
+      'equipment_rentals',
+      'hse_inspections',
     ]);
   });
 
@@ -346,5 +352,64 @@ describe('lisensi.js — tanda tangan Ed25519, perangkat & masa berlaku', () => 
     const forgedPayload = Buffer.from(JSON.stringify({ v: 1, klien: 'Hacker', device: '*' })).toString('base64url');
     const rTamper = LIS.verify(`${parts[0]}.${forgedPayload}.${parts[2]}`, publicKey, dev);
     assert.equal(rTamper.valid, false);
+  });
+});
+
+describe('9 menu operasional baru — perhitungan murni & hak akses', () => {
+  const F = require('../fitur');
+  const RULES = require('../public/rules');
+
+  it('hitungSettlementKasbon menghitung sisa kembali dan kelebihan reimburse dengan benar', () => {
+    assert.deepEqual(F.hitungSettlementKasbon(1000000, 750000), { settledAmount: 750000, returnAmount: 250000, excessAmount: 0 });
+    assert.deepEqual(F.hitungSettlementKasbon(1000000, 1200000), { settledAmount: 1200000, returnAmount: 0, excessAmount: 200000 });
+    assert.throws(() => F.hitungSettlementKasbon(1000000, -5), /negatif/);
+  });
+
+  it('BAST hitungAkhirPemeliharaan & statusRetensiBast mendeteksi jatuh tempo retensi', () => {
+    assert.equal(F.hitungAkhirPemeliharaan('2027-01-01', 90), '2027-04-01');
+    assert.equal(F.statusRetensiBast({ status: 'Masa Pemeliharaan', maintenanceEnd: '2027-01-05' }, '2027-01-10').retentionDue, 'Jatuh Tempo');
+    assert.equal(F.statusRetensiBast({ status: 'Masa Pemeliharaan', maintenanceEnd: '2027-01-18' }, '2027-01-10').retentionDue, 'Segera (8 hr)');
+    assert.equal(F.statusRetensiBast({ status: 'Selesai (FHO)', maintenanceEnd: '2027-01-05' }, '2027-01-10').retentionDue, 'Selesai');
+  });
+
+  it('hitungUpahAbsensi & hitungBiayaAlat menghitung upah bersih dan biaya sewa alat', () => {
+    assert.deepEqual(F.hitungUpahAbsensi({ hok: 1.5, dailyRate: 150000, overtimeHours: 2, overtimeRate: 25000, kasbonDeduction: 50000 }), { grossWage: 275000, netWage: 225000 });
+    assert.deepEqual(F.hitungBiayaAlat({ rate: 350000, usageQty: 8 }), { totalCost: 2800000 });
+  });
+
+  it('hitungCashflow menggabungkan masuk/keluar per bulan & minggu dan menandai periode defisit', () => {
+    const cf = F.hitungCashflow({
+      termin: [
+        { kode: 'TRM-1', projectCode: 'P1', date: '2027-01-10', jenis: 'Uang Muka', status: 'Lunas', tagihan: 50000000 },
+        { kode: 'TRM-2', projectCode: 'P1', date: '2027-02-15', jenis: 'Progress', progressPct: 30, status: 'Ditagih', tagihan: 80000000 },
+      ],
+      cost: [
+        { kode: 'CST-1', projectCode: 'P1', date: '2027-01-20', costType: 'Actual', status: 'Posted', source: 'Kasbon Proyek', description: 'BBM', amount: 10000000 },
+        { kode: 'CST-2', projectCode: 'P1', date: '2027-02-05', costType: 'Actual', status: 'Posted', source: 'Opname Subkon', description: 'Borongan', amount: 70000000 },
+      ],
+      procurement: [
+        { kode: 'PR-1', poNumber: 'PO-1', projectCode: 'P1', poDate: '2027-02-10', vendor: 'CV A', status: 'PO Issued', items: [{ type: 'Barang', material: 'Besi', requestQty: 1, unitPrice: 60000000, discount: 0 }] },
+      ],
+      kasbon: [{ kode: 'KBN-1', projectCode: 'P1', date: '2027-02-12', category: 'BBM', description: 'Solar', status: 'Dicairkan', amount: 5000000 }],
+      absensi: [{ kode: 'ABS-1', projectCode: 'P1', date: '2027-02-14', workerName: 'Budi', role: 'Mandor', status: 'Draft', costKode: '', netWage: 2000000 }],
+      alat: [{ kode: 'ALT-1', projectCode: 'P1', startDate: '2027-02-01', endDate: '2027-02-20', equipmentName: 'Excavator', ownership: 'Sewa', vendor: 'PT Alat', status: 'Aktif Dipakai', costKode: '', totalCost: 15000000 }],
+    }, { projectCode: 'P1', granularity: 'bulan' });
+    assert.equal(cf.ringkas.masukAktual, 50000000);
+    assert.equal(cf.ringkas.masukRencana, 80000000);
+    assert.equal(cf.ringkas.keluarAktual, 80000000);
+    assert.equal(cf.ringkas.keluarKomitmen, 82000000);
+    assert.equal(cf.ringkas.periodeDefisit, 1);
+    assert.equal(cf.periode[0].period, '2027-01');
+    assert.equal(cf.periode[1].defisit, true);
+  });
+
+  it('rules.js memberi akses default role lama & baru untuk seluruh 9 menu baru', () => {
+    const fin = RULES.normAturan({ role: 'Finance / Accounting', modul: { cost: { lihat: true } }, jenis: [] }, false);
+    assert.equal(RULES.punya(fin, 'kasbon', 'proses'), true);
+    assert.equal(RULES.punya(fin, 'cashflow', 'lihat'), true);
+    assert.equal(RULES.punya(fin, 'audit', 'lihat'), true);
+    const pur = RULES.normAturan({ role: 'Purchasing', modul: RULES.roleMod('Purchasing'), jenis: [] }, false);
+    assert.equal(RULES.punya(pur, 'penerimaan', 'proses'), true);
+    assert.equal(RULES.punya(pur, 'alat', 'ubah'), true);
   });
 });

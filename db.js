@@ -357,6 +357,62 @@ const DATA = [
   `CREATE TABLE IF NOT EXISTS rab_revisions (
      id bigserial PRIMARY KEY, rab_doc text NOT NULL, revisi int NOT NULL, date date, alasan text NOT NULL DEFAULT '', total numeric(18,2) NOT NULL DEFAULT 0,
      lines jsonb NOT NULL DEFAULT '[]'::jsonb, dibuat timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '', UNIQUE (rab_doc, revisi))`,
+  // Kasbon / Petty Cash Proyek
+  `CREATE TABLE IF NOT EXISTS petty_cashes (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, requester text NOT NULL DEFAULT '', category text NOT NULL DEFAULT 'Operasional Lapangan',
+     description text NOT NULL DEFAULT '', amount numeric(18,2) NOT NULL DEFAULT 0,
+     settled_amount numeric(18,2) NOT NULL DEFAULT 0, return_amount numeric(18,2) NOT NULL DEFAULT 0,
+     settlement_date date, settlement_notes text NOT NULL DEFAULT '', account_code text NOT NULL DEFAULT '',
+     status text NOT NULL DEFAULT 'Menunggu Approval', cost_kode text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS petty_cashes_proyek ON petty_cashes (project_code, status)`,
+  // Berita Acara & Masa Retensi (BAST / PHO–FHO)
+  `CREATE TABLE IF NOT EXISTS project_basts (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     jenis text NOT NULL DEFAULT 'BAST 1 (PHO)', spk_no text NOT NULL DEFAULT '', date date,
+     retention_days int NOT NULL DEFAULT 90, maintenance_start date, maintenance_end date,
+     retention_amount numeric(18,2) NOT NULL DEFAULT 0, checklist text NOT NULL DEFAULT '',
+     pic_owner text NOT NULL DEFAULT '', pic_contractor text NOT NULL DEFAULT '',
+     status text NOT NULL DEFAULT 'BAST 1 (PHO)', notes text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS project_basts_proyek ON project_basts (project_code, maintenance_end)`,
+  // Jadwal & Kurva S (Timeline Proyek)
+  `CREATE TABLE IF NOT EXISTS project_schedules (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     work_package text NOT NULL DEFAULT '', start_date date, end_date date,
+     weight_pct numeric(6,2) NOT NULL DEFAULT 0, plan_pct numeric(6,2) NOT NULL DEFAULT 0, actual_pct numeric(6,2) NOT NULL DEFAULT 0,
+     pic text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Belum Mulai', notes text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS project_schedules_proyek ON project_schedules (project_code, start_date)`,
+  // Absensi & Upah Tukang / Mandor
+  `CREATE TABLE IF NOT EXISTS worker_attendances (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, worker_name text NOT NULL DEFAULT '', role text NOT NULL DEFAULT 'Tukang Batu', mandor text NOT NULL DEFAULT '',
+     hok numeric(6,2) NOT NULL DEFAULT 1, overtime_hours numeric(6,2) NOT NULL DEFAULT 0,
+     daily_rate numeric(18,2) NOT NULL DEFAULT 0, overtime_rate numeric(18,2) NOT NULL DEFAULT 0,
+     kasbon_deduction numeric(18,2) NOT NULL DEFAULT 0, gross_wage numeric(18,2) NOT NULL DEFAULT 0, net_wage numeric(18,2) NOT NULL DEFAULT 0,
+     status text NOT NULL DEFAULT 'Draft', cost_kode text NOT NULL DEFAULT '', notes text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS worker_attendances_proyek ON worker_attendances (project_code, date DESC)`,
+  // Alat Berat & Sewa Peralatan
+  `CREATE TABLE IF NOT EXISTS equipment_rentals (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     equipment_name text NOT NULL DEFAULT '', unit_code text NOT NULL DEFAULT '', ownership text NOT NULL DEFAULT 'Sewa',
+     vendor text NOT NULL DEFAULT '', start_date date, end_date date,
+     rate_unit text NOT NULL DEFAULT 'Hari', rate numeric(18,2) NOT NULL DEFAULT 0, usage_qty numeric(12,2) NOT NULL DEFAULT 0,
+     total_cost numeric(18,2) NOT NULL DEFAULT 0, operator_name text NOT NULL DEFAULT '',
+     status text NOT NULL DEFAULT 'Aktif Dipakai', cost_kode text NOT NULL DEFAULT '', notes text NOT NULL DEFAULT '',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS equipment_rentals_proyek ON equipment_rentals (project_code, end_date)`,
+  // K3 / HSE & Inspeksi Lapangan
+  `CREATE TABLE IF NOT EXISTS hse_inspections (
+     id bigserial PRIMARY KEY, kode text NOT NULL UNIQUE, project_code text NOT NULL REFERENCES projects(kode) ON UPDATE CASCADE,
+     date date, jenis text NOT NULL DEFAULT 'Toolbox Meeting', location text NOT NULL DEFAULT '', inspector text NOT NULL DEFAULT '',
+     participants int NOT NULL DEFAULT 0, apd_compliant text NOT NULL DEFAULT 'Patuh', risk_level text NOT NULL DEFAULT 'Rendah',
+     findings text NOT NULL DEFAULT '', corrective_action text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'Open',
+     dibuat timestamptz NOT NULL DEFAULT now(), diubah timestamptz NOT NULL DEFAULT now(), oleh text NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS hse_inspections_proyek ON hse_inspections (project_code, date DESC)`,
   // lampiran file per dokumen (foto laporan harian, dokumen tender, scan PO, …)
   `CREATE TABLE IF NOT EXISTS lampiran (
      id bigserial PRIMARY KEY, modul text NOT NULL, ref text NOT NULL, nama text NOT NULL, mime text NOT NULL DEFAULT 'application/octet-stream',
@@ -503,7 +559,7 @@ async function ensureData(t) {
 async function dropData(t) {
   const { schema, db } = norm(t);
   if (db) return dropDatabase(db);   // data CMS punya database sendiri → hapus databasenya
-  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE master_project_statuses, master_accounts, master_warehouses, master_units, master_products, master_contacts, tenders, projects, rab_docs, rab_items, purchase_requests, purchase_request_items, purchase_orders, purchase_order_items, goods_receipts, goods_receipt_items, variation_orders, termins, subcontracts, subcontract_opnames, rab_revisions, lampiran, inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, zahir_purchase_receipts, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
+  if (schema === 'public') { await runIn(t, () => q(`TRUNCATE master_project_statuses, master_accounts, master_warehouses, master_units, master_products, master_contacts, tenders, projects, rab_docs, rab_items, purchase_requests, purchase_request_items, purchase_orders, purchase_order_items, goods_receipts, goods_receipt_items, variation_orders, termins, subcontracts, subcontract_opnames, rab_revisions, petty_cashes, project_basts, project_schedules, worker_attendances, equipment_rentals, hse_inspections, lampiran, inventory_items, stock_movements, site_reports, project_costs, progress_reports, approvals, zahir_purchase_receipts, pengaturan, jejak RESTART IDENTITY CASCADE`)); return; }   // ruang bawaan (data lama): kosongkan saja
   await legacyPool.query(`DROP SCHEMA IF EXISTS ${ident(schema)} CASCADE`);
 }
 // Buat database aplikasi otomatis bila belum ada (butuh hak CREATE DATABASE; akun postgres punya).

@@ -438,6 +438,58 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     await assert.rejects(A.api('/api/ruang/pulihkan', { raw: true, body: Buffer.from('bukan dump'), headers: { 'Content-Type': 'application/octet-stream', 'x-nama-data': 'x' } }), /bukan cadangan/);
   });
 
+  it('9 menu baru: kasbon, BAST, jadwal dari RAB, absensi, alat, HSE, penerimaan GRN, cash flow, audit trail', async () => {
+    // 1. Kasbon: ajukan -> approve -> cairkan -> settlement -> biaya actual proyek
+    const kbn = await A.api('/api/m/kasbon', { body: { projectCode: PRJ, date: '2026-02-20', requester: 'Andi', category: 'BBM & Transport', amount: 1500000, description: 'Solar genset' } });
+    const aprK = await ambil('approval', a => a.referenceId === kbn.row.kode);
+    await A.api(`/api/approval/${aprK.id}/putus`, { body: { setuju: true } });
+    await A.api(`/api/kasbon/${kbn.row.id}/cairkan`, { body: {} });
+    const stl = await A.api(`/api/kasbon/${kbn.row.id}/settle`, { body: { settledAmount: 1200000, settlementDate: '2026-02-21', settlementNotes: 'Struk SPBU' } });
+    assert.strictEqual(stl.returnAmount, 300000);
+    assert.ok(stl.costKode);
+
+    // 2. BAST PHO + hitung tanggal akhir pemeliharaan otomatis
+    const bst = await A.api('/api/m/bast', { body: { projectCode: PRJ, jenis: 'BAST 1 (PHO)', date: '2026-03-01', retentionDays: 90, retentionAmount: 50000000, status: 'Masa Pemeliharaan' } });
+    assert.strictEqual(bst.row.maintenanceEnd, '2026-05-30');
+
+    // 3. Jadwal dari RAB & Kurva S
+    const jdw = await A.api('/api/jadwal/dari-rab', { body: { projectCode: PRJ } });
+    assert.ok(jdw.ditambah >= 1);
+    const kv = await A.api('/api/kurva-s/' + PRJ);
+    assert.ok(kv.proyek.kode === PRJ);
+
+    // 4. Absensi & posting upah ke biaya
+    const abs1 = await A.api('/api/m/absensi', { body: { projectCode: PRJ, date: '2026-02-22', workerName: 'Pak Budi', role: 'Mandor', hok: 2, overtimeHours: 1, dailyRate: 150000, overtimeRate: 25000, kasbonDeduction: 25000 } });
+    assert.strictEqual(abs1.row.grossWage, 325000);
+    assert.strictEqual(abs1.row.netWage, 300000);
+    const pUpah = await A.api('/api/absensi/post-biaya', { body: { ids: [abs1.row.id] } });
+    assert.strictEqual(pUpah.hasil[0].total, 300000);
+
+    // 5. Alat Berat & posting sewa ke biaya
+    const alt = await A.api('/api/m/alat', { body: { projectCode: PRJ, equipmentName: 'Excavator PC200', ownership: 'Sewa', vendor: 'PT Alat', startDate: '2026-02-01', endDate: '2026-02-10', rateUnit: 'Hari', rate: 2500000, usageQty: 4 } });
+    assert.strictEqual(alt.row.totalCost, 10000000);
+    const pAlat = await A.api(`/api/alat/${alt.row.id}/post-biaya`, { body: {} });
+    assert.strictEqual(pAlat.amount, 10000000);
+
+    // 6. HSE
+    const hse = await A.api('/api/m/hse', { body: { projectCode: PRJ, date: '2026-02-22', jenis: 'Toolbox Meeting', inspector: 'Rudi K3', participants: 12, apdCompliant: 'Patuh', riskLevel: 'Rendah', findings: 'Semua pekerja pakai helm' } });
+    assert.ok(hse.row.kode.startsWith('HSE-'));
+
+    // 7. Penerimaan Barang (GRN) + foto/lampiran surat jalan + Cash Flow + Audit Trail
+    const prn = await A.api('/api/penerimaan?proyek=' + PRJ);
+    assert.ok(prn.rows.length >= 1);
+    const grKode = prn.rows[0].kode;
+    await A.api(`/api/lampiran?modul=penerimaan&ref=${encodeURIComponent(grKode)}`, { raw: true, body: Buffer.from('sj-img'), headers: { 'Content-Type': 'image/png', 'x-nama-file': 'sj.png' } });
+    assert.strictEqual((await A.api('/api/penerimaan?proyek=' + PRJ)).rows[0].lampiranCount, 1);
+
+    const cf = await A.api(`/api/cashflow?proyek=${PRJ}&granularity=bulan`);
+    assert.ok(cf.ringkas.keluarAktual >= 11500000);
+    assert.ok(cf.periode.length >= 1);
+
+    const aud = await A.api('/api/audit?modul=kasbon');
+    assert.ok(aud.rows.length >= 2);
+  });
+
   it('langganan per data CMS: trial → hanya baca → lisensi ditempel; satu kode satu data; kuota pengguna', async () => {
     const db = require('../db'); const rid = (await A.api('/api/ruang')).aktif;
     await assert.rejects(A.api('/api/lisensi/aktivasi', { body: { kode: E.signLisensi({ berlaku: '2020-01-01' }) } }), e => e.status === 400 && /berakhir/i.test(e.message));
