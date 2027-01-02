@@ -946,10 +946,30 @@ async function lapJejak(c) {
       Dipakai: R(b.pakai), 'Sisa RAB': R(sisaRab), 'Sisa budget': b.rab ? Math.round(sisaRab * (b.rabNilai / b.rab) * 100) / 100 : 0, '% diterima': b.po ? Math.round(b.terimaPo / b.po * 1000) / 10 : 0, Stok: R(stok.get(b.nama.toLowerCase()) || 0), Status: status };
   });
 }
+// laporan Budget per Kelompok Produk: nilai budget RAB per proyek × kelompok produk Zahir
+// kelompok = pilihan kelompok di baris RAB; bila kosong diambil dari kelompok produk barangnya (master produk / inventori)
+async function lapKelompok(c) {
+  const all = await ambilModul(c, ['project', 'rab', 'procurement']), set = await pengaturan(c);
+  const nmP = new Map(all.project.map(p => [p.projectCode, p.projectName])), label = k => k ? `${k}${nmP.get(k) ? ' — ' + nmP.get(k) : ''}` : '(tanpa proyek)';
+  const byZid = new Map(), byKode = new Map();
+  for (const r of (await c.query(`SELECT zid, lower(kode) AS kode, kategori FROM master_products WHERE kategori <> ''`)).rows) { byZid.set(r.zid, r.kategori); if (r.kode && !byKode.has(r.kode)) byKode.set(r.kode, r.kategori); }
+  for (const r of (await c.query(`SELECT lower(item_code) AS kode, kategori FROM inventory_items WHERE kategori <> '' AND item_code <> ''`)).rows) if (!byKode.has(r.kode)) byKode.set(r.kode, r.kategori);
+  const kelOf = r => String(r.kelompok || '').trim() || (r.zahirProductId && byZid.get(String(r.zahirProductId))) || (r.itemCode && byKode.get(String(r.itemCode).toLowerCase())) || (r.type === 'Jasa' ? '(Jasa / akun biaya)' : '(Tanpa kelompok)');
+  const peta = new Map(), totP = new Map();
+  for (const r of hitung('rab', all.rab, all, set)) {
+    const kel = kelOf(r), k = r.projectCode + '\u0000' + kel.toLowerCase(), v = N(r.budgetAmount);
+    let b = peta.get(k); if (!b) peta.set(k, b = { pj: r.projectCode, kel, n: 0, barang: 0, jasa: 0, v: 0 });
+    b.n++; if (r.type === 'Jasa') b.jasa++; else b.barang++; b.v += v; totP.set(r.projectCode, (totP.get(r.projectCode) || 0) + v);
+  }
+  return [...peta.values()].sort((a, b) => label(a.pj).localeCompare(label(b.pj), 'id', { numeric: true }) || b.v - a.v).map(b => ({
+    Proyek: label(b.pj), 'Kelompok produk': b.kel, 'Baris RAB': b.n, Barang: b.barang, Jasa: b.jasa, 'Nilai budget': Math.round(b.v * 100) / 100,
+    '% dari RAB proyek': totP.get(b.pj) ? Math.round(b.v / totP.get(b.pj) * 1000) / 10 : 0 }));
+}
 async function laporan(jenis) {
   const c = await db.connect();
   try {
     if (jenis === 'jejak') return await lapJejak(c);
+    if (jenis === 'kelompok') return await lapKelompok(c);
     const def = MODUL[jenis];
     if (!DEPS_LAPORAN[jenis] && !def) throw bad('Laporan tidak dikenal.', 404);
     const mods = DEPS_LAPORAN[jenis] || ['project', jenis, ...(jenis === 'project' ? ['progress'] : [])];
@@ -1098,8 +1118,8 @@ async function hapusRabDoc(kode, user) {
   const c = await db.connect();
   try {
     await c.query('BEGIN'); const d = await cariKode(c, 'rabdoc', kode, true); if (!d) throw bad('Dokumen RAB tidak ditemukan.', 404);
-    const sub = (await c.query(`SELECT string_agg(kode, ', ' ORDER BY kode) AS k, count(*)::int AS n FROM rab_docs WHERE parent_rab = $1`, [kode])).rows[0];
-    if (sub.n) throw bad(`RAB ${kode} masih menjadi induk ${sub.n} sub-RAB (${sub.k}). Lepaskan atau hapus sub-RAB-nya dulu.`);
+    // fitur sub-RAB sudah tidak ditampilkan: RAB lama yang masih menunjuk RAB ini sebagai induk dilepaskan otomatis
+    await c.query(`UPDATE rab_docs SET parent_rab = '' WHERE parent_rab = $1`, [kode]);
     const prs = await ambil(c, 'procurement'); const l = (await c.query(`SELECT * FROM rab_items WHERE rab_doc = $1 FOR UPDATE`, [kode])).rows.map(r => repo.toLegacyRow('rab', repo.rowToDoc('rab', r)));
     const dipakai = l.find(r => pakai(r.data, prs) > 0); if (dipakai) throw bad(`RAB ${kode} tidak bisa dihapus: "${dipakai.data.material}" sudah terpakai/dipesan.`);
     await c.query(`DELETE FROM rab_items WHERE rab_doc = $1`, [kode]); await repo.deleteModul(c, 'rabdoc', d.id);

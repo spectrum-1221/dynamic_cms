@@ -1,4 +1,4 @@
-# Dynamic CMS — Contractor Management System v1.12.0
+# Dynamic CMS — Contractor Management System v1.13.0
 
 Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *CMS Contractor Management System*, dengan pola penyimpanan dan login seperti **Report Konsolidasi** dan tampilan seperti **Zahir Import**.
 
@@ -26,6 +26,7 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
   - Baris **Jasa**: memilih **akun** Zahir (mis. beban upah) dengan uraian, kuantitas, satuan, dan harga.
   - Total barang, total jasa, total RAB, dan perbandingan dengan estimasi biaya proyek.
   - Tab **Kontrol budget per baris**: actual, committed (PO), reserved, PR tertahan, sisa, dan status Aman / Warning / Critical / Exceeded. Baris yang sudah terpakai tidak bisa dihapus atau dikurangi di bawah pemakaiannya.
+  - Tanpa RAB induk / sub-RAB (v1.13): form, daftar, dan detail RAB tidak lagi menampilkan induk maupun sub-RAB. Induk pada RAB lama tetap tersimpan di database; menghapus RAB yang dulu menjadi induk otomatis melepaskan sub-RAB-nya. Proyek induk / sub-proyek tidak berubah.
 - **Kunci nilai budget proyek**: "Estimasi biaya / budget" proyek menjadi batas nilai.
   - RAB: total semua RAB proyek tidak boleh melebihi estimasi biaya (tidak bisa disimpan).
   - PR: per baris dicek kuantitas ≤ sisa qty RAB (kunci barang) dan nilai ≤ sisa qty × harga RAB (kunci nilai); total PR + PO proyek dicek terhadap estimasi biaya. Melebihi → approval overbudget, atau diblokir bila kontrol budget ketat aktif.
@@ -55,6 +56,7 @@ Aplikasi manajemen kontraktor yang terhubung ke Zahir. Dibangun dari prototipe *
 - **Progress Report**: rencana vs aktual dan deviasi.
 - **Approval Center**: setujui atau tolak (dengan alasan). Status PR ikut berubah.
 - **Reports & Analytics**: alur seperti menu Laporan Zahir: kartu kategori (Proyek & Tender, Anggaran, Pengadaan & Stok, Keuangan Proyek) → daftar laporan dengan bintang favorit → dialog filter (periode: hari ini/minggu ini/bulan ini/bulan lalu/3 bulan/tahun ini/tanggal pilihan, proyek, status) → dokumen laporan (keterangan filter, kartu ringkasan, grafik yang bisa dilipat, tabel berheader biru yang bisa diurutkan, total, halaman) dengan tombol muat ulang, filter, unduh CSV, cetak.
+  - **Budget per Kelompok Produk** (Laporan Anggaran → RAB): total nilai budget RAB per proyek × kelompok produk Zahir, dengan jumlah baris (barang/jasa) dan persen terhadap RAB proyeknya; grafik menjumlahkan per kelompok untuk proyek yang difilter. Kelompok = pilihan kelompok di baris RAB, atau kelompok produk barangnya (master produk / inventori); baris jasa berakun tanpa kelompok masuk *(Jasa / akun biaya)*, sisanya *(Tanpa kelompok)*.
   - Filter **Proyek** tampil berhirarki (induk → sub-proyek) dengan centang **Sertakan sub-proyek**: memilih proyek induk ikut menampilkan seluruh sub-proyek di bawahnya.
   - Kolom nilai **Sisa budget** (Rp) di Material Budget vs Actual (juga *Nilai terpakai*; keduanya juga tampil sebagai kartu ringkasan beserta persentasenya), RAB Detail, Lacak Persediaan, Project Cost Summary, dan Project Profitability (dengan *Estimasi biaya (budget)*).
 - **Kaca pembesar** di setiap kolom isian berdaftar (kode/nama barang, akun, pemasok, gudang, dll.) pada RAB, PR, PO, dan transaksi lain: membuka jendela pencarian berisi seluruh daftar (cari beberapa kata sekaligus, ↑ ↓ lalu Enter). Pintasan **F2** di kolom tersebut. Dropdown saat mengetik tetap ada. Pilihan RAB menampilkan nomor **dan nama RAB** (Nama / keterangan RAB; kosong → nama proyek) plus kode & nama proyek. Pilihan seperti **Proyek**, RAB, RAB induk, Gudang, Tender, PR, kelompok, satuan (dan pilihan lain yang isinya lebih dari 10) juga punya kaca pembesar.

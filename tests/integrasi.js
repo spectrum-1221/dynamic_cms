@@ -46,10 +46,12 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.deepStrictEqual([dI.subRab.map(x => x.kode), dI.rekap.sendiri, dI.rekap.sub, dI.rekap.total], [[rS.kode], 10000000, 50000000, 60000000]);
     assert.strictEqual((await A.api('/api/rabdoc/' + rS.kode)).induk.kode, rI.kode);
     await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'PUT', body: { projectCode: 'PRJ-INDUK', parentRab: rS.kode, items: dI.items } }), /milik proyek PRJ-SUB-1/);
-    await assert.rejects(A.api('/api/rabdoc/' + rI.kode, { method: 'DELETE' }), /masih menjadi induk 1 sub-RAB/);
     // rekap proyek induk: baris induk (punya RAB sendiri) + sub-proyek
     const rk = await A.api('/api/project/PRJ-INDUK/rekap');
     assert.deepStrictEqual(rk.baris.map(x => [x.kode, x.tingkat, x.rab]), [['PRJ-INDUK', 0, 10000000], ['PRJ-SUB-1', 1, 50000000]]);
+    // laporan Budget per Kelompok Produk: baris jasa tanpa kelompok masuk "(Jasa / akun biaya)", persen terhadap RAB proyeknya
+    const lk = (await A.api('/api/laporan/kelompok')).filter(x => /^PRJ-(INDUK|SUB-1) /.test(x.Proyek));
+    assert.deepStrictEqual(lk.map(x => [x.Proyek.split(' ')[0], x['Kelompok produk'], x['Nilai budget'], x['% dari RAB proyek']]), [['PRJ-INDUK', '(Jasa / akun biaya)', 10000000, 100], ['PRJ-SUB-1', '(Jasa / akun biaya)', 50000000, 100]]);
     assert.strictEqual(rk.total.rab, 60000000); assert.deepStrictEqual([rk.total.budget, rk.total.subBudget, rk.total.kontrak], [500000000, 200000000, 700000000]);
     // Project Costing gabungan: induk + sub-proyek, pos dikelompokkan per proyek; budget total = estimasi biaya induk
     const cg = await A.api('/api/costing/PRJ-INDUK?sub=1');

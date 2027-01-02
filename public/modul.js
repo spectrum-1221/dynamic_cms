@@ -133,6 +133,7 @@
   const LAPORAN = [
     ['tender', 'Tender Pipeline', 'Tender', 'Daftar tender menurut status dan deadline.'],
     ['rab', 'RAB Detail', 'Estimasi', 'Rincian anggaran material per proyek dan WBS.'],
+    ['kelompok', 'Budget per Kelompok Produk', 'Estimasi', 'Total nilai budget RAB per kelompok produk Zahir, per proyek.'],
     ['budget', 'Material Budget vs Actual', 'Budget control', 'Budget, actual, komitmen, reservasi, dan sisa per material.'],
     ['procurement', 'Procurement Status', 'Procurement', 'PR, PO, vendor, dan status kirim ke Zahir.'],
     ['inventory', 'Material Stock', 'Inventory', 'Saldo item, gudang, dan stok minimum.'],

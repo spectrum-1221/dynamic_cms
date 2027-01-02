@@ -127,7 +127,7 @@ function jadikanSelect(sel) {
   upd();
 }
 // select yang diberi kaca pembesar: pilihan master (proyek, RAB, gudang, tender, PR, kelompok, satuan, …) atau yang pilihannya banyak; tidak untuk select kecil di dalam baris tabel
-const ID_CARI = /^(cP|dP|fp|fg|flP|jjProyek|kvP|tPR|tProj|rProj|tRab|gRab|rInduk|pjParent|pjTender|kgSalin|pdKel|pdSat|pdSatL|rvPilih)$/;
+const ID_CARI = /^(cP|dP|fp|fg|flP|jjProyek|kvP|tPR|tProj|rProj|tRab|gRab|pjParent|pjTender|kgSalin|pdKel|pdSat|pdSatL|rvPilih)$/;
 function perluCariSel(sel) {
   if ('nocari' in sel.dataset || sel.closest('td')) return false;
   if (ID_CARI.test(sel.id || '')) return true;
@@ -716,7 +716,7 @@ function sel(m, k, r) {
   if (k === 'projectCode' && v && m === 'project' && r._lv != null) { const n = (S.rows.project || []).filter(x => x.parentCode === r.projectCode).length;
     return `<span class="pj-tree" style="--lv:${r._lv}">${r._lv ? '<i class="pj-sik" aria-hidden="true"></i>' : ''}${r.isParent && n ? `<button type="button" class="pj-lipat" data-aksi="pjLipat" data-k="${esc(v)}" aria-expanded="${!PJV.tutup.has(v)}" title="${PJV.tutup.has(v) ? 'Tampilkan' : 'Sembunyikan'} ${n} sub-proyek"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>` : ''}<b>${esc(v)}</b></span>`; }
   if (k === 'projectCode' && v) return m === 'project' ? esc(v) : `<span class="nw">${esc(v)}</span><span class="sub">${esc(namaProyek(v))}</span>`;
-  if (m === 'rab' && TAB.tab === 'data' && k === 'rabNo') return `<b>${esc(v)}</b>` + (r.parentRab ? `<span class="sub">↳ sub dari ${esc(r.parentRab)}</span>` : N(r.subCount) ? `<span class="sub">induk · ${N(r.subCount)} sub-RAB</span>` : '');
+  if (m === 'rab' && TAB.tab === 'data' && k === 'rabNo') return `<b>${esc(v)}</b>`;
   if (m === 'project' && k === 'parentCode') { const n = (S.rows.project || []).filter(x => x.parentCode === r.projectCode).length;
     return r.isParent ? `<span class="pill info">Induk</span><span class="sub">${n} sub-proyek</span>` : v ? `<span class="pj-anak">↳ ${esc(v)}</span><span class="sub">${esc(namaProyek(v))}</span>` : '<span class="muted">—</span>'; }
   if (k === 'zahir') return v === 'Terkirim' ? `<span class="pill ok" title="Zahir ID ${esc(r.zahirId)}">Terkirim</span>` : v === 'Gagal' ? `<span class="pill bad" title="${esc(r.zahirError)}">Gagal</span>` : '<span class="pill">Belum</span>';
@@ -1432,7 +1432,7 @@ const rpRingkas = v => { const n = N(v), a = Math.abs(n), f = (x, s) => 'Rp ' + 
 // kategori laporan (seperti menu Laporan di Zahir: kartu kategori → daftar laporan → filter → laporan)
 const LAP_GRUP = [
   { k: 'proyek', nama: 'Laporan Proyek & Tender', ket: 'Pipeline tender, progress pekerjaan, dan laporan harian lapangan.', ik: 'project', w: '#2F6FAE', bg: '#E6EFF8', daftar: [['Tender', ['tender']], ['Pelaksanaan', ['progress', 'site']]] },
-  { k: 'anggaran', nama: 'Laporan Anggaran', ket: 'RAB proyek dan kontrol material budget terhadap pemakaian.', ik: 'rab', w: '#1E8C82', bg: '#E1F2F0', daftar: [['RAB', ['rab']], ['Budget control', ['budget']]] },
+  { k: 'anggaran', nama: 'Laporan Anggaran', ket: 'RAB proyek dan kontrol material budget terhadap pemakaian.', ik: 'rab', w: '#1E8C82', bg: '#E1F2F0', daftar: [['RAB', ['rab', 'kelompok']], ['Budget control', ['budget']]] },
   { k: 'pengadaan', nama: 'Laporan Pengadaan & Stok', ket: 'Purchase request, pesanan pembelian, purchase receipt, dan saldo material.', ik: 'procurement', w: '#C26A1E', bg: '#FBEBDD', daftar: [['Pembelian', ['procurement', 'receipt']], ['Persediaan', ['jejak', 'inventory']]] },
   { k: 'keuangan', nama: 'Laporan Keuangan Proyek', ket: 'Biaya actual, purchase receipt, komitmen, accrual, dan profitabilitas proyek.', ik: 'cost', w: '#8A4FA0', bg: '#F1E6F5', daftar: [['Biaya & Receipt', ['cost', 'receipt']], ['Profitabilitas', ['profit']]] },
 ];
@@ -1450,6 +1450,11 @@ const LAP_CFG = {
     chart: { judul: 'Anggaran pendapatan per status', grup: 'Status', seri: ['Anggaran pendapatan'] } },
   rab: { kpi: r => [['Baris RAB', angka(r.length)], ['Total nilai budget', rp(jml(r, 'Nilai budget'))], ['Barang', angka(hitungBy(r, x => x.Jenis !== 'Jasa'))], ['Jasa', angka(hitungBy(r, x => x.Jenis === 'Jasa'))]],
     chart: { judul: 'Nilai RAB per proyek', grup: 'Proyek', seri: ['Nilai budget'] } },
+  kelompok: { kpi: r => { const nb = jml(r, 'Nilai budget'), per = new Map(); for (const x of r) per.set(x['Kelompok produk'], (per.get(x['Kelompok produk']) || 0) + N(x['Nilai budget']));
+      const top = [...per].sort((a, b) => b[1] - a[1])[0];
+      return [['Total nilai budget', rp(nb), `${angka(jml(r, 'Baris RAB'))} baris RAB`], ['Kelompok produk', angka(per.size)], ['Proyek', angka(new Set(r.map(x => x.Proyek)).size)],
+        ['Kelompok terbesar', top ? esc(top[0]) : '—', top && nb ? `${rp(top[1])} · ${angka(Math.round(top[1] / nb * 1000) / 10)}%` : '']]; },
+    chart: { judul: 'Nilai budget per kelompok produk', grup: 'Kelompok produk', seri: ['Nilai budget'] } },
   budget: { kpi: r => { const nb = jml(r, 'Nilai budget'), sisa = jml(r, 'Sisa budget'), pakai = jml(r, 'Nilai terpakai'), pct = nb ? pakai / nb * 100 : 0;
     return [['Total nilai budget', rp(nb), `${angka(r.length)} material`], ['Actual Purchase Receipt', rp(jml(r, 'Actual Receipt'))], ['Sisa budget', rp(sisa), nb ? `${angka(Math.round((sisa / nb) * 1000) / 10)}% tersisa` : '', sisa < 0 ? 'bad' : 'ok'],
       ['Nilai terpakai', rp(pakai), `${angka(Math.round(pct * 10) / 10)}% dari nilai budget`, pct >= N(S.boot.pengaturan.criticalAt || 90) ? 'warn' : ''], ['Rata-rata terpakai', r.length ? angka(Math.round(jml(r, 'Terpakai %') / r.length * 10) / 10) + '%' : '—', 'per material'], ['Terlampaui', angka(hitungBy(r, x => x.Status === 'Exceeded')), 'material', 'bad']]; },
@@ -2281,15 +2286,8 @@ async function pgRab(kode) {
         <label><span>Tanggal</span><input id="rTgl" type="date" value="${esc(doc.date)}"></label></div></div>
     <div class="trx-fields">
       <label class="f"><span>Proyek <i>*</i></span><select id="rProj"${baru ? '' : ' disabled'}><option value="">— pilih proyek —</option>${(S.rows.project || []).map(p => `<option value="${esc(p.projectCode)}"${p.projectCode === doc.projectCode ? ' selected' : ''}>${esc(p.projectCode)} — ${esc(p.projectName)}</option>`).join('')}</select></label>
-      <label class="f"><span>RAB induk</span><select id="rInduk"></select><small id="rIndukInfo">Kosongkan bila RAB utama.</small></label>
       <label class="f" style="grid-column:span 2"><span>Nama / keterangan RAB</span><input id="rKet" value="${esc(doc.description)}" placeholder="mis. RAB struktur lantai 1–3"></label>
     </div>
-    ${!baru && (doc.induk || (doc.subRab || []).length) ? `<div class="rab-str">
-      ${doc.induk ? `<div class="rab-str-induk"><span class="muted">Sub-RAB dari</span> <a href="#/rab/${encodeURIComponent(doc.induk.kode)}"><b>${esc(doc.induk.kode)}</b></a> <span class="muted">${esc(doc.induk.projectCode)}${doc.induk.description ? ' · ' + esc(doc.induk.description) : ''}</span></div>` : ''}
-      ${(doc.subRab || []).length ? `<div class="rab-str-sub"><div class="rab-str-h"><b>Sub-RAB</b><span class="muted">${doc.subRab.length} dokumen</span></div>
-        <ul>${doc.subRab.map(x => `<li style="--lv:${x.tingkat - 1}"><a href="#/rab/${encodeURIComponent(x.kode)}"><b>${esc(x.kode)}</b></a><span class="muted">${esc(x.projectCode)}${x.description ? ' · ' + esc(x.description) : ''}</span><b class="num">${rp(x.total)}</b></li>`).join('')}</ul>
-        <div class="rab-str-tot"><span>RAB ini <b>${rp(doc.rekap.sendiri)}</b></span><span>Sub-RAB <b>${rp(doc.rekap.sub)}</b></span><span class="tot">Total gabungan <b>${rp(doc.rekap.total)}</b></span></div></div>` : ''}
-    </div>` : ''}
     <div class="trx-grid tbl-wrap"><table class="tbl"><thead><tr><th class="no">#</th><th>Jenis</th><th>Kode barang / akun</th><th>Nama barang / uraian jasa</th><th>WBS / pekerjaan</th><th class="num">Kuantitas</th><th>Satuan</th><th class="num">Harga satuan</th><th>Pajak</th><th class="num">Jumlah</th>${baru ? '' : '<th class="num">Terpakai</th>'}<th class="x"></th></tr></thead><tbody id="rBody"></tbody>
       <tfoot><tr><td colspan="12"><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" type="button" data-tambah="Barang">${ik('plus')}Baris barang</button> <button class="btn ghost small" type="button" data-tambah="Jasa">${ik('plus')}Baris jasa</button>${boleh('rab', 'proses') ? `<span class="sp"></span><a class="btn ghost small" href="/api/rab/template?format=xlsx" download="template-rab.xlsx">${ik('unduh')}Template Excel</a><a class="btn ghost small" href="/api/rab/template?format=csv" download="template-rab.csv">${ik('unduh')}Template CSV</a><button class="btn small" type="button" id="rImpBtn" title="Kolom yang dikenali: Jenis, Kode, Nama/Uraian, WBS, Qty, Satuan, Harga satuan">${ik('plus')}Import Excel / CSV</button><input type="file" id="rImpFile" accept=".xlsx,.csv,.txt,.tsv" hidden>` : ''}</div></td></tr></tfoot></table>
       <datalist id="dl-rbk">${brg.filter(o => o.kode).map(o => `<option value="${esc(o.kode)}">${esc(o.v)}</option>`).join('')}</datalist><datalist id="dl-rbn">${brg.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('')}</datalist>${KEL.map(k => { const isi = brg.filter(o => (katBrg.get(o.v.toLowerCase()) || '').toLowerCase() === k.nama.toLowerCase());
@@ -2321,14 +2319,6 @@ async function pgRab(kode) {
     $('#rTP').textContent = rp(tp); $('#rTPT').textContent = rp(tb + tj + tp);
     RAB.nilai = tb + tj; gambarBudget($('#rBud'), RAB.bud, 'rab', RAB.nilai); };
   const muatBud = async () => { RAB.bud = await muatBudget($('#rProj').value, baru ? {} : { kecualiRab: doc.rabNo }); total(); };
-  // pilihan RAB induk: RAB proyek ini atau proyek induk di atasnya; bukan dirinya dan bukan sub-RAB-nya
-  const semuaDok = await api('/api/rabdoc').catch(() => []); const bawah = new Set((doc.subRab || []).map(x => x.kode));
-  const isiInduk = () => { const pk = $('#rProj').value, atas = []; for (let k = pk, n = 0; k && n < 20; n++) { atas.push(k); k = ((S.rows.project || []).find(x => x.projectCode === k) || {}).parentCode || ''; }
-    const ops = semuaDok.filter(d => atas.includes(d.projectCode) && d.kode !== doc.rabNo && !bawah.has(d.kode));
-    const cur = $('#rInduk').value || doc.parentRab || '';
-    $('#rInduk').innerHTML = `<option value="">— RAB utama (tanpa induk) —</option>` + ops.map(d => `<option value="${esc(d.kode)}"${d.kode === cur ? ' selected' : ''}>${esc(labelRab(d))}</option>`).join('');
-    $('#rIndukInfo').textContent = !pk ? 'Pilih proyek dulu.' : ops.length ? 'Kosongkan bila RAB utama.' : 'Tidak ada RAB lain untuk dipilih.'; };
-  isiInduk();
   const cocok = (b, f, tr) => {
     if (b.type === 'Jasa' && !kelDari(b.kelompok)) { if (f === 'accountCode') { const a = akun.find(x => x.v.toLowerCase() === String(b.accountCode).toLowerCase()); b.accountName = a?.nama || ''; b.zahirAccountId = a?.zid || ''; if (a && !b.material) b.material = a.nama; } }
     else { const o = f === 'itemCode' ? brg.find(x => x.kode && x.kode.toLowerCase() === String(b.itemCode).toLowerCase()) : f === 'material' ? brg.find(x => x.v.toLowerCase() === String(b.material).toLowerCase()) : null;
@@ -2349,7 +2339,7 @@ async function pgRab(kode) {
   const pg = $('#page');
   pg.oninput = e => { const tr = e.target.closest('tr[data-i]'); if (!tr) return; const b = RAB.baris[+tr.dataset.i], f = e.target.dataset.f; if (!f || f === 'type') return; if (f === 'taxCode') pasangPajak(b, e.target.value); else b[f] = e.target.value; if (['itemCode', 'accountCode', 'material'].includes(f)) cocok(b, f, tr); tr.querySelector('.jml').innerHTML = jmlHtml(N(b.budgetQty) * N(b.unitPrice), b); total(); };
   pg.onchange = async e => {
-    if (e.target.id === 'rProj') { isiInduk(); return muatBud(); }
+    if (e.target.id === 'rProj') { return muatBud(); }
     if (e.target.id === 'rImpFile') {
       const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
       const btn = $('#rImpBtn'); busy(btn, true, 'Mengimpor…'); $('#rErr').textContent = '';
@@ -2380,7 +2370,7 @@ async function pgRab(kode) {
     if (e.target.closest('#rRev')) return dlgRevisi(doc.rabNo, RAB.baris);
     if (e.target.closest('#rSimpan')) {
       const btn = $('#rSimpan'); $('#rErr').textContent = '';
-      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, parentRab: $('#rInduk').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', kelompok: b.kelompok || '', taxCode: b.taxCode || '', taxRate: N(b.taxRate), zahirTaxId: b.zahirTaxId || '', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
+      const body = { rabNo: $('#rNo').value.trim(), date: $('#rTgl').value, projectCode: $('#rProj').value, description: $('#rKet').value, items: RAB.baris.filter(b => String(b.material || '').trim()).map(b => ({ id: b.id || '', type: b.type || 'Barang', kelompok: b.kelompok || '', taxCode: b.taxCode || '', taxRate: N(b.taxRate), zahirTaxId: b.zahirTaxId || '', itemCode: b.itemCode || '', material: b.material, accountCode: b.accountCode || '', accountName: b.accountName || '', wbs: b.wbs || '', budgetQty: b.budgetQty, unit: b.unit || '', unitPrice: b.unitPrice || 0, zahirProductId: b.zahirProductId || '', zahirAccountId: b.zahirAccountId || '' })) };
       if (!body.projectCode) return void ($('#rErr').textContent = 'Pilih proyek.'); if (!body.items.length) return void ($('#rErr').textContent = 'Isi minimal satu baris.');
       if (!baru) { body.alasan = await mintaAlasan('Alasan revisi RAB', 'Bila baris berubah, isi RAB sebelumnya disimpan di Riwayat revisi beserta alasan ini.'); if (!body.alasan) return; }
       busy(btn, true, 'Menyimpan…');
