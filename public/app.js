@@ -762,11 +762,23 @@ async function pgDasbor() {
   </div>
   <div class="grid2 even">
     <div class="panel"><div class="panel-h"><h3>Proyek</h3><a href="#/project">Lihat semua</a></div><div class="plist">${d.proyek.length ? d.proyek.slice(0, 6).map(p => `<div class="pi"><div class="t"><a class="pi-link" href="#/cost" data-dash-proj="${esc(p.projectCode)}"><b>${esc(p.projectName)}</b></a>${pill(p.status)}</div><small>${esc(p.projectCode)} · ${esc(p.customer)} · biaya ${rpPendek(p.actualCost)} dari budget ${rpPendek(p.budget)}</small><div class="bar sm"><i class="${p.progress >= 100 ? 'g' : ''}" style="width:${Math.min(100, p.progress)}%"></i></div></div>`).join('') : '<div class="empty">Belum ada proyek. <a href="#/project">Tambah proyek</a> atau ambil dari Zahir.</div>'}</div></div>
+    <div class="panel"><div class="panel-h"><h3>Budget per jenis RAB</h3><a href="#/reports/kelompok">Lihat laporan</a></div>${panelJenisRab(d.jenisRab || [])}</div>
+  </div>
+  <div>
     <div class="panel"><div class="panel-h"><h3>Material budget per item</h3><a href="#/rab">Kelola material</a></div>${d.material.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Material</th><th class="num">Budget</th><th class="num">Terpakai</th><th class="num">Sisa</th><th>Status</th></tr></thead><tbody>${d.material.map(r => `<tr><td>${esc(r.material)}<span class="sub">${esc(r.projectCode)}</span></td><td class="num">${angka(r.budgetQty)} ${esc(r.unit)}</td><td class="num">${Math.round(r.utilized)}%</td><td class="num${r.availableQty < 0 ? ' neg' : ''}">${angka(r.availableQty)}</td><td>${pill(r.status)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Belum ada budget material.</div>'}</div>
   </div>`;
   if (bud) gambarBudget($('#dBud'), bud, 'dasbor', 0);
   $('#dP').onchange = e => { TAB.filterP = e.target.value; pgDasbor(); };
   $('#page').onclick = e => { const a = e.target.closest('[data-dash-proj]'); if (a) TAB = { ...TAB, m: 'cost', filterP: a.dataset.dashProj }; };
+}
+
+// panel dasbor: nilai budget RAB per jenis (kelompok baris RAB) untuk proyek yang difilter — angka sama dengan laporan Budget per Jenis RAB
+function panelJenisRab(rows) {
+  if (!rows.length) return '<div class="empty">Belum ada RAB. <a href="#/rab">Buat RAB</a> untuk melihat nilai budget per jenis.</div>';
+  const per = new Map(); for (const x of rows) { const o = per.get(x['Jenis RAB']) || { v: 0, n: 0 }; o.v += N(x['Nilai budget']); o.n += N(x['Baris RAB']); per.set(x['Jenis RAB'], o); }
+  const tot = [...per.values()].reduce((s, o) => s + o.v, 0), top = [...per].sort((a, b) => b[1].v - a[1].v)[0];
+  return `<div class="bud-k" style="margin-bottom:12px"><div><span>Total nilai budget RAB</span><b>${rp(tot)}</b></div><div><span>Jenis RAB</span><b>${angka(per.size)}</b></div><div><span>Terbesar</span><b title="${esc(top[0])}">${esc(top[0])}</b><small class="muted" style="display:block">${tot ? angka(Math.round(top[1].v / tot * 1000) / 10) + '%' : ''}</small></div></div>
+    ${grafikBatang(rows, { grup: 'Jenis RAB', seri: ['Nilai budget'] })}`;
 }
 
 /* ---------- halaman modul ---------- */
@@ -1323,14 +1335,14 @@ async function dlgImpor(jenis) {
 }
 function dlgBiaya() {
   const d = new Date(), awal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-  bukaDlg('Tarik biaya aktual dari Zahir', `<p style="margin-top:0">Faktur pembelian Zahir yang memakai <b>proyek</b> dijumlahkan per faktur × proyek lalu dicatat sebagai biaya <b>Actual</b>. Menarik ulang periode yang sama memperbarui baris yang ada, tidak menggandakan.</p>
+  bukaDlg('Tarik biaya aktual dari Zahir', `<p style="margin-top:0"><b>Faktur pembelian</b> dan <b>kas keluar</b> Zahir yang memakai <b>proyek</b> dijumlahkan per bukti × proyek lalu dicatat sebagai biaya <b>Actual</b>. Kas keluar dihitung pada akun biaya (awalan ${esc(String(S.boot.pengaturan.akunBiaya || '5,6,7,9').replace(/^5,6$/, '5,6,7,9'))}). Menarik ulang periode yang sama memperbarui baris yang ada, tidak menggandakan.</p>
     <div class="fgrid"><label class="f"><span>Dari</span><input type="date" id="bDari" value="${awal}"></label><label class="f"><span>Sampai</span><input type="date" id="bSmp" value="${hariIni()}"></label></div>
-    <p class="hint">Proyek dicocokkan lewat proyek Zahir yang diambil ke CMS (ID), lalu kode, lalu nama proyek.</p><div id="bHasil"></div><p class="err" id="bErr"></p>`,
+    <p class="hint">Proyek dicocokkan lewat proyek Zahir yang diambil ke CMS (ID), lalu kode, lalu nama proyek. Transaksi tanpa proyek (proyek <b>N/A</b>) tidak dibawa.</p><div id="bHasil"></div><p class="err" id="bErr"></p>`,
   `<button class="btn ghost" type="button" data-close>Tutup</button><button class="btn primary" type="button" id="bOk">Tarik biaya</button>`);
   $('#bOk').onclick = async () => {
     const b = $('#bOk'); busy(b, true, 'Mengambil dari Zahir…'); $('#bErr').textContent = '';
     try { const r = await denganZahir(() => api('/api/zahir/biaya', { body: { dari: $('#bDari').value, sampai: $('#bSmp').value } }));
-      $('#bHasil').innerHTML = `<div class="stats"><div class="stat ok"><b>${r.baru}</b><span>biaya baru</span></div><div class="stat"><b>${r.ubah}</b><span>diperbarui</span></div><div class="stat"><b>${r.faktur}</b><span>faktur dibaca</span></div><div class="stat ${r.tanpaProyek ? 'warn' : ''}"><b>${r.tanpaProyek}</b><span>baris tanpa proyek CMS</span></div></div>`;
+      $('#bHasil').innerHTML = `<div class="stats"><div class="stat ok"><b>${r.baru}</b><span>biaya baru</span></div><div class="stat"><b>${r.ubah}</b><span>diperbarui</span></div><div class="stat"><b>${r.faktur}</b><span>faktur dibaca</span></div><div class="stat"><b>${r.kasKeluar ?? 0}</b><span>kas keluar berproyek</span></div><div class="stat ${r.tanpaProyek ? 'warn' : ''}"><b>${r.tanpaProyek}</b><span>baris tanpa proyek / N/A (dilewati)</span></div></div>${/tidak tersedia/.test(r.kasKeluarEp || '') ? '<p class="hint bad">Endpoint kas keluar Zahir (/api/v2/cash_outs) tidak tersedia di server Zahir ini; hanya faktur pembelian yang ditarik.</p>' : ''}`;
       S.rows.cost = null; await pgModul('cost');
     } catch (x) { $('#bErr').textContent = x.message; } finally { busy(b, false); }
   };
@@ -2522,7 +2534,7 @@ async function pgSetelan() {
       <label class="f"><span>Ambang peringatan (%)</span><input id="sWarn" type="number" min="1" max="200" value="${N(s.warningAt)}"></label>
       <label class="f"><span>Ambang kritis (%)</span><input id="sCrit" type="number" min="1" max="200" value="${N(s.criticalAt)}"></label>
       <label class="f full"><span>Akun pendapatan termin (kode akun Zahir)</span><input id="sAkunP" value="${esc(s.akunPendapatan || '')}" placeholder="mis. 410000" autocomplete="off"><small>Dipakai saat termin dikirim ke Zahir sebagai faktur penjualan.</small></label>
-      <label class="f full"><span>Akun biaya proyek (awalan kode akun Zahir)</span><input id="sAkun" value="${esc(s.akunBiaya || '5,6')}" placeholder="5,6" autocomplete="off"><small>Baris buku besar proyek dengan akun berawalan ini (pisahkan dengan koma) dihitung sebagai Actual di Project Costing. Akun jasa di RAB selalu ikut.</small></label></div>
+      <label class="f full"><span>Akun biaya proyek (awalan kode akun Zahir)</span><input id="sAkun" value="${esc(!s.akunBiaya || s.akunBiaya === '5,6' ? '5,6,7,9' : s.akunBiaya)}" placeholder="5,6,7,9" autocomplete="off"><small>Baris buku besar proyek dengan akun berawalan ini (pisahkan dengan koma) dihitung sebagai Actual di Project Costing. Akun jasa di RAB selalu ikut.</small></label></div>
       <div class="fgrid" style="margin-top:8px"><label class="f"><span>Approval tingkat 2 mulai (Rp)</span><input id="sT2" type="number" min="0" step="any" value="${N(s.tingkat2) || ''}" placeholder="0 = tidak dipakai"></label><label class="f"><span>Approval tingkat 3 mulai (Rp)</span><input id="sT3" type="number" min="0" step="any" value="${N(s.tingkat3) || ''}" placeholder="0 = tidak dipakai"></label></div>
       <p class="muted small" style="margin:0">Pengajuan senilai batas ini atau lebih perlu disetujui berurutan oleh pengguna dengan tingkat approval yang cukup (menu Pengguna), dan tiap tingkat oleh orang berbeda.</p>
       <div class="set-row" style="margin-top:8px"><div><b>Kontrol budget ketat</b><small>Blokir PR dan pemakaian material yang melebihi sisa budget. Bila mati, transaksi overbudget diteruskan lewat approval khusus.</small></div><input id="sStrict" class="switch" type="checkbox"${s.strictBudget ? ' checked' : ''}></div></div>

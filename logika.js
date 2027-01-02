@@ -9,7 +9,7 @@ const repo = require('./repo');
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const N = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const hariIni = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const PENGATURAN_AWAL = { akunPendapatan: '', tingkat2: 0, tingkat3: 0, companyName: '', currency: 'IDR', warningAt: 80, criticalAt: 90, strictBudget: false, defaultApprover: 'Project Director', poStatus: 'draft', poGudang: '', nomorPR: 'PR-{####}', nomorPO: 'PO-{####}', akunBiaya: '5,6' };
+const PENGATURAN_AWAL = { akunPendapatan: '', tingkat2: 0, tingkat3: 0, companyName: '', currency: 'IDR', warningAt: 80, criticalAt: 90, strictBudget: false, defaultApprover: 'Project Director', poStatus: 'draft', poGudang: '', nomorPR: 'PR-{####}', nomorPO: 'PO-{####}', akunBiaya: '5,6,7,9' };
 
 async function ambil(c, modul) { return repo.fetchModul(c, modul); }
 const cx = c => (c && c.query) ? c : { query: (t, p) => db.q(t, p) };
@@ -813,6 +813,7 @@ async function dasbor(filterProyek = '') {
         menunggu: all.approval.filter(a => a.status === 'Menunggu').length, kontrak: all.project.reduce((s, p) => s + N(p.contractValue), 0) },
       budget: { total: budget, terpakai: used, sisa: budget - used, persen: budget ? Math.min(100, used / budget * 100) : 0 },
       alerts: alerts.slice(0, 10), proyek, material: rab.slice(0, 8),
+      jenisRab: await lapKelompok(c, filterProyek),   // panel Budget per Jenis RAB (sama dengan laporan)
       tender: { aktif: tnd.aktif, nilai: tnd.nilai },
     };
   } finally { c.release(); }
@@ -827,7 +828,7 @@ function hitungCosting(all, projectCode, set) {
   const p = all.project.find(x => x.projectCode === projectCode); if (!p) throw bad('Proyek tidak ditemukan.', 404);
   const rab = all.rab.filter(r => r.projectCode === projectCode).sort((a, b) => String(a.rabDoc).localeCompare(String(b.rabDoc)) || N(a.line) - N(b.line));
   let biaya = all.cost.filter(x => x.projectCode === projectCode && x.status !== 'Cancelled' && x.costType !== 'Commitment');
-  if (biaya.some(x => x.source === 'GL Zahir')) biaya = biaya.filter(x => x.costCode !== 'PI' && !['Penerimaan PO', 'Opname Subkon'].includes(x.source));   // buku besar sudah memuat faktur pembelian & tagihan jasa/subkon: jangan dobel
+  if (biaya.some(x => x.source === 'GL Zahir')) biaya = biaya.filter(x => x.costCode !== 'PI' && !['Faktur Zahir', 'Kas Keluar Zahir'].includes(x.source) && !['Penerimaan PO', 'Opname Subkon'].includes(x.source));   // buku besar sudah memuat faktur pembelian & tagihan jasa/subkon: jangan dobel
   const pos = rab.map(r => ({ id: r.id, rabDoc: r.rabDoc || '', line: N(r.line), type: r.type || 'Barang', material: r.material, kode: r.type === 'Jasa' ? r.accountCode || '' : r.itemCode || '', wbs: r.wbs || '', unit: r.unit,
     budget: N(r.budgetQty) * N(r.unitPrice), po: 0, actual: 0, sumber: [] }));
   const cariPos = (material, type, rabDoc) => pos.find(x => x.material === material && x.type === (type === 'Jasa' ? 'Jasa' : 'Barang') && (!rabDoc || !x.rabDoc || x.rabDoc === rabDoc));
@@ -948,8 +949,8 @@ async function lapJejak(c) {
 }
 // laporan Budget per Jenis RAB: nilai budget RAB per proyek × jenis baris RAB (kelompok produk Zahir)
 // kelompok = pilihan kelompok di baris RAB; bila kosong diambil dari kelompok produk barangnya (master produk / inventori)
-async function lapKelompok(c) {
-  const all = await ambilModul(c, ['project', 'rab', 'procurement']), set = await pengaturan(c);
+async function lapKelompok(c, filterProyek = '') {
+  const all = await ambilModul(c, ['project', 'rab', 'procurement'], filterProyek), set = await pengaturan(c);
   const nmP = new Map(all.project.map(p => [p.projectCode, p.projectName])), label = k => k ? `${k}${nmP.get(k) ? ' — ' + nmP.get(k) : ''}` : '(tanpa proyek)';
   const byZid = new Map(), byKode = new Map();
   for (const r of (await c.query(`SELECT zid, lower(kode) AS kode, kategori FROM master_products WHERE kategori <> ''`)).rows) { byZid.set(r.zid, r.kategori); if (r.kode && !byKode.has(r.kode)) byKode.set(r.kode, r.kategori); }
@@ -978,7 +979,7 @@ async function laporan(jenis) {
     const nama = kode => (all.project.find(p => p.projectCode === kode) || {}).projectName || '';
     const label = kode => kode ? `${kode}${nama(kode) ? ' — ' + nama(kode) : ''}` : '';
     if (jenis === 'receipt') return receipts.map(r => ({
-      Tanggal: r.receiptDate || '', 'No. Receipt': r.receiptNumber || r.kode, Sumber: r.sumber === 'invoice' ? 'Faktur (tanpa receipt)' : 'Receipt', 'No. PO': r.poNumber || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '',
+      Tanggal: r.receiptDate || '', 'No. Receipt': r.receiptNumber || r.kode, Sumber: r.sumber === 'invoice' ? 'Faktur (tanpa receipt)' : r.sumber === 'kaskeluar' ? 'Kas keluar' : 'Receipt', 'No. PO': r.poNumber || '', Proyek: label(r.projectCode), Pemasok: r.vendor || '',
       Gudang: r.warehouse || '', 'Kode barang': r.itemCode || '', Material: r.material || '', Qty: r.qty, Satuan: r.unit || '', Harga: r.unitPrice, Nilai: r.amount, Status: r.status || 'Posted',
     }));
     const cocokRec = (r, rab) => (!rab.projectCode || r.projectCode === rab.projectCode) && (
