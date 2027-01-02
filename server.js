@@ -2043,11 +2043,12 @@ async function tarikKasKeluarZahir(ctx, d1, d2, set, kodeProyekFn) {
     const kurs = N(h.exchange_rate) || 1, nomor = String(h.number || h.code || h.id || '').slice(0, 120), tgl = String(h.date || '').slice(0, 10) || d2;
     const penerima = String(h.contact?.name || h.payee?.name || h.payee || h.supplier?.name || h.paid_to || '').slice(0, 300);
     const lines = ['line_items', 'details', 'items', 'accounts', 'entries', 'lines'].map(k => h[k]).find(a => Array.isArray(a) && a.length);
-    const daftarB = lines ? lines.map(l => ({ project: l.project || h.project, akun: l.account || {}, nilai: angkaPertama(l.amount, l.debit, l.value, l.subtotal, l.total, l.nominal), ket: l.description || l.memo || l.note || h.description || '' }))
-      : [{ project: h.project, akun: {}, nilai: angkaPertama(h.amount, h.total, h.grand_total, h.total_amount), ket: h.description || h.memo || '' }];
+    // bentuk Zahir: line_items[].amount sudah dalam mata uang dasar (amount_origin = mata uang asli); kurs hanya dipakai bila amount_origin tidak ada
+    const daftarB = lines ? lines.map(l => ({ project: l.project || h.project, akun: l.account || {}, nilai: angkaPertama(l.amount, l.debit, l.value, l.subtotal, l.total, l.nominal), dasar: l.amount_origin != null, ket: l.note || l.description || l.memo || h.description || '' }))
+      : [{ project: h.project, akun: {}, nilai: angkaPertama(h.cash?.amount, h.amount, h.total, h.grand_total, h.total_amount), dasar: h.cash?.amount_origin != null, ket: h.description || h.memo || '' }];
     daftarB.forEach((l, i) => {
       if (!akunBiayaOk(set, l.akun.code ?? l.akun.account_code)) return;
-      const v = Math.round(N(l.nilai) * kurs * 100) / 100; if (!v) return;
+      const v = Math.round(N(l.nilai) * (l.dasar ? 1 : kurs) * 100) / 100; if (!v) return;
       baris.push({ kode: `ZKK-${h.id}-${i + 1}`.slice(0, 120), receiptNumber: nomor, receiptDate: tgl, projectCode: kodeProyek(l.project), vendor: penerima, warehouse: '', itemCode: String(l.akun.code || '').slice(0, 80),
         material: String(l.ket || l.akun.name || 'Kas keluar').slice(0, 200), qty: 1, unit: '', unitPrice: v, amount: v, zahirProductId: '', zahirId: String(h.id || '').slice(0, 80), status: String(h.status || 'approved'), sumber: 'kaskeluar', poNumber: '' });
     });

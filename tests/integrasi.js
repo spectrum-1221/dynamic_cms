@@ -405,8 +405,16 @@ describe('integrasi Dynamic CMS', { timeout: 300000 }, () => {
     assert.ok(r.kodeUbah.includes('PRJ-TRK-01'), JSON.stringify(r));
     assert.ok(!r.kodeBaru.includes('N/A') && !(await ambil('project', x => x.projectCode === 'N/A')), 'proyek N/A Zahir tidak dibawa');
     // Tarik biaya: faktur pembelian + kas keluar (cash_outs) berproyek; N/A dan akun non-biaya dilewati
-    await fetch(zbase + '/__set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cashOuts: [{ id: 'co7', number: 'KK-2611-09', date: '2026-11-25', status: 'approved', contact: { name: 'Bengkel Maju' }, line_items: [
-      { account: { code: '912000', name: 'Beban Lain' }, project: { id: 'zp1', code: 'PRJ-2026-01' }, amount: 400000 }, { account: { code: '612000' }, project: { code: 'N/A' }, amount: 1 }, { account: { code: '111000' }, project: { id: 'zp1' }, amount: 5 }] }] }) });
+    // bentuk asli respons Zahir /api/v2/cash_outs/:id (kode akun berupa angka, amount = mata uang dasar, amount_origin = mata uang asli)
+    const akunKK = (code, name) => ({ id: 'a' + code, code, name, code_formatted: String(code) });
+    await fetch(zbase + '/__set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cashOuts: [{ id: 'co7', status: 'approved', date: '2026-11-25', number: 'CD000001', description: 'Pengeluaran Ke : Bengkel Maju',
+      contact: { id: 'k1', code: 'BKL', name: 'Bengkel Maju' }, project: { id: 'zp1', code: 'PRJ-2026-01', name: 'Gedung Kantor Cikarang' },
+      line_items: [
+        { line_number: 1, project: { id: 'zp1', code: 'PRJ-2026-01', name: 'Gedung Kantor Cikarang' }, note: 'servis genset', account: akunKK(590000099, 'Beban Atas Pendapatan Lain'), exchange_rate: 15000, amount_origin: 20, amount: 300000 },
+        { line_number: 2, project: { id: 'zp1', code: 'PRJ-2026-01' }, note: 'lain-lain', account: akunKK(912000, 'Beban Lain'), exchange_rate: 1, amount_origin: 100000, amount: 100000 },
+        { line_number: 3, project: { id: 'zpna', code: 'N/A', name: 'N/A' }, note: 'tanpa proyek', account: akunKK(612000, 'Beban Sewa'), exchange_rate: 1, amount_origin: 1, amount: 1 },
+        { line_number: 4, project: { id: 'zp1' }, note: 'uang muka', account: akunKK(111000, 'Kas Kecil'), exchange_rate: 1, amount_origin: 5, amount: 5 }],
+      cash: { account: akunKK(111100002, 'Kas'), exchange_rate: 1, amount_origin: 400006, amount: 400006 } }] }) });
     const by = await A.api('/api/zahir/biaya', { body: { dari: '2026-11-01', sampai: '2026-11-30' } });
     assert.strictEqual(by.kasKeluar, 1);
     const kkRow = (await A.api('/api/m/cost')).find(x => x.source === 'Kas Keluar Zahir' && x.projectCode === 'PRJ-2026-01');
